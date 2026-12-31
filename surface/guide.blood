@@ -1,6 +1,8 @@
 namespace blood_type
 
 priv const GRAB_POINTS: f32 = 4.0
+priv const CORNER: f32 = 20.0
+priv const CORNER_OUT: f32 = 6.0
 
 pub fn grab_moves(s: blood_type.State) -> bool {
     match s.panel.grab {
@@ -47,6 +49,89 @@ pub fn grab_drop(mut s: blood_type.State) {
     grab_land(mut s, bar, room.place(bar))
 }
 
+pub fn grab_side(mut s: blood_type.State, side: Side) {
+    let before = s.shared.room()
+    let bar = before.bar_of(s.shared.spot)
+    let share = before.share(bar)
+    let middle = bar.x + before.bar_wide() / 2.0
+    s.shared.settings.results = side
+    s.shared.fit()
+    let room = s.shared.room()
+    let next = room.settled(if is_middle(share) { room.shared(share, bar.y) } else { Bar { x: middle - room.bar_wide() / 2.0, y: bar.y } })
+    grab_land(mut s, next, room.place(next))
+}
+
+pub fn pull_moves(s: blood_type.State) -> bool {
+    match s.panel.pull {
+        .Some(held) => held.moves,
+        .None => false,
+    }
+}
+
+pub fn pull_start(mut s: blood_type.State, right: bool, x: f32, y: f32) {
+    let room = s.shared.room()
+    let bar = room.bar_of(s.shared.spot)
+    let tall = panel_drawn_height(s).to_f64()
+    let pull = Pull { share: room.share(bar), y: bar.y, up: s.shared.spot.up, right, tall }
+    s.panel.pull = .Some(PanelPull { from_x: x, from_y: y, corner: room.corner(bar, right, tall), pull })
+}
+
+pub fn pull_drag(mut s: blood_type.State, x: f32, y: f32) {
+    let .Some(held) = s.panel.pull else { return }
+    let dx = x - held.from_x
+    let dy = y - held.from_y
+    if !held.moves && dx * dx + dy * dy < GRAB_POINTS * GRAB_POINTS { return }
+    let to = Bar { x: held.corner.x + dx.to_f64(), y: held.corner.y + dy.to_f64() }
+    s.shared.settings.look.scale = s.shared.room().pulled(held.pull, to, THEME_SCALE_MIN, THEME_SCALE_MAX)
+    s.shared.fit()
+    let room = s.shared.room()
+    s.shared.spot = room.spot(room.settled(room.shared(held.pull.share, held.pull.y)))
+    s.panel.pull = .Some(PanelPull { moves: true, ..held })
+}
+
+pub fn pull_drop(mut s: blood_type.State) -> bool {
+    let moved = pull_moves(s)
+    s.panel.pull = .None
+    if !moved { return false }
+    let room = s.shared.room()
+    s.shared.settings.place = room.place(room.bar_of(s.shared.spot))
+    s.shared.keep_settings()
+    true
+}
+
+priv fn pull_listen(mut v: ui.View<blood_type.Msg>, right: bool, id: str) {
+    let mask = ui.InputMask.of(.Move).with(.Leave).with(.Down).with(.Up).with(.Cancel)
+    let name = id.clone()
+    v.on_input_masked(mask) { move e =>
+        match e.kind {
+            .Down { button, .. } => if button is .Left { panel_send(.Pull { right: right, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass },
+            .Move => panel_send(.Pulled { right: right, x: e.rect.x + e.x, y: e.rect.y + e.y }),
+            .Up { .. } | .Cancel => panel_send(.PullEnd),
+            .Leave => panel_send(.Out { id: name.clone() }),
+            _ => .Pass,
+        }
+    }
+}
+
+pub fn draw_corners(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, sheet: ui.Rect) {
+    for right in [false, true] {
+        let id = if right { "corner right" } else { "corner left" }
+        let held = if s.panel.pull is .Some(held) { held.pull.right == right } else { s.panel.over == id }
+        let x = if right { sheet.x + sheet.w - k.u(CORNER - CORNER_OUT) } else { sheet.x - k.u(CORNER_OUT) }
+        k.placed(mut v, id, ui.Rect.new(x, sheet.y + sheet.h - k.u(CORNER - CORNER_OUT), k.u(CORNER), k.u(CORNER)), ui.Style {}, { mut v =>
+            if held {
+                let dots: [PanelSlot; 3] = [PanelSlot { x: 5.0, y: 12.0 }, PanelSlot { x: 8.0, y: 8.0 }, PanelSlot { x: 12.0, y: 5.0 }]
+                for dot in dots {
+                    let away = dot.x
+                    let rise = dot.y
+                    let across = if right { CORNER - CORNER_OUT - away } else { CORNER_OUT + away }
+                    k.fill(mut v, ui.Rect.new(k.u(across - 1.0), k.u(CORNER - CORNER_OUT - rise - 1.0), k.u(2.0), k.u(2.0)), k.text_quiet, k.u(1.0))
+                }
+            }
+        }, { mut v => pull_listen(mut v, right, id) })
+    }
+}
+
 pub fn grab_listen(mut v: ui.View<blood_type.Msg>) {
     let mask = ui.InputMask.of(.Move).with(.Leave).with(.Down).with(.Up).with(.Cancel)
     v.on_input_masked(mask) { move e =>
@@ -78,11 +163,10 @@ pub fn draw_guide(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     let .Some(grab) = s.panel.grab else { return }
     if !grab.moves { return }
     let room = s.shared.room()
-    let across = room.stops_across()
+    let across = room.lines_across()
     let down = room.stops_down()
     for i in 0..3u64 {
-        let x = across[i] + room.bar_wide() * i.to_f64() / 2.0
-        guide_line(k, mut v, x.to_f32(), room.area.h.to_f32(), true, grab.across == .Some(i))
+        guide_line(k, mut v, across[i].to_f32(), room.area.h.to_f32(), true, grab.across == .Some(i))
     }
     for i in 0..5u64 {
         let y = down[i] + BAR_TALL * room.shown / 2.0

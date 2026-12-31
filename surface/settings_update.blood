@@ -95,6 +95,7 @@ pub fn settings_open(mut s: blood_type.State, page: blood_type.SettingsPage) {
         s.settings.history = []
         s.settings.focus = .None
         s.settings.ring = false
+        s.settings.pictures = Pictures {}
     } else if s.settings.page == .Index && page != .Index {
         update_load_rules(mut s)
     }

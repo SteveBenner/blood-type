@@ -583,13 +583,13 @@ priv fn panel_menu_key(mut s: blood_type.State) {
     let (y, tall) = panel_row_top(s, s.panel.chosen)
     let left: f32 = if panel_grid(s) { s.panel.slots[s.panel.chosen].x } else { 54.0 }
     let scale = s.shared.panel_scale().to_f32()
-    let x = s.shared.spot.left.to_f32() + left
+    let x = s.shared.spot.sheet_left.to_f32() + left
     menu_show(mut s, x * scale, (panel_sheet_top(s) + y + tall - s.panel.scroll) * scale, true)
 }
 
 pub fn panel_sheet_top(s: blood_type.State) -> f32 {
-    let bar = s.shared.spot.top.to_f32()
-    if s.shared.spot.up { bar - 8.0 - panel_drawn_height(s) } else { bar + 64.0 }
+    let edge = s.shared.spot.sheet_edge.to_f32()
+    if s.shared.spot.up { edge - panel_drawn_height(s) } else { edge }
 }
 
 pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut cmds: ui.Cmds<blood_type.Msg>) {
@@ -676,6 +676,10 @@ pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut 
         .Drop => grab_drop(mut s),
         .Menu { at, x, y } => panel_menu_at(mut s, mut cmds, at, x, y),
         .MenuKey => panel_menu_key(mut s),
+        .BarMenu { x, y } => menu_show_bar(mut s, x, y),
+        .Pull { right, x, y } => pull_start(mut s, right, x, y),
+        .Pulled { right, x, y } => if s.panel.pull is .Some(_) { pull_drag(mut s, x, y) } else { s.panel.over = if right { "corner right" } else { "corner left" } },
+        .PullEnd => if pull_drop(mut s) { panel_wanted(mut s) },
         .Keep | .MenuOver { .. } | .MenuPick { .. } => (),
     }
     if panel_visible(s) { cmds.focus(panel_field_id()) }
@@ -905,6 +909,7 @@ pub fn panel_open(mut s: blood_type.State) {
     s.panel.said_at = 0u64
     s.panel.peek = false
     s.panel.grab = .None
+    s.panel.pull = .None
     s.panel.menu = .None
     s.panel.height = 0.0
     s.panel.height_at = 0u64
@@ -919,6 +924,7 @@ pub fn panel_close(mut s: blood_type.State) {
     s.panel.failure = ""
     s.panel.menu = .None
     s.panel.grab = .None
+    let _ = pull_drop(mut s)
     if s.panel.height > 0.0 { s.panel.note_seen = true }
     if s.shared.settings.look.opening is .None {
         s.panel.shown = false

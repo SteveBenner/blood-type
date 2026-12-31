@@ -2,6 +2,21 @@
 
 This project follows semantic versioning.
 
+## [0.2.2] - 2026-12-31
+
+### Added
+- A right click anywhere on the bar opens a menu: Settings, and where the results show: Auto, left of the bar, right of the bar, or above it.
+- The two bottom corners of the results resize the whole interface when you drag them. It can now be as small as 50%, down from 80%. The settings window stays at 80% or more.
+- The corner radius goes up to 28 points, which makes the bar a full pill.
+
+### Changed
+- A right click on the bar opened the settings before. They are now the first line of its menu.
+
+### Fixed
+- Settings: the hands of the skin tone buttons were blank from the second time the settings opened.
+- Linux: GNOME no longer shows "BloodType is ready" when the panel opens over another app.
+- The word beside the Enter key at the bottom of the results was cut off at some sizes.
+
 ## [0.2.1] - 2026-12-30
 
 ### Changed

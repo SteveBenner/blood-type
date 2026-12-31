@@ -109,6 +109,22 @@ pub fn menu_show(mut s: blood_type.State, x: f32, y: f32, by_key: bool) {
     s.panel.menu = .Some(PanelMenu { entry: entry, items: items, chosen: if by_key { .Some(0u64) } else { .None }, x: x, y: y, since: std.num.max(s.shared.now_ns, 1u64), waiting: asks, serial: serial })
 }
 
+pub fn menu_show_bar(mut s: blood_type.State, x: f32, y: f32) {
+    let now = s.shared.settings.results
+    let items: Vec<MenuItem> = [
+        MenuItem { act: .Settings, label: "Settings", keys: if s.shared.platform is .MacOs { "Cmd+Comma" } else { "Ctrl+Comma" } },
+        MenuItem { act: MenuAct.Results { side: .Auto }, label: "Auto", heading: "Show results", line: true, marked: now is .Auto },
+        MenuItem { act: MenuAct.Results { side: .Left }, label: "Left of the bar", marked: now is .Left },
+        MenuItem { act: MenuAct.Results { side: .Right }, label: "Right of the bar", marked: now is .Right },
+        MenuItem { act: MenuAct.Results { side: .Above }, label: "Above the bar", marked: now is .Above },
+    ]
+    let entry = Entry { kind: .Action, id: "bar", name: "", detail: "", path: "", icon: "", words: "" }
+    s.panel.menu_serial += 1u64
+    s.panel.hover = .None
+    s.panel.over = ""
+    s.panel.menu = .Some(PanelMenu { entry: entry, items: items, x: x, y: y, since: std.num.max(s.shared.now_ns, 1u64), serial: s.panel.menu_serial })
+}
+
 pub fn menu_hear(mut s: blood_type.State, serial: u64, choices: [Entry]) {
     let .Some(menu) = s.panel.menu.clone() else { return }
     if menu.serial != serial || menu_ready(s, menu) { return }
@@ -171,6 +187,8 @@ priv fn menu_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, at
         .CopyName => panel_ask(mut s, entry, .CopyName),
         .Trash => panel_ask(mut s, entry, .Trash),
         .Hide => menu_hide(mut s, entry),
+        .Settings => panel_own_action(mut s, ACTION_SETTINGS),
+        .Results { side } => grab_side(mut s, side),
         .With { choice } => {
             let query = s.panel.field.value.clone()
             s.shared.wish(Wish.Choose { entry: entry, choice: choice.clone(), query: query })
@@ -193,7 +211,8 @@ pub fn menu_takes(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, ms
             return false
         },
         .Away | .Rest { .. } | .Backing { .. } | .Out { .. } | .Leave { .. } | .Release { .. } | .Pick { .. } | .Drop => return false,
-        .Move { .. } | .Over { .. } | .Drag { .. } => (),
+        .PullEnd => return false,
+        .Move { .. } | .Over { .. } | .Drag { .. } | .Pulled { .. } => (),
         _ => s.panel.menu = .None,
     }
     true
@@ -252,6 +271,11 @@ priv fn menu_row(k: Kit, mut v: ui.View<blood_type.Msg>, menu: PanelMenu, at: u6
         let ink = if armed { k.danger } else { k.text }
         let label = if armed { "Press again to move" } else { item.label.clone() }
         k.ink(mut v, label, .Body, ink, ui.Rect.new(k.u(10.0), k.u(4.0), room, k.u(20.0)), .Left, .Right)
+        if item.marked {
+            k.place(mut v, "mark", ui.Rect.new(k.u(wide - 22.0), k.u(8.0), k.u(12.0), k.u(12.0)), ui.Style {}) { mut v =>
+                k.glyph(mut v, "glyph", .Check, k.u(12.0), k.text)
+            }
+        }
         if keys > 0.0 { k.ink(mut v, item.keys, .Meta, k.text_quiet, ui.Rect.new(k.u(wide - 10.0) - keys, k.u(6.0), keys, k.u(16.0)), .Right, .Right) }
     }, { mut v => menu_listen(mut v, at) })
 }
@@ -261,7 +285,7 @@ pub fn draw_menu(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     let window_wide = k.u(s.shared.spot.wide.to_f32())
     let window_tall = k.u(s.shared.spot.tall.to_f32())
     let near = k.u(s.shared.spot.strip.to_f32())
-    let far = near + k.u(panel_width(s.shared.settings.show_preview).to_f32())
+    let far = near + k.u(s.shared.spot.strip_wide.to_f32())
     k.placed(mut v, "veil", ui.Rect.new(0.0, 0.0, window_wide, window_tall), ui.Style {}, { mut _ => }, { mut v => menu_veil(mut v) })
     if !menu_ready(s, menu) { return }
     let tall = k.u(menu_tall(menu))

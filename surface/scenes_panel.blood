@@ -231,7 +231,7 @@ priv fn scene_named(name: str, mut s: blood_type.State) -> bool {
         s.panel.over = "bar"
         s.panel.over_since = 1u64
     } else if name == "above" {
-        s.shared.spot = Spot { top: 436.0, up: true, ..s.shared.spot }
+        s.shared.spot = Spot { top: 436.0, sheet_edge: 428.0, up: true, ..s.shared.spot }
         scene_list(mut s, "rep", scene_results())
         scene_icons(mut s)
     } else if name == "menu-file" {
@@ -275,7 +275,7 @@ priv fn scene_named(name: str, mut s: blood_type.State) -> bool {
         s.panel.scrolled_at = SCENE_NOW
     } else if name == "results-no-preview" {
         s.shared.settings.show_preview = false
-        s.shared.spot = Spot { wide: PANEL_NARROW, ..s.shared.spot }
+        s.shared.spot = Spot { wide: PANEL_NARROW, strip_wide: PANEL_NARROW, bar: sheet_width(false), ..s.shared.spot }
         scene_list(mut s, "rep", scene_results())
     } else if name == "no-results" {
         scene_list(mut s, "qqqq", [])
@@ -360,9 +360,19 @@ priv fn scene_named(name: str, mut s: blood_type.State) -> bool {
         s.shared.settings.look.radius = 0.0
         scene_list(mut s, "rep", scene_results())
     } else if name == "radius-20" {
+        s.shared.settings.look.radius = 20.0
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "radius-28" {
         s.shared.settings.look.radius = THEME_RADIUS_MAX
         scene_list(mut s, "rep", scene_results())
+    } else if name == "menu-bar" {
+        scene_list(mut s, "rep", scene_results())
+        menu_show_bar(mut s, s.shared.panel_scale().to_f32() * 300.0, s.shared.panel_scale().to_f32() * 60.0)
+        if s.panel.menu.clone() is .Some(menu) { s.panel.menu = .Some(PanelMenu { chosen: .Some(2u64), ..menu.clone() }) }
     } else if name == "size-80" {
+        s.shared.settings.look.scale = 0.8
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "size-50" {
         s.shared.settings.look.scale = THEME_SCALE_MIN
         scene_list(mut s, "rep", scene_results())
     } else if name == "size-160" {
@@ -370,7 +380,7 @@ priv fn scene_named(name: str, mut s: blood_type.State) -> bool {
         scene_list(mut s, "rep", scene_results())
     } else {
         s.shared.settings.show_preview = preview_on
-        s.shared.spot = Spot { wide: panel_width(preview_on), ..s.shared.spot }
+        s.shared.spot = Spot { wide: panel_width(preview_on), strip_wide: panel_width(preview_on), bar: sheet_width(preview_on), ..s.shared.spot }
         return false
     }
     true

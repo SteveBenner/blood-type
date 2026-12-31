@@ -1,5 +1,7 @@
 namespace blood_type
 
+priv const SETTINGS_SCALE_LEAST: f64 = 0.8
+
 @derive(std.Eq, Copy, std.Show)
 pub enum Win { Panel, Settings }
 
@@ -53,7 +55,7 @@ pub struct Shared {
     now_ns: u64 = 0
     area: Area = Area { x: 0.0, y: 0.0, w: 1600.0, h: 900.0 }
     from_top: bool = true
-    spot: Spot = Spot { x: 0.0, y: 0.0, wide: PANEL_WIDE, tall: PANEL_TALL, strip: 0.0, left: BAR_SIDE, top: BAR_TOP, up: false }
+    spot: Spot = spot_bare()
     panel_fit: f64 = 1.0
     settings_fit: f64 = 1.0
     settings_note: str = ""
@@ -101,6 +103,14 @@ pub fn Shared.keep_settings(mut s: Shared) {
 
 pub fn Shared.panel_scale(s: Shared) -> f64 { s.settings.look.scale * s.panel_fit }
 
-pub fn Shared.room(s: Shared) -> Room { Room { area: s.area, from_top: s.from_top, preview: s.settings.show_preview, shown: s.panel_scale() } }
+pub fn Shared.room(s: Shared) -> Room { Room { area: s.area, from_top: s.from_top, preview: s.settings.show_preview, side: s.settings.results, shown: s.panel_scale() } }
 
-pub fn Shared.settings_scale(s: Shared) -> f64 { s.settings.look.scale * s.settings_fit }
+priv fn Shared.settings_size(s: Shared) -> f64 { std.num.max(s.settings.look.scale, SETTINGS_SCALE_LEAST) }
+
+pub fn Shared.settings_scale(s: Shared) -> f64 { s.settings_size() * s.settings_fit }
+
+pub fn Shared.fit(mut s: Shared) {
+    let preview = s.settings.show_preview
+    s.panel_fit = fit_of(s.settings.look.scale, panel_least(s.settings.results, preview), PANEL_TALL, s.area)
+    s.settings_fit = fit_of(s.settings_size(), SETTINGS_WIDE, SETTINGS_TALL, s.area)
+}

@@ -54,11 +54,8 @@ priv fn preview_centered(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, glyph
 }
 
 priv fn preview_entry_picture(s: blood_type.State, entry: Entry, points: f32) -> Option<ui.ImageId> {
-    if s.panel.pictures.shown(panel_picture_name(entry, panel_pixels(s, points))) is .Some(found) {
-        let (image, _, _) = found
-        return .Some(image)
-    }
-    .None
+    let pixels = panel_pixels(s, points)
+    s.panel.pictures.nearest(panel_picture_name(entry, pixels), pixels)
 }
 
 priv fn preview_big(k: Kit, mut v: ui.View<blood_type.Msg>, image: Option<ui.ImageId>, glyph: Glyph, size: f32, y: f32) {

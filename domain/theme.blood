@@ -3,8 +3,8 @@ namespace blood_type
 priv const THEME_PRESETS_MAX: u64 = 24
 priv const THEME_NAME_MAX_BYTES: u64 = 64
 pub const THEME_OPACITY_MIN: f64 = 0.70
-pub const THEME_RADIUS_MAX: f64 = 20.0
-pub const THEME_SCALE_MIN: f64 = 0.8
+pub const THEME_RADIUS_MAX: f64 = 28.0
+pub const THEME_SCALE_MIN: f64 = 0.5
 pub const THEME_SCALE_MAX: f64 = 1.6
 priv const THEME_RADIUS: f64 = 12.0
 priv const THEME_DARK_NAME: str = "Savant Dark"

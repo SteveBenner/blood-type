@@ -227,11 +227,8 @@ pub fn panel_listen_row(mut v: ui.View<blood_type.Msg>, index: u64) {
 
 priv fn panel_image(s: blood_type.State, entry: Entry, points: f32) -> Option<ui.ImageId> {
     if !(entry.kind is .App || entry.kind is .Emoji) { return .None }
-    if s.panel.pictures.shown(panel_picture_name(entry, panel_pixels(s, points))) is .Some(found) {
-        let (image, _, _) = found
-        return .Some(image)
-    }
-    .None
+    let pixels = panel_pixels(s, points)
+    s.panel.pictures.nearest(panel_picture_name(entry, pixels), pixels)
 }
 
 priv fn panel_slide(s: blood_type.State) -> f32 {
@@ -432,6 +429,7 @@ priv fn panel_hints(s: blood_type.State) -> Vec<PanelHint> {
 priv fn panel_hint_width(k: Kit, mut v: ui.View<blood_type.Msg>, hint: PanelHint) -> f32 {
     let wide = k.width(mut v, hint.word, if hint.verb { .MetaStrong } else { .Meta })
     if hint.done { return k.u(20.0) + wide }
+    if hint.verb { return wide + k.u(28.0) + 2.0 }
     for cap in hint.caps { wide += k.cap_width(mut v, cap) }
     if hint.caps.len() > 1u64 { wide += k.u(4.0) * (hint.caps.len() - 1u64).to_f32() }
     wide + k.u(8.0)
@@ -444,7 +442,7 @@ priv fn panel_hint_draw(k: Kit, mut v: ui.View<blood_type.Msg>, hint: PanelHint,
         }
         k.ink(mut v, hint.word, .Meta, k.text_quiet, ui.Rect.new(k.u(20.0), k.u(2.0), width - k.u(20.0), k.u(16.0)), .Left, .Right)
     } else if hint.verb {
-        let words = width - k.u(28.0)
+        let words = width - k.u(28.0) - 1.0
         k.ink(mut v, hint.word, .MetaStrong, k.text, ui.Rect.new(0.0, k.u(2.0), words, k.u(16.0)), .Left, .Right)
         k.place(mut v, "cap", ui.Rect.new(words + k.u(8.0), 0.0, k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
             k.cap(mut v, "enter", "enter", true)
@@ -644,8 +642,9 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
         }
     }
     let right = wide - k.u(18.0)
-    let ways = empty && mode is .All
-    let end: f32 = if ways { right - panel_ways_width(k, mut v, s.shared.clips) - k.u(16.0) } else { wide - k.u(140.0) }
+    let ways_from = right - panel_ways_width(k, mut v, s.shared.clips) - k.u(16.0)
+    let ways = empty && mode is .All && ways_from >= k.u(334.0)
+    let end: f32 = if ways { ways_from } else if empty && mode is .All { right } else { wide - k.u(140.0) }
     let clear = ui.Color.clear()
     let ink = if empty { k.placeholder } else { k.text }
     let style = v.style(ui.Style {
@@ -699,8 +698,8 @@ priv fn panel_sheet(k: Kit, from: f32, to: f32, alpha: f32) -> PanelSheet {
     PanelSheet { fill: fill, gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }) }
 }
 
-priv fn panel_surface(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, sheet: PanelSheet, alpha: f32, scale: f32, anchor_y: f32, body: (mut ui.View<blood_type.Msg>) -> ()) {
-    let radius = k.u(k.radius)
+priv fn panel_surface(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, round: f32, sheet: PanelSheet, alpha: f32, scale: f32, anchor_y: f32, body: (mut ui.View<blood_type.Msg>) -> ()) {
+    let radius = k.u(round)
     let shade = ui.Style {
         radius: radius
         bg: .Some(ui.Color.clear())
@@ -727,7 +726,12 @@ priv fn panel_surface(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.R
     }
     k.placed(mut v, key, at, face, body) { mut v =>
         v.on_click(Msg.Panel { msg: PanelMsg.Keep })
-        v.on_right_click(Msg.Panel { msg: PanelMsg.Settings })
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+            match e.kind {
+                .Down { button, .. } => if button is .Right { panel_send(.BarMenu { x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass },
+                _ => .Pass,
+            }
+        }
     }
 }
 
@@ -745,22 +749,23 @@ priv fn panel_tip(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, x: f32, y: 
 priv fn panel_tips(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, wide: f32) {
     let now = s.shared.now_ns
     let left = k.u(s.shared.spot.left.to_f32())
+    let sheet = k.u(s.shared.spot.sheet_left.to_f32())
     let bar = s.shared.spot.top.to_f32()
     let top = k.u(panel_sheet_top(s))
-    let edge = k.u((s.shared.spot.strip + panel_width(s.shared.settings.show_preview)).to_f32())
+    let edge = k.u((s.shared.spot.strip + s.shared.spot.strip_wide).to_f32())
     if panel_waited(now, s.panel.over_since, 500u64) {
-        if s.panel.over == "bar" { panel_tip(k, mut v, "Drag to move. Double-click to center. Right-click for settings.", left + k.u(6.0), k.u(bar + (if s.shared.spot.up || bar < 36.0 { 64.0 } else { -32.0 })), edge) }
+        if s.panel.over == "bar" { panel_tip(k, mut v, "Drag to move. Double-click to center. Right-click for options.", left + k.u(6.0), k.u(bar + (if (s.shared.spot.up && !s.shared.spot.beside) || bar < 36.0 { 64.0 } else { -32.0 })), edge) }
         if s.panel.over == "clear" { panel_tip(k, mut v, "Clear", left + wide - k.u(42.0), k.u(bar + 50.0), edge) }
         if s.panel.over == "note" {
             let note = panel_note(s)
-            if k.width(mut v, note.text, .Meta) > k.u(300.0) { panel_tip(k, mut v, note.text, left + k.u(54.0), top + k.u(panel_drawn_height(s) - 58.0), edge) }
+            if k.width(mut v, note.text, .Meta) > k.u(300.0) { panel_tip(k, mut v, note.text, sheet + k.u(54.0), top + k.u(panel_drawn_height(s) - 58.0), edge) }
         }
     }
     if s.panel.hover is .Some(at) && !panel_grid(s) && panel_waited(now, s.panel.hover_since, 500u64) && at < s.panel.hits.len() {
         let name = s.panel.hits[at].entry.name.clone()
         let room = k.u(if s.shared.settings.show_preview { 248.0 } else { 488.0 })
         if k.width(mut v, name, .Name) > room {
-            panel_tip(k, mut v, name, left + k.u(54.0), top + k.u(6.0 + at.to_f32() * PANEL_ROW - s.panel.scroll + PANEL_ROW + 8.0), edge)
+            panel_tip(k, mut v, name, sheet + k.u(54.0), top + k.u(6.0 + at.to_f32() * PANEL_ROW - s.panel.scroll + PANEL_ROW + 8.0), edge)
         }
     }
 }
@@ -775,20 +780,23 @@ pub fn draw_panel(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     if !panel_visible(s) { return }
     let pose = panel_pose(s)
     let up = s.shared.spot.up
-    let left = k.u(s.shared.spot.left.to_f32())
-    let field = ui.Rect.new(left, k.u(s.shared.spot.top.to_f32()), across, k.u(56.0))
+    let left = k.u(s.shared.spot.sheet_left.to_f32())
+    let beside = s.shared.spot.beside
+    let long = k.u(s.shared.spot.bar.to_f32())
+    let field = ui.Rect.new(k.u(s.shared.spot.left.to_f32()), k.u(s.shared.spot.top.to_f32()), long, k.u(56.0))
     draw_guide(k, s, mut v)
-    let span: f32 = 464.0
-    panel_bar(k, mut v, "field", field, pose, up, { mut v => panel_field(k, s, mut v, across) })
+    let span: f32 = if beside { 400.0 } else { 464.0 }
+    panel_bar(k, mut v, "field", field, pose, up, span, { mut v => panel_field(k, s, mut v, long) })
     let full = k.u(panel_drawn_height(s))
     if full > 0.0 && !grab_moves(s) {
         let tall: f32 = if pose.panel_grown >= 1.0 { full } else { std.f32.min(full, k.u(56.0) + (full - k.u(56.0)) * pose.panel_grown) }
         let high = k.u(panel_sheet_top(s))
         let at = ui.Rect.new(left, if up { high + full - tall - k.u(pose.panel_dy) } else { high + k.u(pose.panel_dy) }, across, tall)
         let points = tall / k.scale
-        let sheet = if up { panel_sheet(k, (400.0 - points) / span, 400.0 / span, k.opacity) } else { panel_sheet(k, 64.0 / span, (64.0 + points) / span, k.opacity) }
-        let anchor = if up { 1.0 + k.u(36.0) / tall } else { -k.u(36.0) / tall }
-        panel_surface(k, mut v, "sheet", at, sheet, pose.panel_alpha, pose.scale, anchor) { mut v =>
+        let sheet = if up { panel_sheet(k, (400.0 - points) / span, 400.0 / span, k.opacity) } else { panel_sheet(k, (span - 400.0) / span, (span - 400.0 + points) / span, k.opacity) }
+        let middle = k.u(if beside { -28.0 } else { 36.0 }) / tall
+        let anchor = if up { 1.0 + middle } else { -middle }
+        panel_surface(k, mut v, "sheet", at, k.radius, sheet, pose.panel_alpha, pose.scale, anchor) { mut v =>
             k.cut(mut v, "body", ui.Rect.new(0.0, 0.0, across, tall), 0.0, if up { full - tall } else { 0.0 }, across) { mut v =>
                 if !(s.panel.verdict is .Quiet) {
                     panel_block(k, s, mut v)
@@ -803,18 +811,18 @@ pub fn draw_panel(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
                 panel_footer(k, s, mut v, full - k.u(36.0))
             }
         }
+        if pose.panel_grown >= 1.0 && !menu_open(s) { draw_corners(k, s, mut v, at) }
     }
-    if !grab_moves(s) && !menu_open(s) { panel_tips(k, s, mut v, across) }
+    if !grab_moves(s) && s.panel.pull is .None && !menu_open(s) { panel_tips(k, s, mut v, long) }
     draw_menu(k, s, mut v)
 }
 
-priv fn panel_bar(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, pose: PanelPose, up: bool, body: (mut ui.View<blood_type.Msg>) -> ()) {
+priv fn panel_bar(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, pose: PanelPose, up: bool, span: f32, body: (mut ui.View<blood_type.Msg>) -> ()) {
     let grown = k.u(160.0) + (at.w - k.u(160.0)) * pose.field_grown
     let shift = (at.w - grown) / 2.0
-    let span: f32 = 464.0
-    let from: f32 = if up { 408.0 } else { 0.0 }
+    let from: f32 = if up { span - 56.0 } else { 0.0 }
     let field = ui.Rect.new(at.x + shift, at.y + k.u(pose.field_dy), grown, at.h)
-    panel_surface(k, mut v, key, field, panel_sheet(k, from / span, (from + 56.0) / span, k.opacity), pose.field_alpha, pose.scale, 0.5) { mut v =>
+    panel_surface(k, mut v, key, field, k.bar_radius, panel_sheet(k, from / span, (from + 56.0) / span, k.opacity), pose.field_alpha, pose.scale, 0.5) { mut v =>
         k.cut(mut v, "x", ui.Rect.new(0.0, 0.0, grown, at.h), shift, 0.0, at.w) { mut v => body(mut v) }
     }
 }
@@ -824,7 +832,7 @@ pub fn draw_sample(s: blood_type.Shared, k: Kit, mut v: ui.View<blood_type.Msg>)
     let root = v.open_stack("sample", ui.Box { w: ui.Sizing.Fixed { pt: across }, h: ui.Sizing.Fixed { pt: k.u(164.0) } })
     defer v.end(move root)
     let span: f32 = 464.0
-    panel_surface(k, mut v, "field", ui.Rect.new(0.0, 0.0, across, k.u(56.0)), panel_sheet(k, 0.0, 56.0 / span, k.opacity), 1.0, 1.0, 0.5) { mut v =>
+    panel_surface(k, mut v, "field", ui.Rect.new(0.0, 0.0, across, k.u(56.0)), k.bar_radius, panel_sheet(k, 0.0, 56.0 / span, k.opacity), 1.0, 1.0, 0.5) { mut v =>
         k.place(mut v, "mark", ui.Rect.new(k.u(20.0), k.u(18.0), k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
             k.glyph(mut v, "glyph", .Search, k.u(20.0), k.text_quiet)
         }
@@ -836,7 +844,7 @@ pub fn draw_sample(s: blood_type.Shared, k: Kit, mut v: ui.View<blood_type.Msg>)
             k.glyph(mut v, "glyph", .Close, k.u(16.0), k.text_quiet)
         }
     }
-    panel_surface(k, mut v, "sheet", ui.Rect.new(0.0, k.u(64.0), across, k.u(100.0)), panel_sheet(k, 64.0 / span, 164.0 / span, k.opacity), 1.0, 1.0, 0.5) { mut v =>
+    panel_surface(k, mut v, "sheet", ui.Rect.new(0.0, k.u(64.0), across, k.u(100.0)), k.radius, panel_sheet(k, 64.0 / span, 164.0 / span, k.opacity), 1.0, 1.0, 0.5) { mut v =>
         k.fill(mut v, ui.Rect.new(k.u(6.0), k.u(50.0), k.u(628.0), k.u(PANEL_ROW)), k.selected, k.row_radius())
         let first = Hit { entry: Entry { kind: .File, id: "a", name: "Report.pdf", detail: "~/Documents", path: "", icon: "", words: "" }, score: 0, marks: [0u32, 1u32, 2u32] }
         let second = Hit { entry: Entry { kind: .Folder, id: "b", name: "Reports", detail: "~/Documents", path: "", icon: "folder", words: "" }, score: 0, marks: [0u32, 1u32, 2u32] }

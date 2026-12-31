@@ -4,6 +4,7 @@ priv const KIT_UI_REGULAR: u8 = 16u8
 priv const KIT_UI_MEDIUM: u8 = 17u8
 priv const KIT_UI_SEMIBOLD: u8 = 18u8
 priv const KIT_UI_MONO: u8 = 19u8
+priv const KIT_RADIUS_MOST: f32 = 20.0
 
 pub struct Kit {
     roles: Roles
@@ -39,6 +40,7 @@ pub struct Kit {
     control_edge: ui.Color
     popover: ui.Color
     radius: f32
+    bar_radius: f32
     opacity: f32
     dark: bool
     gradient: bool
@@ -90,7 +92,8 @@ priv fn kit_from(r: Roles, scale: f64, platform: Platform) -> Kit {
         control: kit_solid(r.control)
         control_edge: kit_solid(r.control_edge)
         popover: kit_solid(r.popover)
-        radius: r.radius.to_f32()
+        radius: std.f32.min(KIT_RADIUS_MOST, r.radius.to_f32())
+        bar_radius: r.radius.to_f32()
         opacity: r.opacity.to_f32()
         dark: r.dark
         gradient: r.gradient

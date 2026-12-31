@@ -1,7 +1,7 @@
 schema: bstack.app/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.1
+version: 0.2.2
 repository_environment: public
 launcher: blood-type
 language: "Blood 0.0.26. No C, Objective-C, or C++ source of its own; the ui package brings its native shell"
@@ -83,10 +83,14 @@ requirements:
     R-L5: "The design follows specs/design/blood-type-surface.design.yml."
     R-L6: "The bar moves when it is dragged by any part that is not text or a button. BloodType opens where the bar was last put, on the display with the pointer, always fully visible. The place is kept as a share of the display, so it fits every size."
     R-L7: "While the bar moves, guide lines show a grid made from the size of the display: left, center, and right, by top, upper, middle, lower, and bottom. The bar snaps to a line when it comes close, and the center pulls the strongest. A double click on the bar brings it back to the first place."
-    R-L8: "The results open below the bar, or above it when there is no room below."
+    R-L8: "On Auto, the results open below the bar, and above it once the bar is so low that they no longer fit below, judged by the height of the screen. The user can instead choose left of the bar, right of the bar, or above it. Beside the bar, the two never overlap, a gap of 8 points stays between them, and their top edges line up, or their bottom edges when the bar is low. The center line then centers the bar and the results together."
+    R-L9: "A right click on the bar, also on its text and buttons, opens a menu: Settings first, then where the results show, with a check mark at the present choice."
+    R-L10: "The two bottom corners of the results resize the whole interface when they are dragged, from 50 to 160 percent, and never so far that the results leave the screen or change sides. The size is saved when the corner is let go. Three small dots mark a corner under the pointer. The settings window never gets smaller than 80 percent, so it stays readable."
+    R-L11: "The corner radius goes up to 28 points, half the height of the bar, which makes the bar a full pill. The other parts stop at 20."
   system:
     R-Y1: "A global shortcut, Alt+Space by default. Linux uses the desktop's GlobalShortcuts portal, which asks the user once. A refusal or a conflict is shown with the way to change it. When GNOME itself uses the keys, a button frees them for BloodType and another gives them back. macOS and Windows get the number of the key on the keyboard, from BloodType's own table, never the number of the character."
     R-Y7: "The shortcut's own keys never type into the field. On Linux the panel shows at once and takes the keyboard when the shortcut key is released, or after one second. A space typed into an empty field is ignored. While the keys are held, GNOME repeats the shortcut; the repeats count as one press."
+    R-Y8: "Opening the panel never makes the desktop show a message, such as GNOME's 'BloodType is ready'. On X11 the panel is a utility window, which GNOME does not announce."
     R-Y2: "A tray icon with a menu: Open BloodType, Settings, Quit."
     R-Y3: "One instance per user. A second start opens the first one's panel."
     R-Y4: "Start at login is a switch, off by default."

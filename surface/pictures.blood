@@ -138,6 +138,29 @@ pub fn Pictures.shown(p: Pictures, name: str) -> Option<(ui.ImageId, u32, u32)> 
     .None
 }
 
+priv fn pictures_apart(name: str) -> (str, str) {
+    let first = name.find(":") ?? name.len()
+    let rest: str = name[first..name.len()].clone()
+    let at: u64 = 1u64
+    while at < rest.len() && rest.byte(at) != 58u8 { at += 1u64 }
+    (name[0u64..first].clone(), rest[std.num.min(at, rest.len())..rest.len()].clone())
+}
+
+pub fn Pictures.nearest(p: Pictures, name: str, pixels: u32) -> Option<ui.ImageId> {
+    if p.shown(name) is .Some(found) { return .Some(found.0) }
+    let (family, id) = pictures_apart(name)
+    let best: u32 = 0u32
+    let image: Option<ui.ImageId> = .None
+    for i in 0..p.items.len() {
+        if !p.items[i].name.ends_with(id) || p.items[i].width <= best || p.items[i].width * 2u32 < pixels { continue }
+        let (kin, own) = pictures_apart(p.items[i].name)
+        if kin != family || own != id { continue }
+        best = p.items[i].width
+        image = .Some(p.items[i].image)
+    }
+    image
+}
+
 priv fn pictures_straight(picture: Picture) -> Vec<u8> {
     let count = picture.bgra.len()
     let out: Vec<u8> = Vec.with_capacity(count)

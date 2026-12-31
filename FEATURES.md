@@ -4,8 +4,8 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | | |
 |---|---|
-| Registry for | 0.2.1 |
-| Last audited | 2026-12-30 |
+| Registry for | 0.2.2 |
+| Last audited | 2026-12-31 |
 | Coverage | Complete |
 | Checked on | Ubuntu 26.04, GNOME Shell on Wayland, in a separate desktop session without a screen, drawn in software. 0.1.5 is also installed and running on one Ubuntu 26.04 laptop, where the shortcut and the index are active |
 
@@ -13,13 +13,13 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | Build | Deploy | Count | Share |
 |---|---|---:|---:|
-| ✅ Shipped | 🟢 Live | 30 | 79% |
+| ✅ Shipped | 🟢 Live | 33 | 80% |
 | 🟡 Partial | ⚫ No runtime path | 2 | 5% |
 | ⚪ Planned | ⚫ No runtime path | 2 | 5% |
-| 🟡 Partial | 🟢 Live | 1 | 3% |
+| 🟡 Partial | 🟢 Live | 1 | 2% |
 | 🟡 Partial | 🔵 Built, not in use yet | 2 | 5% |
-| ✅ Shipped | 🔵 Built, not in use yet | 1 | 3% |
-| All | | 38 | 100% |
+| ✅ Shipped | 🔵 Built, not in use yet | 1 | 2% |
+| All | | 41 | 100% |
 
 ## 1. Search
 
@@ -101,7 +101,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 **✅ Shipped · 🟢 Live · —** Savant Dark, Savant Light, and Auto, which follows the system and is dark when the system has no preference.
 
 ### 5.2 · Size, opacity, corners, colors, and gradient
-**✅ Shipped · 🟢 Live · —** Every control is drawn by BloodType. A color has a field, sliders, a text value, and the last colors used. Looks can be saved, named, and deleted, and each step can be undone.
+**✅ Shipped · 🟢 Live · —** Every control is drawn by BloodType. A color has a field, sliders, a text value, and the last colors used. Looks can be saved, named, and deleted, and each step can be undone. The radius goes up to 28 points, where the bar is a full pill; the other parts stop at 20, because a list cannot be a pill.
 
 ### 5.3 · Contrast check
 **✅ Shipped · 🟢 Live · —** Reports text under 4.5 to 1 and offers the nearest readable color. It never stops a choice.
@@ -110,15 +110,24 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 **✅ Shipped · 🟢 Live · —** None, Fade, Rise, Focus, Unfold, Settle, Sweep, and Spring. The reduced motion setting of the system wins.
 
 ### 5.5 · Move the bar
-**✅ Shipped · 🟢 Live · —** The bar moves by any part that is not text or a button, and BloodType opens where it was put. The place is kept as a share of the screen, so it fits another display. The results open above the bar when 472 points do not fit below it.
+**✅ Shipped · 🟢 Live · —** The bar moves by any part that is not text or a button, and BloodType opens where it was put. The place is kept as a share of the screen, so it fits another display.
 
 ### 5.6 · Guide lines
 **✅ Shipped · 🟢 Live · —** Fifteen places made from the size of the screen: three across and five down. The bar snaps within 14 points, and within 28 at the center. A double click brings it back to the first place. The bar, the results, and the lines are drawn in one window, because closing a second one froze the panel for a second on GNOME.
 
+### 5.7 · Where the results show
+**✅ Shipped · 🟢 Live · —** Auto shows them below the bar, and above it when 472 points do not fit below. The user can choose left of the bar, right of it, or always above. Beside the bar, the bar gets 320 to 560 points, a gap of 8 stays between the two, and their top edges line up, or the bottom edges when the bar is low. The center line then centers both together.
+
+### 5.8 · The menu of the bar
+**✅ Shipped · 🟢 Live · —** A right click anywhere on the bar, also on its text, opens it: Settings first, then the four sides for the results with a check mark at the present one. It works with the arrow keys and Enter too. A result keeps its own menu.
+
+### 5.9 · Resize by a corner
+**✅ Shipped · 🟢 Live · —** The two bottom corners of the results make the whole interface larger or smaller, from 50 to 160 percent. The corner follows the pointer, and the size stops where the results would leave the screen or change sides. Three small dots show the corner, because the ui package has no diagonal pointer. The settings window stays at 80 percent or more.
+
 ## 6. System
 
 ### 6.1 · Global shortcut
-**✅ Shipped · 🟢 Live · —** Alt+Space through GNOME's portal, which asks once. The answer lasts over restarts, and BloodType does not ask again by itself after a refusal. The app entry must be installed, or the portal turns BloodType away. The panel shows when the key goes down and takes the keyboard when it comes up. GNOME keeps the key's release to itself, so a panel that took the keyboard earlier would see Space as held, fill with spaces, and lose the first real one. GNOME also repeats the shortcut while the keys are held, and BloodType counts the repeats as one press.
+**✅ Shipped · 🟢 Live · —** Alt+Space through GNOME's portal, which asks once. The answer lasts over restarts, and BloodType does not ask again by itself after a refusal. The app entry must be installed, or the portal turns BloodType away. The panel shows when the key goes down and takes the keyboard when it comes up. GNOME keeps the key's release to itself, so a panel that took the keyboard earlier would see Space as held, fill with spaces, and lose the first real one. GNOME also repeats the shortcut while the keys are held, and BloodType counts the repeats as one press. Because the panel waits for the keyboard, GNOME used to announce "BloodType is ready"; the panel is now a utility window, which GNOME never announces.
 
 ### 6.2 · Free the key
 **✅ Shipped · 🟢 Live · —** GNOME uses Alt+Space for the window menu. One button frees it for BloodType, saves the old value, and gives it back on request.

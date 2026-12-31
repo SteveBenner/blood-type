@@ -37,7 +37,11 @@ The command is `blood-type`. BloodType is written in [Blood](https://github.com/
 
 ### Move the bar
 
-Drag the bar by any part that is not text or a button. Guide lines show the grid of your screen, and the bar snaps to them, most easily in the center. BloodType opens where you left it. A right click on the bar opens the settings. A double click on the bar brings it back to its first place.
+Drag the bar by any part that is not text or a button. Guide lines show the grid of your screen, and the bar snaps to them, most easily in the center. BloodType opens where you left it. A double click on the bar brings it back to its first place.
+
+A right click on the bar opens a menu with the settings and the side where the results show: left of the bar, right of it, above it, or Auto. Auto shows them below the bar, and above it when the bar is low on the screen.
+
+Drag a bottom corner of the results to make everything larger or smaller.
 
 ### The first start on GNOME
 

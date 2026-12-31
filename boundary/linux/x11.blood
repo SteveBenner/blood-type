@@ -8,6 +8,7 @@ const WINDOWS_MAX: u64 = 1_024
 const PROPERTY_MAX_WORDS: u32 = 4_096
 const NAME_MAX_BYTES: u64 = 256
 const COOKIE_NAME: str = "MIT-MAGIC-COOKIE-1"
+const ATOM_ATOM: u32 = 4
 const CARDINAL_ATOM: u32 = 6
 const STRING_ATOM: u32 = 31
 const WM_NAME_ATOM: u32 = 39
@@ -312,6 +313,10 @@ fn dress_on(mut d: Display, window: u32) needs { std.sys.Net, std.sys.Poll, std.
         class.push(0)
     }
     change_property(mut d, window, 0, WM_CLASS_ATOM, STRING_ATOM, 8, class.view_of())?
+    let sort = atom(mut d, "_NET_WM_WINDOW_TYPE")?
+    let utility: Vec<u8> = []
+    put32(mut utility, atom(mut d, "_NET_WM_WINDOW_TYPE_UTILITY")?.to_u64())
+    change_property(mut d, window, 0, sort, ATOM_ATOM, 32, utility.view_of())?
     let user_time = atom(mut d, "_NET_WM_USER_TIME")?
     let quiet: Vec<u8> = []
     put32(mut quiet, 0)

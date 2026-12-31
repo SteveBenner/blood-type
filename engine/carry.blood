@@ -38,12 +38,12 @@ pub struct Held {
 }
 
 fn carry_strip(s: State, mut h: Held, at: Places) needs { Bell, std.sys.Fs, std.sys.Clock } {
-    if !h.dressed || !panel_visible(s) || grab_moves(s) { return }
+    if !h.dressed || !panel_visible(s) || grab_moves(s) || pull_moves(s) { return }
     let points = s.shared.panel_scale() * s.panel.backing.to_f64()
     let spot = s.shared.spot
     let want = Strip {
         x: std.f64.round(spot.strip * points).to_u32()
-        wide: std.f64.round(panel_width(s.shared.settings.show_preview) * points).to_u32()
+        wide: std.f64.round(spot.strip_wide * points).to_u32()
         tall: std.f64.round(spot.tall * points).to_u32()
     }
     if want == h.strip { return }
@@ -203,13 +203,11 @@ fn carry_place(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHo
     let seat = std.simd.f32x4.to_array(display.visible)
     let area = Area { x: seat[0].to_f64(), y: seat[1].to_f64(), w: seat[2].to_f64(), h: seat[3].to_f64() }
     if area.w <= 0.0 || area.h <= 0.0 { return }
-    let scale = s.shared.settings.look.scale
     s.shared.area = area
     s.shared.from_top = display.flags & ui.DISPLAY_TOP_LEFT_ORIGIN != 0
-    s.shared.panel_fit = fit_of(scale, panel_width(s.shared.settings.show_preview), PANEL_TALL, area)
+    s.shared.fit()
     let room = s.shared.room()
     s.shared.spot = room.spot(room.kept(s.shared.settings.place))
-    s.shared.settings_fit = fit_of(scale, SETTINGS_WIDE, SETTINGS_TALL, area)
 }
 
 fn carry_day(at: std.time.Timestamp) -> str needs { std.sys.Clock } {
