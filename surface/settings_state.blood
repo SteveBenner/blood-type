@@ -4,7 +4,7 @@ namespace blood_type
 pub enum SettingsPage { Appearance, Search, Index, Shortcut, Updates, Report, About }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum SettingsSeg { Theme, EditTheme, Direction }
+pub enum SettingsSeg { Theme, EditTheme, Shape }
 
 @derive(std.Eq, Copy, std.Show)
 pub enum SettingsSlider { Size, Opacity, Radius }
@@ -22,8 +22,15 @@ pub enum Act {
     ColorReset { role: u64 }
     ResetColors
     Gradient
-    Well { second: bool }
+    ContrastSwitch
     Swap
+    Spread
+    StopBar
+    Stop { ix: u64 }
+    StopColor
+    StopRemove
+    Angle
+    Center
     Preset { ix: u64 }
     PresetDelete { ix: u64 }
     PresetRename { ix: u64 }
@@ -158,6 +165,8 @@ pub struct SettingsState {
     rename: Option<u64> = .None
     rename_field: ui.TextField = ui.TextField {}
     popover: Option<SettingsPopover> = .None
+    stop_sel: u64 = 0
+    stop_moved: bool = false
     hex: ui.TextField = ui.TextField {}
     pictures: Pictures = Pictures {}
     field_side: bool = false

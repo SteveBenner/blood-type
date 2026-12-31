@@ -44,7 +44,7 @@ pub struct Kit {
     opacity: f32
     dark: bool
     gradient: bool
-    gradient_vertical: bool
+    blend: Blend
     scale: f32
     platform: Platform
 }
@@ -97,7 +97,7 @@ priv fn kit_from(r: Roles, scale: f64, platform: Platform) -> Kit {
         opacity: r.opacity.to_f32()
         dark: r.dark
         gradient: r.gradient
-        gradient_vertical: r.gradient_vertical
+        blend: gradient_copied(r.blend)
         scale: scale.to_f32()
         platform: platform
     }

@@ -74,6 +74,8 @@ fn shot_paint(mut s: State, out: str) -> bool needs { ui.WindowHost } {
         { _, move _, mut _ => {} },
     ) {
         turns += 1
+        panel_prepare_gradient(mut s)
+        if s.settings.shown { appearance_prepare(mut s) }
         let _ = r.with_window(shot) { mut w => if shot is .Settings { s.settings.pictures.settle(mut w) } else { s.panel.pictures.settle(mut w) } }
         if turns == SHOT_FOCUS_TURN && !s.settings.shown {
             let _ = r.send(mut s, .Panel, Msg.Panel { msg: .Keep }, { _, move _, mut cmds => cmds.focus(panel_field_id()) })

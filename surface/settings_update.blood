@@ -32,7 +32,9 @@ priv fn update_undo(mut s: State) {
     look.swatches = s.shared.settings.look.swatches.clone()
     s.shared.settings.look = look
     s.shared.keep_settings()
-    if s.settings.popover is .Some(p) { update_popover_load(mut s, p.role, p.well) }
+    if s.settings.popover is .Some(p) {
+        if p.well && p.role - EDITOR_STOP_ROLE >= appearance_roles(s).blend.stops.len() { s.settings.popover = .None } else { update_popover_load(mut s, p.role, p.well) }
+    }
 }
 
 priv fn update_animate(mut s: State, act: Act) {
@@ -397,7 +399,7 @@ priv fn update_popover_pictures(mut s: State, h: f64) {
 priv fn update_popover_load(mut s: State, role: u64, well: bool) {
     let color = appearance_rgba(s, role)
     let hsv = to_hsv(color)
-    let before = appearance_chosen(appearance_paint(s), role)
+    let before = if role >= EDITOR_STOP_ROLE { Option<str>.Some(hex(color)) } else { appearance_chosen(appearance_paint(s), role) }
     let opacity = s.shared.settings.look.opacity
     s.settings.popover = .Some(SettingsPopover { role, h: hsv.h, s: hsv.s, v: hsv.v, a: color.a, before, before_opacity: opacity, well })
     s.settings.hex.set(hex(color))
@@ -414,7 +416,7 @@ priv fn update_popover_open(mut s: State, role: u64, well: bool) {
 priv fn update_popover_close(mut s: State) {
     let .Some(p) = s.settings.popover.clone() else { return }
     s.settings.popover = .None
-    s.settings.focus = .Some(if p.well { Act.Well { second: p.role == 8 } } else { Act.ColorButton { role: p.role } })
+    s.settings.focus = .Some(if p.well { Act.StopColor } else { Act.ColorButton { role: p.role } })
 }
 
 priv fn update_popover_paint(mut s: State, p: SettingsPopover, write_hex: bool) {
@@ -539,10 +541,11 @@ priv fn update_segment(mut s: State, which: SettingsSeg, ix: u64) {
             s.shared.keep_settings()
         },
         .EditTheme => s.settings.edit_dark = .Some(ix == 0),
-        .Direction => {
+        .Shape => {
             update_remember(mut s)
-            let vertical = ix == 0
-            if appearance_dark(s) { s.shared.settings.look.dark.gradient_vertical = vertical } else { s.shared.settings.look.light.gradient_vertical = vertical }
+            let paint = appearance_paint(s)
+            paint.shape = if ix == 0 { GradientShape.Linear } else { GradientShape.Radial }
+            editor_put(mut s, move paint)
             s.shared.keep_settings()
         },
     }
@@ -558,12 +561,82 @@ priv fn update_gradient(mut s: State) {
 
 priv fn update_swap(mut s: State) {
     update_remember(mut s)
-    let first = hex(appearance_rgba(s, 0))
-    let second = hex(appearance_rgba(s, 8))
-    let dark = appearance_dark(s)
-    appearance_set(mut s.shared.settings.look, dark, 0, .Some(second))
-    appearance_set(mut s.shared.settings.look, dark, 8, .Some(first))
+    let stops = editor_stops(s)
+    let at = editor_selected(s, stops.len())
+    s.settings.stop_sel = stops.len() - 1 - at
+    editor_put_stops(mut s, gradient_reversed(stops))
     s.shared.keep_settings()
+}
+
+priv fn update_spread(mut s: State) {
+    update_remember(mut s)
+    let stops = editor_stops(s)
+    editor_put_stops(mut s, gradient_spread(stops))
+    s.shared.keep_settings()
+}
+
+priv fn update_stop_place(mut s: State, ix: u64, at: f64) -> u64 {
+    let stops = editor_stops(s)
+    let (moved, found) = gradient_moved(stops, ix, at)
+    s.settings.stop_sel = found
+    editor_put_stops(mut s, move moved)
+    found
+}
+
+priv fn update_stop_remove(mut s: State, ix: u64) {
+    let stops = editor_stops(s)
+    if stops.len() <= GRADIENT_STOPS_MIN || ix >= stops.len() { return }
+    update_remember(mut s)
+    s.settings.stop_sel = std.num.min(ix, stops.len() - 2)
+    editor_put_stops(mut s, gradient_removed(stops, ix))
+    s.shared.keep_settings()
+}
+
+priv fn update_stop_drag(mut s: State, rx: f64, phase: SettingsDrag) {
+    let place = editor_bar_place(rx)
+    if phase == .Start {
+        let r = appearance_roles(s)
+        let (near, held) = editor_near(r.blend, place)
+        s.settings.stop_sel = near
+        s.settings.stop_moved = false
+        if !held && r.blend.stops.len() < GRADIENT_STOPS_MAX {
+            let at = std.f64.clamp(place, 0.0, 1.0)
+            let color = hex(gradient_color_at(r.blend.stops, at))
+            update_remember(mut s)
+            s.settings.stop_moved = true
+            let stops = editor_stops(s)
+            let (longer, found) = gradient_added(stops, color, at)
+            s.settings.stop_sel = found
+            editor_put_stops(mut s, move longer)
+        }
+        s.settings.focus = .Some(Act.Stop { ix: s.settings.stop_sel })
+        s.settings.ring = false
+        return
+    }
+    if phase == .Move {
+        if !s.settings.stop_moved { update_remember(mut s) }
+        s.settings.stop_moved = true
+        let found = update_stop_place(mut s, s.settings.stop_sel, place)
+        s.settings.focus = .Some(Act.Stop { ix: found })
+    }
+    if phase == .End && s.settings.stop_moved {
+        s.settings.stop_moved = false
+        s.shared.keep_settings()
+    }
+}
+
+priv fn update_shape_drag(mut s: State, act: Act, rx: f64, ry: f64, phase: SettingsDrag) {
+    if phase == .Start {
+        update_remember(mut s)
+        s.settings.focus = .Some(act)
+        s.settings.ring = false
+    }
+    if act == .Center {
+        editor_center(mut s, rx, ry)
+    } else if editor_dial_angle(rx, ry) is .Some(angle) {
+        editor_turn(mut s, angle)
+    }
+    if phase == .End { s.shared.keep_settings() }
 }
 
 priv fn update_fix(mut s: State) {
@@ -582,13 +655,18 @@ priv fn update_fix(mut s: State) {
                 }
             }
         },
-        .SecondColor => {
+        .Soften => {
+            let stops = editor_stops(s)
             let first = appearance_rgba(s, 0)
-            let second = appearance_rgba(s, 8)
             for step in 1..11u64 {
                 let part = step.to_f64() / 10.0
-                let mixed = Rgba { r: second.r + (first.r - second.r) * part, g: second.g + (first.g - second.g) * part, b: second.b + (first.b - second.b) * part, a: second.a }
-                appearance_set(mut s.shared.settings.look, dark, 8, .Some(hex(mixed)))
+                let softer: Vec<Stop> = []
+                for i in 0..stops.len() {
+                    let from = parse_hex(stops[i].color.clone()) ?? first
+                    let mixed = Rgba { r: from.r + (first.r - from.r) * part, g: from.g + (first.g - from.g) * part, b: from.b + (first.b - from.b) * part, a: from.a }
+                    softer.push(Stop { color: hex(mixed), at: stops[i].at })
+                }
+                editor_put_stops(mut s, move softer)
                 let still = false
                 for pair in weak_pairs(appearance_roles(s)) {
                     if !pair.readable && pair.role.starts_with("text") { still = true }
@@ -771,8 +849,22 @@ priv fn update_act(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
             s.shared.keep_settings()
         },
         .Gradient => update_gradient(mut s),
-        .Well { second } => update_popover_open(mut s, if second { 8 } else { 0 }, true),
+        .ContrastSwitch => {
+            update_remember(mut s)
+            s.shared.settings.look.contrast_check = !s.shared.settings.look.contrast_check
+            update_animate(mut s, .ContrastSwitch)
+            s.shared.repaint()
+            s.shared.keep_settings()
+        },
         .Swap => update_swap(mut s),
+        .Spread => update_spread(mut s),
+        .Stop { ix } => s.settings.stop_sel = ix,
+        .StopColor => {
+            let count = appearance_roles(s).blend.stops.len()
+            update_popover_open(mut s, EDITOR_STOP_ROLE + editor_selected(s, count), true)
+        },
+        .StopRemove => update_stop_remove(mut s, editor_selected(s, appearance_roles(s).blend.stops.len())),
+        .StopBar | .Angle | .Center => {},
         .Preset { ix } => {
             if s.settings.rename != .Some(ix) {
                 update_remember(mut s)
@@ -990,13 +1082,35 @@ priv fn update_arrow(mut s: State, dx: i64, dy: i64, big: bool, mut cmds: ui.Cmd
                         .Light => 2,
                     },
                     .EditTheme => if appearance_dark(s) { 0 } else { 1 },
-                    .Direction => if appearance_paint(s).gradient_vertical { 0 } else { 1 },
+                    .Shape => if appearance_paint(s).shape == .Radial { 1 } else { 0 },
                 }
                 let next = update_bounded(now, dx, count)
                 if next != now { update_segment(mut s, which, next) }
             }
         },
         .Slide { which } => update_slider_step(mut s, which, if dx != 0 { dx } else { -dy }, big),
+        .Stop { ix } => {
+            let stops = editor_stops(s)
+            if ix >= stops.len() { return }
+            let step: f64 = if big { 0.1 } else { 0.01 }
+            update_remember(mut s)
+            let found = update_stop_place(mut s, ix, stops[ix].at + (dx - dy).to_f64() * step)
+            update_focus_on(mut s, .Stop { ix: found }, mut cmds)
+            s.shared.keep_settings()
+        },
+        .Angle => {
+            update_remember(mut s)
+            let turn: f64 = if big { 15.0 } else { 1.0 }
+            editor_turn(mut s, gradient_angle(appearance_paint(s)) + (dx - dy).to_f64() * turn)
+            s.shared.keep_settings()
+        },
+        .Center => {
+            update_remember(mut s)
+            let step: f64 = if big { 0.1 } else { 0.01 }
+            let paint = appearance_paint(s)
+            editor_center(mut s, paint.center_x + dx.to_f64() * step, paint.center_y + dy.to_f64() * step)
+            s.shared.keep_settings()
+        },
         .Tile { ix } => {
             let next = update_bounded(ix, dx + dy * 4, 8)
             update_focus_on(mut s, .Tile { ix: next }, mut cmds)
@@ -1067,7 +1181,7 @@ priv fn update_activate(mut s: State, mut cmds: ui.Cmds<Msg>) {
         .Segment { .. } => {},
         _ => {
             update_act(mut s, focus, mut cmds)
-            if s.settings.ring && s.settings.popover is .Some(_) && focus is .ColorButton { .. } { cmds.focus(ui.Id.none()) }
+            if s.settings.ring && s.settings.popover is .Some(_) && (focus is .ColorButton { .. } || focus == .StopColor) { cmds.focus(ui.Id.none()) }
         },
     }
 }
@@ -1104,6 +1218,10 @@ priv fn update_delete(mut s: State, mut cmds: ui.Cmds<Msg>) {
         .Preset { ix } => if ix >= 2 { update_confirm(mut s, .PresetDelete { ix }, mut cmds) },
         .OwnRow { ix } | .OwnSwitch { ix } | .OwnRemove { ix } => update_own_remove(mut s, ix, mut cmds),
         .PopSwatch { ix } => update_pop_remove(mut s, ix),
+        .Stop { ix } => {
+            update_stop_remove(mut s, ix)
+            update_focus_on(mut s, .Stop { ix: s.settings.stop_sel }, mut cmds)
+        },
         _ => {},
     }
 }
@@ -1155,6 +1273,8 @@ pub fn settings_update(mut s: blood_type.State, move msg: blood_type.SettingsMsg
             match act {
                 .Slide { which } => update_slider_drag(mut s, which, rx.to_f64(), phase),
                 .PopField | .PopHue | .PopAlpha => update_popover_drag(mut s, act, rx.to_f64(), ry.to_f64(), phase),
+                .StopBar => update_stop_drag(mut s, rx.to_f64(), phase),
+                .Angle | .Center => update_shape_drag(mut s, act, rx.to_f64(), ry.to_f64(), phase),
                 _ => {},
             }
         },

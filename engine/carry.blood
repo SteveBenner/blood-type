@@ -505,6 +505,8 @@ fn carry_closed(mail: Mail, s: State, mut h: Held) needs { Bell } {
 }
 
 fn carry_pictures(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    panel_prepare_gradient(mut s)
+    if s.settings.shown { appearance_prepare(mut s) }
     let _ = r.with_window(.Panel) { mut w => s.panel.pictures.settle(mut w) }
     if s.settings.shown { let _ = r.with_window(.Settings) { mut w => s.settings.pictures.settle(mut w) } }
 }

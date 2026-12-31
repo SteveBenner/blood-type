@@ -194,22 +194,35 @@ priv struct ColorShade {
     passes: bool
 }
 
+priv fn color_least(text: Rgba, grounds: [Rgba], lights: Vec<f64>) -> f64 {
+    if text.a < 1.0 { return color_lowest(text, grounds) }
+    let own = color_luminance(text)
+    let lowest = 21.0
+    for i in 0..lights.len() {
+        let ratio = (std.f64.max(own, lights[i]) + 0.05) / (std.f64.min(own, lights[i]) + 0.05)
+        if ratio < lowest { lowest = ratio }
+    }
+    lowest
+}
+
 priv fn color_readable(text: Rgba, grounds: [Rgba], least: f64) -> ColorShade {
     let start = color_rounded(text)
-    if color_lowest(start, grounds) >= least { return ColorShade { color: start, passes: true } }
+    let lights: Vec<f64> = []
+    for ground in grounds { lights.push(color_luminance(ground)) }
+    if color_least(start, grounds, lights) >= least { return ColorShade { color: start, passes: true } }
     let white = Rgba { r: 1.0, g: 1.0, b: 1.0, a: text.a }
     let black = Rgba { r: 0.0, g: 0.0, b: 0.0, a: text.a }
     for step in 1u64..=100u64 {
         let amount = step.to_f64() / 100.0
         let lighter = color_rounded(color_mix(text, white, amount))
         let darker = color_rounded(color_mix(text, black, amount))
-        let light_ratio = color_lowest(lighter, grounds)
-        let dark_ratio = color_lowest(darker, grounds)
+        let light_ratio = color_least(lighter, grounds, lights)
+        let dark_ratio = color_least(darker, grounds, lights)
         if light_ratio >= least && (light_ratio >= dark_ratio || dark_ratio < least) {
             return ColorShade { color: lighter, passes: true }
         }
         if dark_ratio >= least { return ColorShade { color: darker, passes: true } }
     }
-    let best = if color_lowest(white, grounds) >= color_lowest(black, grounds) { white } else { black }
+    let best = if color_least(white, grounds, lights) >= color_least(black, grounds, lights) { white } else { black }
     ColorShade { color: color_rounded(best), passes: false }
 }

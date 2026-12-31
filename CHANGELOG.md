@@ -2,6 +2,17 @@
 
 This project follows semantic versioning.
 
+## [0.2.3] - 2026-12-31
+
+### Added
+- A new gradient editor: 2 to 8 color stops that you add, drag, recolor, and remove, with Reverse and Space evenly.
+- Gradients at any angle, set with a dial, or in a circle around a center you drag.
+- A Contrast switch in the appearance settings. Off, your colors are used exactly as picked: no warnings, no fixes, and no colors that change by themselves.
+
+### Changed
+- Gradients are drawn as one smooth picture across the bar and the results. A two color gradient from an earlier version looks as before.
+- The buttons "Top to bottom" and "Left to right" gave way to the dial, and "Swap colors" is now "Reverse".
+
 ## [0.2.2] - 2026-12-31
 
 ### Added

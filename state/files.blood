@@ -158,16 +158,28 @@ priv fn files_held(value: f64, low: f64, high: f64, fallback: f64) -> f64 {
     if std.f64.is_nan(value) { fallback } else { std.f64.clamp(value, low, high) }
 }
 
+priv fn files_painted(mut paint: blood_type.Paint) {
+    paint.center_x = files_held(paint.center_x, 0.0, 1.0, 0.5)
+    paint.center_y = files_held(paint.center_y, 0.0, 1.0, 0.5)
+    if paint.angle is .Some(angle) { paint.angle = .Some(gradient_turn(angle)) }
+    paint.stops.truncate(GRADIENT_STOPS_MAX)
+    if paint.stops.len() < GRADIENT_STOPS_MIN { paint.stops = [] }
+    for stop in mut paint.stops { stop.at = files_held(stop.at, 0.0, 1.0, 0.0) }
+}
+
 priv fn files_bounded(mut s: blood_type.Settings) {
     s.schema = FILES_SCHEMA
     s.look.scale = files_held(s.look.scale, THEME_SCALE_MIN, THEME_SCALE_MAX, 1.0)
     s.look.opacity = files_held(s.look.opacity, THEME_OPACITY_MIN, 1.0, 1.0)
     s.look.radius = files_held(s.look.radius, 0.0, THEME_RADIUS_MAX, 12.0)
     s.look.swatches.truncate(FILES_SWATCHES_MAX)
+    files_painted(mut s.look.dark)
+    files_painted(mut s.look.light)
     s.look.presets.truncate(FILES_PRESETS_MAX)
     for preset in mut s.look.presets {
         preset.opacity = files_held(preset.opacity, THEME_OPACITY_MIN, 1.0, 1.0)
         preset.radius = files_held(preset.radius, 0.0, THEME_RADIUS_MAX, 12.0)
+        files_painted(mut preset.paint)
     }
     if s.place is .Some(at) { s.place = .Some(Place { across: files_held(at.across, 0.0, 1.0, 0.5), down: files_held(at.down, 0.0, 1.0, 0.2) }) }
     s.recent_emoji.truncate(FILES_RECENTS_MAX)

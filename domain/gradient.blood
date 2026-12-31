@@ -1,0 +1,234 @@
+namespace blood_type
+
+pub const GRADIENT_STOPS_MIN: u64 = 2
+pub const GRADIENT_STOPS_MAX: u64 = 8
+priv const GRADIENT_SIDE: f64 = 640.0
+priv const GRADIENT_STEPS: u64 = 1024
+priv const GRADIENT_PARTS: u64 = 4
+
+@derive(Copy)
+pub struct ColorStop {
+    color: Rgba
+    at: f64
+}
+
+pub struct Blend {
+    stops: Vec<ColorStop>
+    radial: bool
+    angle: f64
+    center_x: f64
+    center_y: f64
+}
+
+priv fn gradient_share(value: f64, fallback: f64) -> f64 {
+    if std.f64.is_nan(value) { fallback } else { std.f64.clamp(value, 0.0, 1.0) }
+}
+
+pub fn gradient_turn(angle: f64) -> f64 {
+    if std.f64.is_nan(angle) || std.f64.abs(angle) > 36000.0 { return 180.0 }
+    std.f64.rem_euclid(angle, 360.0)
+}
+
+pub fn gradient_angle(paint: blood_type.Paint) -> f64 {
+    match paint.angle {
+        .Some(angle) => gradient_turn(angle),
+        .None => if paint.gradient_vertical { 180.0 } else { 90.0 },
+    }
+}
+
+pub fn gradient_resolved(paint: blood_type.Paint, first: Rgba, last: Rgba) -> Vec<ColorStop> {
+    let out: Vec<ColorStop> = []
+    let count = std.num.min(paint.stops.len(), GRADIENT_STOPS_MAX)
+    if count >= GRADIENT_STOPS_MIN {
+        for i in 0..count {
+            let found = parse_hex(paint.stops[i].color.clone()) ?? first
+            out.push(ColorStop { color: Rgba { r: found.r, g: found.g, b: found.b, a: 1.0 }, at: gradient_share(paint.stops[i].at, 0.0) })
+        }
+    } else {
+        out.push(ColorStop { color: first, at: 0.0 })
+        out.push(ColorStop { color: last, at: 1.0 })
+    }
+    out
+}
+
+pub fn gradient_copied(blend: Blend) -> Blend {
+    let stops: Vec<ColorStop> = []
+    for i in 0..blend.stops.len() { stops.push(blend.stops[i]) }
+    Blend { stops, radial: blend.radial, angle: blend.angle, center_x: blend.center_x, center_y: blend.center_y }
+}
+
+pub fn gradient_blend(paint: blood_type.Paint, first: Rgba, last: Rgba) -> Blend {
+    Blend {
+        stops: gradient_resolved(paint, first, last),
+        radial: paint.shape == .Radial,
+        angle: gradient_angle(paint),
+        center_x: gradient_share(paint.center_x, 0.5),
+        center_y: gradient_share(paint.center_y, 0.5),
+    }
+}
+
+pub fn gradient_color_at(stops: Vec<ColorStop>, t: f64) -> Rgba {
+    let count = stops.len()
+    if count == 0 { return Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } }
+    if t <= stops[0].at { return stops[0].color }
+    for i in 1..count {
+        if t <= stops[i].at {
+            let from = stops[i - 1]
+            let to = stops[i]
+            let wide = to.at - from.at
+            if wide <= 0.0 { return to.color }
+            return color_linear_mix(from.color, to.color, (t - from.at) / wide)
+        }
+    }
+    stops[count - 1].color
+}
+
+pub fn gradient_samples(stops: Vec<ColorStop>) -> Vec<Rgba> {
+    let out: Vec<Rgba> = []
+    for i in 0..stops.len() {
+        out.push(stops[i].color)
+        if i + 1 < stops.len() {
+            for part in 1..GRADIENT_PARTS {
+                out.push(color_linear_mix(stops[i].color, stops[i + 1].color, part.to_f64() / GRADIENT_PARTS.to_f64()))
+            }
+        }
+    }
+    out
+}
+
+pub fn gradient_name(slot: str, blend: Blend, width: f64, height: f64) -> str {
+    let marks = ""
+    for i in 0..blend.stops.len() {
+        marks = "$marks,${hex(blend.stops[i].color)}@${std.f64.round(blend.stops[i].at * 1000.0).to_u64()}"
+    }
+    let shape = if blend.radial {
+        "r${std.f64.round(blend.center_x * 1000.0).to_u64()}x${std.f64.round(blend.center_y * 1000.0).to_u64()}"
+    } else {
+        "l${std.f64.round(blend.angle * 10.0).to_u64()}"
+    }
+    let size = "${std.f64.round(width).to_u64()}x${std.f64.round(height).to_u64()}"
+    "grad:$slot:$shape:$size$marks"
+}
+
+pub fn gradient_picture(blend: Blend, width: f64, height: f64) -> blood_type.Picture {
+    let wide = std.f64.max(width, 1.0)
+    let tall = std.f64.max(height, 1.0)
+    let fit = std.f64.min(GRADIENT_SIDE / std.f64.max(wide, tall), 1.0)
+    let across = std.num.max(std.f64.round(wide * fit).to_u64(), 2)
+    let down = std.num.max(std.f64.round(tall * fit).to_u64(), 2)
+    let reds: Vec<f64> = Vec.with_capacity(GRADIENT_STEPS)
+    let greens: Vec<f64> = Vec.with_capacity(GRADIENT_STEPS)
+    let blues: Vec<f64> = Vec.with_capacity(GRADIENT_STEPS)
+    for step in 0..GRADIENT_STEPS {
+        let color = gradient_color_at(blend.stops, step.to_f64() / (GRADIENT_STEPS - 1).to_f64())
+        reds.push(color.r * 255.0)
+        greens.push(color.g * 255.0)
+        blues.push(color.b * 255.0)
+    }
+    let turn = blend.angle * 3.141592653589793 / 180.0
+    let ahead = std.f64.sin(turn)
+    let rise = 0.0 - std.f64.cos(turn)
+    let length = std.f64.max(std.f64.abs(wide * ahead) + std.f64.abs(tall * rise), 1.0)
+    let middle_x = blend.center_x * wide
+    let middle_y = blend.center_y * tall
+    let far_x = std.f64.max(middle_x, wide - middle_x)
+    let far_y = std.f64.max(middle_y, tall - middle_y)
+    let reach = std.f64.max(std.f64.sqrt(far_x * far_x + far_y * far_y), 1.0)
+    let bytes: Vec<u8> = Vec.with_capacity(across * down * 4)
+    for row in 0..down {
+        let y = (row.to_f64() + 0.5) * tall / down.to_f64()
+        for column in 0..across {
+            let x = (column.to_f64() + 0.5) * wide / across.to_f64()
+            let t = if blend.radial {
+                let dx = x - middle_x
+                let dy = y - middle_y
+                std.f64.sqrt(dx * dx + dy * dy) / reach
+            } else {
+                ((x - wide / 2.0) * ahead + (y - tall / 2.0) * rise) / length + 0.5
+            }
+            let at = std.f64.round(std.f64.clamp(t, 0.0, 1.0) * (GRADIENT_STEPS - 1).to_f64()).to_u64()
+            let seed = column.to_f64() * 0.06711056 + row.to_f64() * 0.00583715
+            let spread = (seed - std.f64.floor(seed)) * 52.9829189
+            let noise = spread - std.f64.floor(spread) - 0.5
+            bytes.push(std.f64.floor(std.f64.clamp(blues[at] + noise + 0.5, 0.0, 255.0)).to_u8())
+            bytes.push(std.f64.floor(std.f64.clamp(greens[at] + noise + 0.5, 0.0, 255.0)).to_u8())
+            bytes.push(std.f64.floor(std.f64.clamp(reds[at] + noise + 0.5, 0.0, 255.0)).to_u8())
+            bytes.push(255u8)
+        }
+    }
+    blood_type.Picture { width: across.to_u32(), height: down.to_u32(), bgra: bytes }
+}
+
+priv fn gradient_copy(stops: Vec<blood_type.Stop>) -> Vec<blood_type.Stop> {
+    let out: Vec<blood_type.Stop> = []
+    for i in 0..stops.len() { out.push(blood_type.Stop { color: stops[i].color.clone(), at: stops[i].at }) }
+    out
+}
+
+pub fn gradient_stops(paint: blood_type.Paint, first: Rgba, last: Rgba) -> Vec<blood_type.Stop> {
+    if paint.stops.len() >= GRADIENT_STOPS_MIN { return gradient_copy(paint.stops) }
+    [blood_type.Stop { color: hex(first), at: 0.0 }, blood_type.Stop { color: hex(last), at: 1.0 }]
+}
+
+pub fn gradient_put(mut paint: blood_type.Paint, move stops: Vec<blood_type.Stop>) {
+    if stops.len() < GRADIENT_STOPS_MIN { return }
+    paint.background = .Some(stops[0].color.clone())
+    paint.background_to = .Some(stops[stops.len() - 1].color.clone())
+    paint.stops = move stops
+}
+
+pub fn gradient_moved(stops: Vec<blood_type.Stop>, ix: u64, at: f64) -> (Vec<blood_type.Stop>, u64) {
+    let out: Vec<blood_type.Stop> = []
+    if ix >= stops.len() { return (gradient_copy(stops), 0) }
+    let place = std.f64.round(gradient_share(at, 0.0) * 1000.0) / 1000.0
+    let found: u64 = 0
+    let put = false
+    for i in 0..stops.len() {
+        if i == ix { continue }
+        let later = stops[i].at > place || (stops[i].at == place && i > ix)
+        if !put && later {
+            found = out.len()
+            out.push(blood_type.Stop { color: stops[ix].color.clone(), at: place })
+            put = true
+        }
+        out.push(blood_type.Stop { color: stops[i].color.clone(), at: stops[i].at })
+    }
+    if !put {
+        found = out.len()
+        out.push(blood_type.Stop { color: stops[ix].color.clone(), at: place })
+    }
+    (out, found)
+}
+
+pub fn gradient_added(stops: Vec<blood_type.Stop>, color: str, at: f64) -> (Vec<blood_type.Stop>, u64) {
+    let longer = gradient_copy(stops)
+    longer.push(blood_type.Stop { color: color.clone(), at: 1.0 })
+    gradient_moved(longer, longer.len() - 1, at)
+}
+
+pub fn gradient_removed(stops: Vec<blood_type.Stop>, ix: u64) -> Vec<blood_type.Stop> {
+    if stops.len() <= GRADIENT_STOPS_MIN { return gradient_copy(stops) }
+    let out: Vec<blood_type.Stop> = []
+    for i in 0..stops.len() {
+        if i != ix { out.push(blood_type.Stop { color: stops[i].color.clone(), at: stops[i].at }) }
+    }
+    out
+}
+
+pub fn gradient_reversed(stops: Vec<blood_type.Stop>) -> Vec<blood_type.Stop> {
+    let out: Vec<blood_type.Stop> = []
+    for i in 0..stops.len() {
+        let from = stops.len() - 1 - i
+        out.push(blood_type.Stop { color: stops[from].color.clone(), at: std.f64.round((1.0 - stops[from].at) * 1000.0) / 1000.0 })
+    }
+    out
+}
+
+pub fn gradient_spread(stops: Vec<blood_type.Stop>) -> Vec<blood_type.Stop> {
+    let out: Vec<blood_type.Stop> = []
+    for i in 0..stops.len() {
+        let at = i.to_f64() / (std.num.max(stops.len(), 2) - 1).to_f64()
+        out.push(blood_type.Stop { color: stops[i].color.clone(), at: std.f64.round(at * 1000.0) / 1000.0 })
+    }
+    out
+}

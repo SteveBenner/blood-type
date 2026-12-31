@@ -684,21 +684,33 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
 @derive(Copy)
 priv struct PanelSheet {
     fill: ui.Color
-    gradient: Option<ui.Gradient>
+    image: Option<ui.ImageId>
+    shift: f32
+    wide: f32
+    tall: f32
 }
 
-priv fn panel_sheet(k: Kit, from: f32, to: f32, alpha: f32) -> PanelSheet {
-    let fill = k.background.with_alpha(alpha)
-    if !k.gradient { return PanelSheet { fill: fill, gradient: .None } }
-    if !k.gradient_vertical {
-        return PanelSheet { fill: fill, gradient: .Some(ui.Gradient { from: k.background.with_alpha(alpha), to: k.background_to.with_alpha(alpha), vertical: false }) }
+priv fn panel_sheet(k: Kit, pictures: Pictures, slot: str, from: f32, wide: f32, span: f32, alpha: f32) -> PanelSheet {
+    let plain = PanelSheet { fill: k.background.with_alpha(alpha), image: .None, shift: 0.0, wide: 0.0, tall: 0.0 }
+    if !k.gradient { return plain }
+    match pictures.gradient(slot, k.blend, wide.to_f64(), span.to_f64()) {
+        .Some(image) => PanelSheet { fill: ui.Color.clear(), image: .Some(image), shift: k.u(from), wide: k.u(wide), tall: k.u(span) },
+        .None => PanelSheet { fill: kit_solid(k.blend.stops[0].color).with_alpha(alpha), ..plain },
     }
-    let top = ui.Color.mix_srgb(k.background, k.background_to, from).with_alpha(alpha)
-    let bottom = ui.Color.mix_srgb(k.background, k.background_to, to).with_alpha(alpha)
-    PanelSheet { fill: fill, gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true }) }
 }
 
-priv fn panel_surface(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, round: f32, sheet: PanelSheet, alpha: f32, scale: f32, anchor_y: f32, body: (mut ui.View<blood_type.Msg>) -> ()) {
+priv fn panel_paint(k: Kit, mut v: ui.View<blood_type.Msg>, size: ui.Size, radius: f32, across: f32, sheet: PanelSheet) {
+    let .Some(image) = sheet.image else { return }
+    let clip = ui.Style { radius: radius, clip_children: true, border_w: k.u(1.0), border: .Some(ui.Color.clear()) }
+    k.place(mut v, "paint", ui.Rect.new(0.0, 0.0, size.w, size.h), clip) { mut v =>
+        k.cut(mut v, "slide", ui.Rect.new(0.0, 0.0, size.w, size.h), across, sheet.shift, sheet.wide) { mut v =>
+            let glass = v.style(ui.Style { opacity: k.opacity })
+            v.image_styled("gradient", ui.Size { w: sheet.wide, h: sheet.tall }, image, glass)
+        }
+    }
+}
+
+priv fn panel_surface(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, round: f32, sheet: PanelSheet, across: f32, alpha: f32, scale: f32, anchor_y: f32, body: (mut ui.View<blood_type.Msg>) -> ()) {
     let radius = k.u(round)
     let shade = ui.Style {
         radius: radius
@@ -714,7 +726,6 @@ priv fn panel_surface(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.R
     let face = ui.Style {
         radius: radius
         bg: .Some(sheet.fill)
-        gradient: sheet.gradient
         border_w: k.u(1.0)
         border: .Some(k.border)
         shadow_blur: k.u(32.0)
@@ -724,7 +735,10 @@ priv fn panel_surface(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.R
         scale: scale
         anchor_y: anchor_y
     }
-    k.placed(mut v, key, at, face, body) { mut v =>
+    k.placed(mut v, key, at, face, { mut v =>
+        panel_paint(k, mut v, ui.Size { w: at.w, h: at.h }, radius, across, sheet)
+        body(mut v)
+    }) { mut v =>
         v.on_click(Msg.Panel { msg: PanelMsg.Keep })
         v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
             match e.kind {
@@ -770,6 +784,18 @@ priv fn panel_tips(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, 
     }
 }
 
+priv fn panel_span(s: blood_type.State) -> f32 { if s.shared.spot.beside { 400.0 } else { 464.0 } }
+
+pub fn panel_prepare_gradient(mut s: blood_type.State) {
+    if !s.panel.shown || !s.shared.roles.gradient { return }
+    let span = panel_span(s).to_f64()
+    let across: f64 = if s.shared.settings.show_preview { 800.0 } else { 640.0 }
+    let long = s.shared.spot.bar
+    let blend = gradient_copied(s.shared.roles.blend)
+    if long > 0.0 { s.panel.pictures.keep_gradient("bar", blend, long, span) }
+    s.panel.pictures.keep_gradient("sheet", blend, across, span)
+}
+
 pub fn draw_panel(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     let k = Kit.panel(s.shared)
     let preview = s.shared.settings.show_preview
@@ -785,18 +811,18 @@ pub fn draw_panel(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     let long = k.u(s.shared.spot.bar.to_f32())
     let field = ui.Rect.new(k.u(s.shared.spot.left.to_f32()), k.u(s.shared.spot.top.to_f32()), long, k.u(56.0))
     draw_guide(k, s, mut v)
-    let span: f32 = if beside { 400.0 } else { 464.0 }
-    panel_bar(k, mut v, "field", field, pose, up, span, { mut v => panel_field(k, s, mut v, long) })
+    let span = panel_span(s)
+    panel_bar(k, s.panel.pictures, mut v, "field", field, pose, up, span, { mut v => panel_field(k, s, mut v, long) })
     let full = k.u(panel_drawn_height(s))
     if full > 0.0 && !grab_moves(s) {
         let tall: f32 = if pose.panel_grown >= 1.0 { full } else { std.f32.min(full, k.u(56.0) + (full - k.u(56.0)) * pose.panel_grown) }
         let high = k.u(panel_sheet_top(s))
         let at = ui.Rect.new(left, if up { high + full - tall - k.u(pose.panel_dy) } else { high + k.u(pose.panel_dy) }, across, tall)
         let points = tall / k.scale
-        let sheet = if up { panel_sheet(k, (400.0 - points) / span, 400.0 / span, k.opacity) } else { panel_sheet(k, (span - 400.0) / span, (span - 400.0 + points) / span, k.opacity) }
+        let sheet = panel_sheet(k, s.panel.pictures, "sheet", if up { 400.0 - points } else { span - 400.0 }, across / k.scale, span, k.opacity)
         let middle = k.u(if beside { -28.0 } else { 36.0 }) / tall
         let anchor = if up { 1.0 + middle } else { -middle }
-        panel_surface(k, mut v, "sheet", at, k.radius, sheet, pose.panel_alpha, pose.scale, anchor) { mut v =>
+        panel_surface(k, mut v, "sheet", at, k.radius, sheet, 0.0, pose.panel_alpha, pose.scale, anchor) { mut v =>
             k.cut(mut v, "body", ui.Rect.new(0.0, 0.0, across, tall), 0.0, if up { full - tall } else { 0.0 }, across) { mut v =>
                 if !(s.panel.verdict is .Quiet) {
                     panel_block(k, s, mut v)
@@ -817,22 +843,21 @@ pub fn draw_panel(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     draw_menu(k, s, mut v)
 }
 
-priv fn panel_bar(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, pose: PanelPose, up: bool, span: f32, body: (mut ui.View<blood_type.Msg>) -> ()) {
+priv fn panel_bar(k: Kit, pictures: Pictures, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, pose: PanelPose, up: bool, span: f32, body: (mut ui.View<blood_type.Msg>) -> ()) {
     let grown = k.u(160.0) + (at.w - k.u(160.0)) * pose.field_grown
     let shift = (at.w - grown) / 2.0
     let from: f32 = if up { span - 56.0 } else { 0.0 }
     let field = ui.Rect.new(at.x + shift, at.y + k.u(pose.field_dy), grown, at.h)
-    panel_surface(k, mut v, key, field, k.bar_radius, panel_sheet(k, from / span, (from + 56.0) / span, k.opacity), pose.field_alpha, pose.scale, 0.5) { mut v =>
+    panel_surface(k, mut v, key, field, k.bar_radius, panel_sheet(k, pictures, "bar", from, at.w / k.scale, span, k.opacity), shift, pose.field_alpha, pose.scale, 0.5) { mut v =>
         k.cut(mut v, "x", ui.Rect.new(0.0, 0.0, grown, at.h), shift, 0.0, at.w) { mut v => body(mut v) }
     }
 }
 
-pub fn draw_sample(s: blood_type.Shared, k: Kit, mut v: ui.View<blood_type.Msg>) {
+pub fn draw_sample(s: blood_type.Shared, k: Kit, pictures: Pictures, mut v: ui.View<blood_type.Msg>) {
     let across = k.u(640.0)
     let root = v.open_stack("sample", ui.Box { w: ui.Sizing.Fixed { pt: across }, h: ui.Sizing.Fixed { pt: k.u(164.0) } })
     defer v.end(move root)
-    let span: f32 = 464.0
-    panel_surface(k, mut v, "field", ui.Rect.new(0.0, 0.0, across, k.u(56.0)), k.bar_radius, panel_sheet(k, 0.0, 56.0 / span, k.opacity), 1.0, 1.0, 0.5) { mut v =>
+    panel_surface(k, mut v, "field", ui.Rect.new(0.0, 0.0, across, k.u(56.0)), k.bar_radius, panel_sheet(k, pictures, "sample", 0.0, 640.0, 464.0, k.opacity), 0.0, 1.0, 1.0, 0.5) { mut v =>
         k.place(mut v, "mark", ui.Rect.new(k.u(20.0), k.u(18.0), k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
             k.glyph(mut v, "glyph", .Search, k.u(20.0), k.text_quiet)
         }
@@ -844,7 +869,7 @@ pub fn draw_sample(s: blood_type.Shared, k: Kit, mut v: ui.View<blood_type.Msg>)
             k.glyph(mut v, "glyph", .Close, k.u(16.0), k.text_quiet)
         }
     }
-    panel_surface(k, mut v, "sheet", ui.Rect.new(0.0, k.u(64.0), across, k.u(100.0)), k.radius, panel_sheet(k, 64.0 / span, 164.0 / span, k.opacity), 1.0, 1.0, 0.5) { mut v =>
+    panel_surface(k, mut v, "sheet", ui.Rect.new(0.0, k.u(64.0), across, k.u(100.0)), k.radius, panel_sheet(k, pictures, "sample", 64.0, 640.0, 464.0, k.opacity), 0.0, 1.0, 1.0, 0.5) { mut v =>
         k.fill(mut v, ui.Rect.new(k.u(6.0), k.u(50.0), k.u(628.0), k.u(PANEL_ROW)), k.selected, k.row_radius())
         let first = Hit { entry: Entry { kind: .File, id: "a", name: "Report.pdf", detail: "~/Documents", path: "", icon: "", words: "" }, score: 0, marks: [0u32, 1u32, 2u32] }
         let second = Hit { entry: Entry { kind: .Folder, id: "b", name: "Reports", detail: "~/Documents", path: "", icon: "folder", words: "" }, score: 0, marks: [0u32, 1u32, 2u32] }

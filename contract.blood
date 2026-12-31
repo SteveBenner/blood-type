@@ -1,6 +1,6 @@
 namespace blood_type
 
-pub const VERSION: str = "0.2.2"
+pub const VERSION: str = "0.2.3"
 pub const PAGE_ROWS: u64 = 60
 pub const CHOICE_TERMINAL: str = "blood-type:terminal"
 pub const NAMES_CAP: u64 = 250_000
@@ -85,12 +85,26 @@ pub enum Opening { None, Fade, Rise, Focus, Unfold, Settle, Sweep, Spring }
 @derive(std.Json, std.Eq, Copy, std.Show)
 pub enum Side { Auto, Left, Right, Above }
 
+@derive(std.Json, std.Eq, Copy, std.Show)
+pub enum GradientShape { Linear, Radial }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Stop {
+    color: str
+    at: f64
+}
+
 @derive(std.Json, std.Eq, std.Show)
 pub struct Paint {
     background: Option<str> = .None
     background_to: Option<str> = .None
     gradient: bool = false
     gradient_vertical: bool = true
+    stops: Vec<Stop> = []
+    shape: GradientShape = GradientShape.Linear
+    angle: Option<f64> = .None
+    center_x: f64 = 0.5
+    center_y: f64 = 0.5
     raised: Option<str> = .None
     border: Option<str> = .None
     text: Option<str> = .None
@@ -120,6 +134,7 @@ pub struct Look {
     opening: Opening = Opening.Rise
     presets: Vec<Preset> = []
     swatches: Vec<str> = []
+    contrast_check: bool = true
 }
 
 @derive(std.Json, std.Eq, std.Show)

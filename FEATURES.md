@@ -4,7 +4,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | | |
 |---|---|
-| Registry for | 0.2.2 |
+| Registry for | 0.2.3 |
 | Last audited | 2026-12-31 |
 | Coverage | Complete |
 | Checked on | Ubuntu 26.04, GNOME Shell on Wayland, in a separate desktop session without a screen, drawn in software. 0.1.5 is also installed and running on one Ubuntu 26.04 laptop, where the shortcut and the index are active |
@@ -13,13 +13,13 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | Build | Deploy | Count | Share |
 |---|---|---:|---:|
-| ✅ Shipped | 🟢 Live | 33 | 80% |
+| ✅ Shipped | 🟢 Live | 32 | 76% |
 | 🟡 Partial | ⚫ No runtime path | 2 | 5% |
 | ⚪ Planned | ⚫ No runtime path | 2 | 5% |
 | 🟡 Partial | 🟢 Live | 1 | 2% |
 | 🟡 Partial | 🔵 Built, not in use yet | 2 | 5% |
-| ✅ Shipped | 🔵 Built, not in use yet | 1 | 2% |
-| All | | 41 | 100% |
+| ✅ Shipped | 🔵 Built, not in use yet | 3 | 7% |
+| All | | 42 | 100% |
 
 ## 1. Search
 
@@ -100,11 +100,11 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 ### 5.1 · Themes
 **✅ Shipped · 🟢 Live · —** Savant Dark, Savant Light, and Auto, which follows the system and is dark when the system has no preference.
 
-### 5.2 · Size, opacity, corners, colors, and gradient
+### 5.2 · Size, opacity, corners, and colors
 **✅ Shipped · 🟢 Live · —** Every control is drawn by BloodType. A color has a field, sliders, a text value, and the last colors used. Looks can be saved, named, and deleted, and each step can be undone. The radius goes up to 28 points, where the bar is a full pill; the other parts stop at 20, because a list cannot be a pill.
 
 ### 5.3 · Contrast check
-**✅ Shipped · 🟢 Live · —** Reports text under 4.5 to 1 and offers the nearest readable color. It never stops a choice.
+**✅ Shipped · 🔵 Built, not in use yet · —** Reports text under 4.5 to 1 and offers the nearest readable color. It never stops a choice. The Contrast switch turns it off: then the colors are used exactly as picked, with no warning, no fix, no color that follows by itself, and no light or dark flip. The settings window keeps its own colors, so the way back stays readable.
 
 ### 5.4 · Opening animations
 **✅ Shipped · 🟢 Live · —** None, Fade, Rise, Focus, Unfold, Settle, Sweep, and Spring. The reduced motion setting of the system wins.
@@ -123,6 +123,9 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 ### 5.9 · Resize by a corner
 **✅ Shipped · 🟢 Live · —** The two bottom corners of the results make the whole interface larger or smaller, from 50 to 160 percent. The corner follows the pointer, and the size stops where the results would leave the screen or change sides. Three small dots show the corner, because the ui package has no diagonal pointer. The settings window stays at 80 percent or more.
+
+### 5.10 · Gradient editor
+**✅ Shipped · 🔵 Built, not in use yet · —** 2 to 8 stops, linear at any angle or radial around a chosen center, edited on a bar with a dial or a center pad. Blood's own gradient has only two stops, down or across, so BloodType renders the gradient into one picture, mixed in linear light and dithered, and each part of the panel shows its piece of it. A two color gradient from an earlier version looks as before.
 
 ## 6. System
 

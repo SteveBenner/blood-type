@@ -44,7 +44,8 @@ pub struct Roles {
     opacity: f64
     dark: bool
     gradient: bool
-    gradient_vertical: bool
+    blend: Blend
+    checked: bool
 }
 
 @derive(std.Show)
@@ -197,7 +198,9 @@ priv fn theme_panel_grounds(mut out: Vec<ThemeGround>, name: str, fill: Rgba, op
 priv fn theme_grounds(r: Roles, opacity: f64, solids: bool) -> Vec<ThemeGround> {
     let out: Vec<ThemeGround> = []
     theme_panel_grounds(mut out, "background", r.background, opacity)
-    if r.gradient { theme_panel_grounds(mut out, "background_to", r.background_to, opacity) }
+    if r.gradient {
+        for color in gradient_samples(r.blend.stops) { theme_panel_grounds(mut out, "background_to", color, opacity) }
+    }
     if solids {
         out.push(ThemeGround { name: "selected", color: r.row_selected_solid })
         out.push(ThemeGround { name: "raised", color: r.raised })
@@ -218,7 +221,7 @@ priv fn theme_follow(color: Rgba, every: [Rgba], panel: [Rgba], least: f64) -> R
 priv fn theme_text_ratio(dark: bool, background: Rgba, paint: blood_type.Paint) -> f64 {
     let base = theme_base(dark)
     let ground = if paint.gradient {
-        color_linear_mix(background, theme_opaque(theme_chosen(paint.background_to) ?? base.background_to), 0.5)
+        gradient_color_at(gradient_resolved(paint, background, theme_opaque(theme_chosen(paint.background_to) ?? base.background_to)), 0.5)
     } else {
         background
     }
@@ -244,10 +247,17 @@ pub fn theme_radius_from(share: f64) -> f64 { share * THEME_RADIUS_MAX }
 
 pub fn theme_radius_share(radius: f64) -> f64 { radius / THEME_RADIUS_MAX }
 
+pub fn theme_blend(paint: blood_type.Paint, asked: bool, checked: bool) -> Blend {
+    let dark = if checked { theme_base_dark(asked, paint) } else { asked }
+    let base = theme_base(dark)
+    gradient_blend(paint, theme_opaque(theme_chosen(paint.background) ?? base.background), theme_opaque(theme_chosen(paint.background_to) ?? base.background_to))
+}
+
 pub fn roles(look: blood_type.Look, system_dark: Option<bool>) -> Roles {
     let asked = theme_dark(look.theme, system_dark)
     let paint = theme_slot(look, asked)
-    let dark = theme_base_dark(asked, paint)
+    let checked = look.contrast_check
+    let dark = if checked { theme_base_dark(asked, paint) } else { asked }
     let base = theme_base(dark)
     let opacity = if std.f64.is_nan(look.opacity) { 1.0 } else { std.f64.clamp(look.opacity, THEME_OPACITY_MIN, 1.0) }
     let radius = if std.f64.is_nan(look.radius) { THEME_RADIUS } else { std.f64.clamp(look.radius, 0.0, THEME_RADIUS_MAX) }
@@ -261,7 +271,8 @@ pub fn roles(look: blood_type.Look, system_dark: Option<bool>) -> Roles {
     let raised = theme_opaque(theme_chosen(paint.raised) ?? derived)
     let border = theme_chosen(paint.border) ?? base.border
     let selected = theme_chosen(paint.selected) ?? base.selected
-    let ground = if paint.gradient { color_linear_mix(background, background_to, 0.5) } else { background }
+    let blend = gradient_blend(paint, background, background_to)
+    let ground = if paint.gradient { gradient_color_at(blend.stops, 0.5) } else { background }
     let row_selected_solid = color_rounded(over(selected, ground))
     let r = Roles {
         background,
@@ -295,19 +306,25 @@ pub fn roles(look: blood_type.Look, system_dark: Option<bool>) -> Roles {
         opacity,
         dark,
         gradient: paint.gradient,
-        gradient_vertical: paint.gradient_vertical,
+        blend: move blend,
+        checked,
     }
     let every = theme_colors(theme_grounds(r, opacity, true))
     let panel = theme_colors(theme_grounds(r, opacity, false))
-    if own_text is .None { r.text = theme_follow(r.text, every, panel, THEME_TEXT_FLOOR) }
-    if own_quiet is .None { r.text_quiet = theme_follow(r.text_quiet, every, panel, THEME_TEXT_FLOOR) }
-    if own_mark is .None { r.match_mark = theme_follow(r.match_mark, every, panel, THEME_MARK_FLOOR) }
-    if own_accent is .None { r.accent = theme_follow(r.accent, every, panel, THEME_MARK_FLOOR) }
-    r.placeholder = theme_follow(color_mix(ground, r.text, 0.70), panel, panel, THEME_TEXT_FLOOR)
-    r.thumb = color_rounded(color_mix(ground, r.text, 0.35))
-    r.ok = theme_follow(r.ok, every, panel, THEME_TEXT_FLOOR)
-    r.warn = theme_follow(r.warn, every, panel, THEME_TEXT_FLOOR)
-    r.danger = theme_follow(r.danger, every, panel, THEME_TEXT_FLOOR)
+    if !checked {
+        r.placeholder = color_rounded(color_mix(ground, r.text, 0.70))
+        r.thumb = color_rounded(color_mix(ground, r.text, 0.35))
+    } else {
+        if own_text is .None { r.text = theme_follow(r.text, every, panel, THEME_TEXT_FLOOR) }
+        if own_quiet is .None { r.text_quiet = theme_follow(r.text_quiet, every, panel, THEME_TEXT_FLOOR) }
+        if own_mark is .None { r.match_mark = theme_follow(r.match_mark, every, panel, THEME_MARK_FLOOR) }
+        if own_accent is .None { r.accent = theme_follow(r.accent, every, panel, THEME_MARK_FLOOR) }
+        r.placeholder = theme_follow(color_mix(ground, r.text, 0.70), panel, panel, THEME_TEXT_FLOOR)
+        r.thumb = color_rounded(color_mix(ground, r.text, 0.35))
+        r.ok = theme_follow(r.ok, every, panel, THEME_TEXT_FLOOR)
+        r.warn = theme_follow(r.warn, every, panel, THEME_TEXT_FLOOR)
+        r.danger = theme_follow(r.danger, every, panel, THEME_TEXT_FLOOR)
+    }
     if own_accent is .Some(_) || r.accent != base.accent {
         let near_black = theme_solid(0x121316)
         let white = theme_solid(0xffffff)
@@ -380,6 +397,7 @@ priv fn theme_check(r: Roles, mut out: Vec<WeakPair>, role: str, least: f64, gro
 }
 
 pub fn weak_pairs(r: Roles) -> Vec<WeakPair> {
+    if !r.checked { return [] }
     let every = theme_grounds(r, r.opacity, true)
     let cap = theme_grounds(r, r.opacity, false)
     cap.push(ThemeGround { name: "selected", color: r.row_selected_solid })
@@ -479,8 +497,14 @@ pub fn delete_preset(mut look: blood_type.Look, name: str) -> bool {
 pub fn reset_role(mut look: blood_type.Look, dark: bool, role: str) -> bool {
     let paint = theme_slot(look, dark)
     match role {
-        "background" => paint.background = .None,
-        "background_to" => paint.background_to = .None,
+        "background" => {
+            paint.background = .None
+            paint.stops = []
+        },
+        "background_to" => {
+            paint.background_to = .None
+            paint.stops = []
+        },
         "raised" => paint.raised = .None,
         "border" => paint.border = .None,
         "text" => paint.text = .None,

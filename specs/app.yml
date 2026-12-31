@@ -1,7 +1,7 @@
 schema: bstack.app/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.2
+version: 0.2.3
 repository_environment: public
 launcher: blood-type
 language: "Blood 0.0.26. No C, Objective-C, or C++ source of its own; the ui package brings its native shell"
@@ -78,7 +78,8 @@ requirements:
   look:
     R-L1: "Two built-in themes, Savant Dark and Savant Light, plus Auto, which follows the system. Without a system preference: dark."
     R-L2: "The user can change interface size, panel opacity, corner radius, every color role, and a gradient for the panel, with drawn controls. Presets can be saved, named, and deleted."
-    R-L3: "A contrast guard reports text under 4.5:1 and offers the nearest readable color. It never blocks a choice."
+    R-L3: "A contrast guard reports text under 4.5:1 and offers the nearest readable color. It never blocks a choice. The user can turn it off; then the colors are used exactly as picked: no warning, no fix, no automatic recoloring, and no light or dark flip. The settings window keeps its own readable colors."
+    R-L12: "The gradient has 2 to 8 color stops and is linear at any angle or radial around a chosen center. Stops are added, dragged, recolored, and removed, reversed, and spaced evenly. A two color gradient from an earlier version looks as before."
     R-L4: "At least six opening animations, None among them. The system's reduced-motion setting is respected."
     R-L5: "The design follows specs/design/blood-type-surface.design.yml."
     R-L6: "The bar moves when it is dragged by any part that is not text or a button. BloodType opens where the bar was last put, on the display with the pointer, always fully visible. The place is kept as a share of the display, so it fits every size."

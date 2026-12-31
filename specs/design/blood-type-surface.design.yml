@@ -1,7 +1,7 @@
 schema: bstack.design/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.2
+version: 0.2.3
 surface: launcher panel, preview, emoji grid, settings window, and tray menu
 renderer: "Blood 0.0.26 with its ui package. Native GPU window. No HTML, no CSS, no browser."
 recorded_at: "2026-12-30"
@@ -12,7 +12,7 @@ read_line: "Read: a launcher for one person at a keyboard, doing find and open i
 
 record:
   id: blood-type-surface
-  feature: "BloodType 0.2.2: launcher panel, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
+  feature: "BloodType 0.2.3: launcher panel, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
   app: blood-type
   surface: "surface/"
   profile: native-blood-ui
@@ -122,7 +122,7 @@ platform_limits:
   - {want: "themed text selection", limit: "The highlight in a text field is a fixed blue at 32 percent", done: "Left as it is. Text on it has 6.75 to 1 in the dark theme and 13.75 to 1 in the light one"}
   - {want: "letter spacing and tabular digits", limit: "Android only", done: "None is specified. Numbers are right aligned in fixed boxes"}
   - {want: "colored shadow, and two shadows on one shape", limit: "Black, and one per shape", done: "A second shape of the same size below the first carries the second shadow"}
-  - {want: "gradient at an angle, or with more than two stops", limit: "Two stops, down or across", done: "Left out. The settings offer both directions and a swap"}
+  - {want: "gradient at an angle, or with more than two stops", limit: "Blood's own gradient has two stops, down or across", done: "BloodType renders the gradient into one picture, mixed in linear light and dithered, with 2 to 8 stops, linear at any angle or radial around a center"}
   - {want: "fade that treats a panel as one picture", limit: "Not on Linux", done: "Fades last 110 ms, too short to see overlaps"}
   - {want: "blur in the Focus opening", limit: "Nothing blurs on Linux", done: "Focus uses scale and opacity"}
   - {want: "screen reader on Ubuntu", limit: "Blood 0.0.26 has none on Linux", done: "Names are specified and used on macOS and Windows"}
@@ -131,7 +131,7 @@ color:
   how_to_mix:
     rule: "Blood blends in linear light. A theme value such as white at 7 percent passed as an alpha comes out far too bright: on the dark panel it gives 4f4f50 instead of 27292c. The prototype's border has this fault."
     do: "Compute every wash and edge as one solid color with ui.Color.over_srgb(ground, ink, amount) and draw it at alpha 1. Compute mixes with ui.Color.mix_srgb."
-    ground: "The panel color at the middle of the shape. With a gradient: the two stops mixed in linear light at that place."
+    ground: "The panel color at the middle of the shape. With a gradient: the color of the gradient at its halfway point."
   roles:
     - {role: background, token: surface, dark: "#17191c", light: "#ffffff", user: true, use: "field and results panel fill"}
     - {role: background_to, token: bg-elev, dark: "#121316", light: "#fcfcfc", user: true, use: "second gradient stop, unused until the gradient is on"}
@@ -297,7 +297,7 @@ geometry:
     without_preview: "Height follows the number of rows, from 1 to 8. It grows at once with the first frame of new rows, over 190 ms with the theme curve. It shrinks only after the text rested for 150 ms, over the same time. The top edge never moves."
     hidden_when: "The field is empty. Down shows running and recent there. A failed opening and a problem with the settings show at once."
     above_the_bar: "When the results open above the bar, their lower edge stands still, 8 above the bar, and growth goes up."
-  gradient_span: "One gradient runs over the whole stack of 464, from the field's top to the panel's bottom, so both look cut from one sheet. The field takes the part from 0 to 0.1207, the panel from 0.1379 to 1. Without a preview the span stays 464. Across: both take 0 to 1."
+  gradient_span: "One gradient is drawn as one picture over the whole stack of bar and results, so both look cut from one sheet. The picture follows the angle or the center the user chose. Each shape shows its own part of it, rounded as the shape is, at the chosen opacity. With the results beside the bar the sheet is 400 high and as wide as both together."
 
 type:
   faces:
@@ -525,7 +525,7 @@ settings:
       pinned: "Sample and contrast strip stay at the top while the page scrolls, when the canvas is at least 600 high"
       which_theme: "The theme that is being edited below"
       real_panel: "Every change also reaches the real panel in the next frame. Open panel opens it. While the settings window is in front, the panel stays open and takes no keys."
-    contrast_strip: {rect: [0, 268, 672, 36], ground: control, radius: 6, glyph_x: 12, text_x: 36, button_right: 668, note: "Always present with one line, so nothing jumps"}
+    contrast_strip: {rect: [0, 268, 672, 36], ground: control, radius: 6, glyph_x: 12, text_x: 36, button_right: 556, switch: "Contrast, a switch at the right end", note: "Always present with one line, so nothing jumps"}
     groups:
       - title: Panel
         rows:
@@ -552,14 +552,18 @@ settings:
         footer: "quiet button: Reset colors"
       - title: Gradient
         rows:
-          - {label: Use a gradient, description: "Two colors, from one edge of the panel to the other.", control: switch, field: gradient, default: false}
+          - {label: Use a gradient, description: "Up to eight colors, in a line or a circle.", control: switch, field: gradient, default: false}
         editor:
-          when: "The switch is on. Otherwise the block is hidden and the group ends"
-          bar: "Two color wells of 36 at both ends and a bar of 584 by 36 between them, 8 apart. The bar has radius 6 and a 1 wide edge in border-strong, so an end in the color of the canvas stays visible. It shows the real gradient, always from left to right. A press on a well opens the color popover"
-          direction: "segmented 112 each: Top to bottom, Left to right"
-          swap: "quiet button with the swap glyph: Swap colors"
-          first_time: "The first color is the panel color. The second is the theme's background_to value"
-          live: "The sample and the real panel change while a color is dragged"
+          when: "The switch is on. Otherwise the block is hidden and the group ends. The block is 392 high from the group heading"
+          shape: "At y 112: segmented 80 each, Linear and Radial. At the right edge: the quiet buttons Space evenly and Reverse"
+          bar: "At y 152: the colors from left to right, 656 by 32 at x 8, radius 6, with a 1 wide edge in border-strong. Below it one handle for each stop. A press on a clear part of the bar adds a stop with the color at that place. A drag moves a stop. 2 to 8 stops"
+          selected: "At y 212: the color of the chosen stop, which opens the color popover, then Color N of M, at P%, and Remove at the right edge. Remove is off at two stops and says why"
+          help: "At y 252, in meta: Press the bar to add a color. Drag a color to move it."
+          angle: "When Linear, at y 280: a dial of 88. A drag turns it, and it catches multiples of 15 degrees within 4. Beside it the angle in degrees"
+          center: "When Radial, at y 280: a pad of 132 by 96 that shows the gradient, with a ring at the center. A drag moves it. Beside it the center as shares across and down"
+          keys: "Stop: Left and Right 1 percent, Shift 10, Delete removes. Angle: 1 degree, Shift 15. Center: 1 percent, Shift 10"
+          first_time: "The first color is the panel color. The last is the theme's background_to value. A two color gradient saved by an earlier version shows as before"
+          live: "The sample and the real panel change while a stop, the dial, or the center is dragged"
       - title: Presets
         grid: "Tiles of 162 by 64, 4 across, 8 apart"
         tile: "A bar of 146 by 24 with radius 4 that shows fill, gradient, edge, and a 16 by 1.5 rule in the match color. Below it the name in meta_strong"
@@ -574,7 +578,7 @@ settings:
       size: "280 wide, 16 padding, 248 inside. 360 high with the opacity bar and 336 without it"
       place:
         rule: "In the other column than the pressed button, near the lower edge of the window. The sample, the contrast strip, and the pressed button stay visible"
-        x_in_the_content_column: {left_column_color: 344, right_column_color: 0, first_gradient_color: 44, second_gradient_color: 348}
+        x_in_the_content_column: {left_column_color: 344, right_column_color: 0, gradient_stop_color: 348}
         top_in_the_window: "312, when the window has room below for the popover and 8 more. That covers the whole Colors heading and not half of it"
         shorter_window: "8 below the color button, or above it when there is no room"
       parts:
@@ -590,12 +594,13 @@ settings:
       hue_and_saturation: "The task names a hue and saturation field plus a hue bar. Both together would set hue twice, so the field holds saturation and brightness and the bar holds hue. All three are covered"
     contrast_guard:
       floor: "4.5 to 1 for Text and Quiet text, 3 to 1 for Match mark and the edge of the accent cap"
-      measured_on: "The panel color, both gradient stops, the selected row, and Raised, at the chosen opacity, by opacity.measured_as. The lowest counts. A gradient never leaves the range between its two stops, so the stops are enough"
+      measured_on: "The panel color, the gradient at every stop and at places between each pair, the selected row, and Raised, at the chosen opacity, by opacity.measured_as. The lowest counts"
+      off: "The switch Contrast in the strip, on by default, saved as look.contrast_check. Off: every color is used as picked, with no warning, no fix button, no color that follows by itself, and no light or dark flip. The strip says so. The settings window keeps its own colors"
       never_blocks: true
       steps:
         - {case: "A role the user did not choose", does: "It follows by itself. It moves to the nearest readable shade, toward white or black, whichever is closer. So one new panel color is enough for a whole look"}
         - {case: "A color the user chose", does: "It is drawn as chosen. The strip says which text is hard to read, gives the ratio, and offers Use a readable shade. One press sets the nearest shade that passes, and Undo brings the old one back"}
-        - {case: "No shade can pass on both ends of a gradient", does: "The strip says so and offers Fix the second color, which moves it toward the first until one text color passes on both"}
+        - {case: "No shade can pass across the whole gradient", does: "The strip says so and offers Soften it, which moves the other stops toward the first until one text color passes on all of them"}
         - {case: "Only the opacity is to blame", does: "The strip offers the lowest opacity that passes"}
       always_possible: "On any one solid color, black or white reaches at least 4.6 to 1"
       saved_values: "The chosen color is stored, never the adjusted one"
@@ -831,11 +836,18 @@ copy:
     reset_one: "Reset to the theme"
     reset_colors: "Reset colors"
     gradient: "Use a gradient"
-    gradient_help: "Two colors, from one edge of the panel to the other."
-    directions: ["Top to bottom", "Left to right"]
-    swap: "Swap colors"
-    first_color: "First color"
-    second_color: "Second color"
+    gradient_help: "Up to eight colors, in a line or a circle."
+    shapes: ["Linear", "Radial"]
+    reverse: "Reverse"
+    spread: "Space evenly"
+    stop: "Color {n} of {count}, at {percent}%"
+    stop_remove: "Remove"
+    stop_remove_off: "A gradient needs two colors."
+    stop_help: "Press the bar to add a color. Drag a color to move it."
+    angle: "Angle: {degrees}°"
+    angle_help: "Drag the dial, or use the arrow keys."
+    center: "Center: {across}% across, {down}% down"
+    center_help: "Drag the dot, or use the arrow keys."
     preset_name: "Preset name"
     preset_save: "Save as preset"
     preset_empty: "Save your look to use it again."
@@ -849,13 +861,15 @@ copy:
   contrast:
     good: "All text is easy to read. The lowest contrast is {ratio} to 1."
     followed: "The other colors followed your panel color, so text stays readable."
-    one_weak: "{name} is hard to read at {ratio} to 1. Good text has 4.5 or more."
-    several_weak: "{count} colors are hard to read. The lowest is {name} at {ratio} to 1."
+    switch: "Contrast"
+    off: "Contrast check is off. Your colors are used as picked."
+    one_weak: "{name} is hard to read at {ratio} to 1. Aim for 4.5."
+    several_weak: "{count} colors are hard to read. Lowest: {name}, {ratio} to 1."
     fix: "Use a readable shade"
     fix_all: "Fix all"
-    ends: "No text color is readable on both ends of this gradient."
-    fix_end: "Fix the second color"
-    thin: "The desktop shows through and makes {name} hard to read."
+    ends: "No text color is readable across this gradient."
+    fix_end: "Soften it"
+    thin: "The desktop shows through: {name} is hard to read."
     fix_thin: "Use {percent}% opacity"
   search:
     preview: ["Show a preview", "A picture or the first lines of the selected file."]

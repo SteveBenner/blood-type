@@ -43,6 +43,10 @@ A right click on the bar opens a menu with the settings and the side where the r
 
 Drag a bottom corner of the results to make everything larger or smaller.
 
+### Change the look
+
+The Appearance page of the settings changes the theme, size, opacity, corners, and colors. A gradient has 2 to 8 colors, at any angle or in a circle: press its bar to add a color, and drag a color to move it. BloodType keeps text readable. The Contrast switch turns that off, and your colors are then used exactly as picked.
+
 ### The first start on GNOME
 
 - GNOME asks once whether BloodType may use Alt+Space. Wayland gives no app a global key without that question.
