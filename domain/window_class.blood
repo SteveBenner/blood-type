@@ -1,0 +1,10 @@
+namespace blood_type
+
+pub fn class_matches(class: str, entry: Entry) -> bool {
+    if class.is_empty() { return false }
+    let id = if entry.id.ends_with(".desktop") { entry.id[0..entry.id.len() - 8].clone() } else { entry.id.clone() }
+    let last = ""
+    for part in id.split(".") { last = part.clone() }
+    let shown = std.text.lower(class)
+    shown == std.text.lower(id) || shown == std.text.lower(last) || shown == std.text.lower(entry.name)
+}

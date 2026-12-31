@@ -1,0 +1,112 @@
+namespace blood_type
+
+const CENSUS_READERS: u64 = 4
+const CENSUS_PER_READER: u64 = 16
+const CENSUS_TELL_NS: u64 = 250_000_000
+const CENSUS_MS_NS: u64 = 1_000_000
+
+pub struct CensusFolder {
+    opened: bool
+    refused: bool
+    files: Vec<str>
+    folders: Vec<str>
+}
+
+fn census_read(path: str, device: u64) -> CensusFolder needs { std.sys.Fs } {
+    let found = CensusFolder { opened: false, refused: false, files: [], folders: [] }
+    let at = try std.sys.Fs.lstat(path)
+    let same = match at {
+        .Ok(here) => here.kind is .Dir && here.dev == device
+        .Err(e) => {
+            found.refused = !(e.kind is .NotFound | .NotDir)
+            false
+        }
+    }
+    if !same { return found }
+    let listed = try std.sys.Fs.list(path)
+    match listed {
+        .Ok(entries) => {
+            found.opened = true
+            for entry in entries {
+                if entry.kind is .Dir {
+                    found.folders.push("$path/${entry.name}")
+                } else if entry.kind is .File {
+                    found.files.push("$path/${entry.name}")
+                }
+            }
+        }
+        .Err(e) => found.refused = !(e.kind is .NotFound | .NotDir)
+    }
+    found
+}
+
+pub fn count(home: str, keeps_folder: (str) -> bool, keeps_file: (str) -> bool, max_entries: u64, budget_ms: u64, stop: () -> bool, told: (Census) -> ()) -> Census needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    let root = try std.sys.Fs.stat(home)
+    let device: u64 = match root {
+        .Ok(found) => {
+            if !(found.kind is .Dir) { fail .Broken { why: "the home folder is not a folder" } }
+            found.dev
+        }
+        .Err(_) => fail .Missing { what: "home folder" }
+    }
+    let started = std.sys.Clock.now()
+    let deadline = started + std.num.min(budget_ms, 86_400_000) * CENSUS_MS_NS
+    let next_tell = started + CENSUS_TELL_NS
+    let files: u64 = 0
+    let kept: u64 = 0
+    let folders: u64 = 0
+    let seen: u64 = 0
+    let waiting: Vec<str> = [home.clone()]
+    let complete = true
+    let missed = false
+    while waiting.len() > 0 && complete {
+        if stop() || std.sys.Clock.now() >= deadline || seen >= max_entries {
+            complete = false
+            break
+        }
+        let shares: Vec<Vec<str>> = []
+        for _ in 0..CENSUS_READERS {
+            let share: Vec<str> = []
+            while share.len() < CENSUS_PER_READER && waiting.len() > 0 {
+                let taken: Result<str, std.NotFound> = try waiting.pop()
+                if taken is .Ok(path) { share.push(path.clone()) }
+            }
+            if share.len() > 0 { shares.push(share) }
+        }
+        let answers = std.tasks.par_map(shares, { share => [census_read(path, device) for path in share] })
+        for batch in answers {
+            for folder in batch {
+                if folder.refused { missed = true }
+                if !folder.opened { continue }
+                folders += 1
+                for path in folder.files {
+                    if seen >= max_entries {
+                        complete = false
+                        break
+                    }
+                    seen += 1
+                    files += 1
+                    if keeps_file(path.clone()) { kept += 1 }
+                }
+                for path in folder.folders {
+                    if seen >= max_entries {
+                        complete = false
+                        break
+                    }
+                    seen += 1
+                    if keeps_folder(path.clone()) { waiting.push(path.clone()) }
+                }
+            }
+        }
+        let now = std.sys.Clock.now()
+        if now >= next_tell {
+            told(Census { files, kept, folders, complete: false })
+            next_tell = now + CENSUS_TELL_NS
+        }
+    }
+    if folders == 0 && missed { fail .Refused { why: "the home folder cannot be read" } }
+    complete = complete && !missed
+    let done = Census { files, kept, folders, complete }
+    told(Census { files, kept, folders, complete })
+    done
+}

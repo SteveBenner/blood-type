@@ -1,0 +1,186 @@
+namespace blood_type
+
+pub enum PanelMsg {
+    Edit { change: ui.FieldChange }
+    Act
+    Line { by: i64 }
+    Side { by: i64 }
+    Leap { by: i64 }
+    Edge { last: bool }
+    Reveal
+    CopyPath
+    Tab { back: bool }
+    PreviewLines { by: i64 }
+    Escape
+    Settings
+    Rest { serial: u64 }
+    Move { at: u64, x: f32, y: f32 }
+    Leave { at: u64 }
+    Press { at: u64 }
+    Release { at: u64, inside: bool }
+    Over { id: str }
+    Out { id: str }
+    Down { id: str }
+    Pick { id: str, inside: bool }
+    Wheel { dy: f32 }
+    PreviewWheel { dy: f32 }
+    Backing { scale: f32 }
+    Away
+    Outside
+    Keep
+    Grab { x: f32, y: f32, clicks: u32 }
+    Drag { x: f32, y: f32 }
+    Drop
+    Menu { at: u64, x: f32, y: f32 }
+    MenuKey
+    MenuOver { at: u64 }
+    MenuPick { at: u64, inside: bool }
+}
+
+@derive(Copy)
+pub struct PanelGrab {
+    from_x: f32
+    from_y: f32
+    start: Bar
+    across: Option<u64> = .None
+    down: Option<u64> = .None
+    moves: bool = false
+}
+
+pub enum MenuAct {
+    Act
+    Open
+    Reveal
+    With { choice: Entry }
+    CopyPath
+    CopyName
+    Hide
+    Trash
+}
+
+pub struct MenuItem {
+    act: MenuAct
+    label: str
+    keys: str = ""
+    heading: str = ""
+    line: bool = false
+}
+
+pub struct PanelMenu {
+    entry: Entry
+    items: Vec<MenuItem>
+    chosen: Option<u64> = .None
+    x: f32
+    y: f32
+    since: u64
+    waiting: bool = false
+    serial: u64
+    armed: bool = false
+}
+
+pub enum PanelVerdict {
+    Quiet
+    NoResults
+    NoEmoji
+    EmptyFolder
+    NoFolder
+    Locked
+    ClipboardEmpty
+    Unopened
+    Failed { why: str }
+}
+
+@derive(Copy)
+pub struct PanelSlot {
+    x: f32
+    y: f32
+}
+
+pub struct PanelHeading {
+    y: f32
+    title: str
+}
+
+pub struct PanelAsked {
+    name: str
+    id: str
+    pixels: u32
+}
+
+pub struct PanelPreview {
+    path: str
+    kind: PreviewKind
+    picture: str
+    width: u32
+    height: u32
+    lines: Vec<Line>
+    facts: Vec<Fact>
+    cut: bool
+}
+
+pub struct PanelState {
+    shown: bool = false
+    field: ui.TextField = ui.TextField {}
+    hits: Vec<Hit> = []
+    chosen: u64 = 0
+    more: bool = false
+    query_serial: u64 = 0
+    look_serial: u64 = 0
+    query: Option<Query> = .None
+    mode: Mode = Mode.All
+    page_serial: u64 = 0
+    asked_more: bool = false
+    more_since: u64 = 0
+    more_failed: bool = false
+    page_note: str = ""
+    verdict: PanelVerdict = PanelVerdict.Quiet
+    waiting_since: u64 = 0
+    slots: Vec<PanelSlot> = []
+    headings: Vec<PanelHeading> = []
+    content: f32 = 0.0
+    scroll: f32 = 0.0
+    scroll_from: f32 = 0.0
+    holding: bool = false
+    preview_scroll: u64 = 0
+    scrolled_at: u64 = 0
+    hover: Option<u64> = .None
+    pressed: Option<u64> = .None
+    hover_since: u64 = 0
+    over: str = ""
+    over_since: u64 = 0
+    down: str = ""
+    anchor_x: f32 = -1.0
+    anchor_y: f32 = -1.0
+    pointer_moved: bool = false
+    rest_serial: u64 = 0
+    rested: bool = false
+    seen: Vec<PanelPreview> = []
+    preview_for: str = ""
+    preview_since: u64 = 0
+    preview_came: u64 = 0
+    preview_cached: bool = false
+    preview_bad: str = ""
+    preview_why: Option<Trouble> = .None
+    preview_told: Vec<Fact> = []
+    pictures: Pictures = Pictures {}
+    asked: Vec<PanelAsked> = []
+    missing: Vec<str> = []
+    tones: Vec<str> = []
+    backing: f32 = 2.0
+    said: str = ""
+    said_at: u64 = 0
+    peek: bool = false
+    grab: Option<PanelGrab> = .None
+    menu: Option<PanelMenu> = .None
+    menu_serial: u64 = 0
+    failure: str = ""
+    note_seen: bool = false
+    opened_at: u64 = 0
+    closing_at: u64 = 0
+    height: f32 = 0.0
+    height_from: f32 = 0.0
+    height_at: u64 = 0
+    mark_from: f32 = 0.0
+    mark_at: u64 = 0
+    moved_at: u64 = 0
+}

@@ -1,0 +1,96 @@
+namespace blood_type
+
+pub const DRAW_COMMAND: str = "draw-picture"
+priv const HELPER_HEAD_BYTES: u64 = 17u64
+priv const HELPER_REASON_BYTES: u64 = 512u64
+priv const HELPER_TIMEOUT_MS: u64 = 15_000u64
+
+pub struct PreviewTools {
+    home: str
+    program: str
+}
+
+priv fn helper_word(sniff: MakeSniff) -> str {
+    match sniff {
+        .Drawing => "svg",
+        .Jpeg => "jpeg",
+        _ => "raster",
+    }
+}
+
+priv fn helper_decode(path: str, pixels: u32, word: str, stop: () -> bool) -> PictureMade needs { std.sys.Fs } fails { Trouble } {
+    let data = make_read(path, PREVIEW_DECODE_MAX_BYTES)?
+    make_stopped(stop)?
+    if word == "svg" { return picture_svg(data.view_of(), pixels, stop)? }
+    picture_raster(data.view_of(), pixels, word == "jpeg", stop)?
+}
+
+priv fn helper_reply(made: Result<PictureMade, Trouble>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    match made {
+        .Ok(drawn) => {
+            out.push_byte(0u8)
+            out.push_u32_le(drawn.picture.width)
+            out.push_u32_le(drawn.picture.height)
+            out.push_u32_le(drawn.source_width)
+            out.push_u32_le(drawn.source_height)
+            out.push_bytes(drawn.picture.bgra.view_of())
+        },
+        .Err(why) => match why {
+            .Missing { what } => { out.push_byte(1u8); out.push_str(what) },
+            .Refused { why } => { out.push_byte(2u8); out.push_str(why) },
+            .Broken { why } => { out.push_byte(3u8); out.push_str(why) },
+            .TooLarge { bytes } => { out.push_byte(4u8); out.push_u64_le(bytes) },
+            .TimedOut { what } => { out.push_byte(5u8); out.push_str(what) },
+            .Unsupported { what } => { out.push_byte(6u8); out.push_str(what) },
+        },
+    }
+    out
+}
+
+pub fn draw_and_print(path: str, pixels: u32, word: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let made: Result<PictureMade, Trouble> = try helper_decode(path, pixels, word, { => false })
+    let reply = helper_reply(made)
+    let printed = try std.sys.Stdio.write_out_no_sigpipe(reply.view_of())
+    if printed is .Ok(_) { 0u8 } else { 1u8 }
+}
+
+priv fn helper_read(reply: [u8], pixels: u32) -> PictureMade fails { Trouble } {
+    if reply.len == 0u64 { fail .Broken { why: "the picture could not be drawn" } }
+    if reply[0u64] != 0u8 {
+        if reply[0u64] == 4u8 && reply.len >= 9u64 { fail .TooLarge { bytes: std.bytes.load_u64_le(reply, 1u64) } }
+        let reason: str = std.text.from_utf8_lossy(reply[1u64..std.num.min(reply.len, HELPER_REASON_BYTES)])
+        match reply[0u64] {
+            1u8 => fail .Missing { what: reason },
+            2u8 => fail .Refused { why: reason },
+            5u8 => fail .TimedOut { what: reason },
+            6u8 => fail .Unsupported { what: reason },
+            _ => fail .Broken { why: reason },
+        }
+    }
+    if reply.len < HELPER_HEAD_BYTES { fail .Broken { why: "the picture could not be drawn" } }
+    let width = std.bytes.load_u32_le(reply, 1u64)
+    let height = std.bytes.load_u32_le(reply, 5u64)
+    let most = std.num.clamp(pixels, 1u32, PICTURE_MAX_SIDE)
+    let sound = width > 0u32 && height > 0u32 && width <= most && height <= most
+    if !sound || reply.len != HELPER_HEAD_BYTES + width.to_u64() * height.to_u64() * 4u64 {
+        fail .Broken { why: "the picture could not be drawn" }
+    }
+    PictureMade {
+        picture: Picture { width, height, bgra: reply[HELPER_HEAD_BYTES..reply.len].to_vec() },
+        source_width: std.bytes.load_u32_le(reply, 9u64),
+        source_height: std.bytes.load_u32_le(reply, 13u64),
+    }
+}
+
+priv fn helper_draw(tools: PreviewTools, path: str, pixels: u32, sniff: MakeSniff, stop: () -> bool) -> PictureMade needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let word = helper_word(sniff)
+    if tools.program.len() == 0u64 { return helper_decode(path, pixels, word, stop)? }
+    let side = std.num.clamp(pixels, 1u32, PICTURE_MAX_SIDE).to_u64()
+    let most = HELPER_HEAD_BYTES + side * side * 4u64
+    let argv: Vec<str> = [tools.program.clone(), DRAW_COMMAND, path.clone(), "$pixels", word]
+    let said = run(argv, most, HELPER_TIMEOUT_MS, stop)?
+    if said.stopped { fail .Refused { why: "the preview was stopped" } }
+    if !said.ok() { fail .Broken { why: "the picture could not be drawn" } }
+    helper_read(said.bytes.view_of(), pixels)?
+}

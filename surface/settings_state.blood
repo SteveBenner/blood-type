@@ -1,0 +1,204 @@
+namespace blood_type
+
+@derive(std.Eq, Copy, std.Show)
+pub enum SettingsPage { Appearance, Search, Index, Shortcut, Updates, Report, About }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum SettingsSeg { Theme, EditTheme, Direction }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum SettingsSlider { Size, Opacity, Radius }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Act {
+    Nothing
+    Nav { page: SettingsPage }
+    OpenPanel
+    ContrastFix
+    Segment { which: SettingsSeg, ix: u64 }
+    Slide { which: SettingsSlider }
+    Tile { ix: u64 }
+    ColorButton { role: u64 }
+    ColorReset { role: u64 }
+    ResetColors
+    Gradient
+    Well { second: bool }
+    Swap
+    Preset { ix: u64 }
+    PresetDelete { ix: u64 }
+    PresetRename { ix: u64 }
+    PresetName
+    PresetSave
+    Undo
+    ResetAll
+    ConfirmYes
+    ConfirmNo
+    Preview
+    Learn
+    Forget
+    Pointer
+    Tone { tone: u64 }
+    ClearRecents
+    DriveSwitch { ix: u64 }
+    GroupOpen { group: u64 }
+    GroupSwitch { group: u64 }
+    GlobSwitch { group: u64, ix: u64 }
+    OwnInput
+    OwnAdd
+    OwnRow { ix: u64 }
+    OwnEdit
+    OwnSwitch { ix: u64 }
+    OwnRemove { ix: u64 }
+    OwnUndo
+    Apply
+    Second
+    Changes
+    ShortcutChange
+    TakeOver
+    Recorder
+    Login
+    ShowSettings
+    ShowChoices
+    Licenses
+    PopField
+    PopHue
+    PopAlpha
+    PopBefore
+    PopHex
+    PopSave
+    PopSwatch { ix: u64 }
+    PopClose
+    PopBody
+    UpdateCheck
+    UpdateAuto
+    UpdateShow
+    UpdatePage
+    UpdateInstall
+    UpdateLater
+    UpdateSkip
+    UpdateStop
+    ReportKind { ix: u64 }
+    ReportTitle
+    ReportWords
+    ReportAttach
+    ReportSend
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum SettingsDrag { Start, Move, End }
+
+pub enum SettingsMsg {
+    Go { page: SettingsPage }
+    Press { act: Act }
+    Drag { act: Act, rx: f32, ry: f32, phase: SettingsDrag }
+    Focus { back: bool }
+    Activate
+    Arrow { dx: i64, dy: i64, big: bool }
+    Edge { last: bool }
+    Escape
+    CloseWindow
+    UndoKey
+    Delete
+    Rename
+    Hex { ch: str }
+    Typed { act: Act, change: ui.FieldChange }
+    FieldFocus { act: Act, on: bool }
+    Wheel { dy: f32 }
+    Expire { stamp: u64 }
+    RulesSettled { stamp: u64 }
+    GlobDue { stamp: u64 }
+    GlobSlow { stamp: u64 }
+    Hover { tip: str, at: ui.Rect }
+    Leave { tip: str }
+    TipDue { stamp: u64 }
+    Recorded { key: str, mods: ui.Mods }
+    RecordHeld { mods: ui.Mods }
+    RecordCancel
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum IndexFlow { Idle, Counting, Counted, Stopped, Applying, Applied, Changed, Failed, Partly, Restoring, Restored }
+
+pub struct SettingsTip {
+    text: str
+    at: ui.Rect
+    stamp: u64
+    shown: bool = false
+}
+
+pub struct SettingsPopover {
+    role: u64
+    h: f64
+    s: f64
+    v: f64
+    a: f64
+    before: Option<str> = .None
+    before_opacity: f64 = 1.0
+    bad_hex: bool = false
+    well: bool = false
+}
+
+pub struct SettingsRuleCount {
+    glob: str
+    files: u64
+}
+
+pub struct SettingsState {
+    shown: bool = false
+    page: SettingsPage = SettingsPage.Appearance
+    focus: Option<Act> = .None
+    ring: bool = false
+    scroll: f32 = 0.0
+    edit_dark: Option<bool> = .None
+    size_drag: Option<f64> = .None
+    history: Vec<Look> = []
+    confirm: Option<Act> = .None
+    stamp: u64 = 0
+    preset_name: ui.TextField = ui.TextField {}
+    rename: Option<u64> = .None
+    rename_field: ui.TextField = ui.TextField {}
+    popover: Option<SettingsPopover> = .None
+    hex: ui.TextField = ui.TextField {}
+    pictures: Pictures = Pictures {}
+    field_side: bool = false
+    hue_side: bool = false
+    tip: Option<SettingsTip> = .None
+    open_groups: Vec<u64> = []
+    own_field: ui.TextField = ui.TextField {}
+    glob_serial: u64 = 0
+    glob_stamp: u64 = 0
+    glob_of: str = ""
+    glob_files: Option<u64> = .None
+    glob_slow: bool = false
+    own_edit: Option<u64> = .None
+    edit_field: ui.TextField = ui.TextField {}
+    removed: Option<OwnGlob> = .None
+    removed_at: u64 = 0
+    removed_stamp: u64 = 0
+    rule_counts: Vec<SettingsRuleCount> = []
+    index_flow: IndexFlow = IndexFlow.Idle
+    count_serial: u64 = 0
+    count_files: u64 = 0
+    count_kept: u64 = 0
+    count_complete: bool = true
+    index_reason: str = ""
+    names_failed: str = ""
+    changes_open: bool = false
+    rules_dirty: bool = false
+    rules_stamp: u64 = 0
+    recording: bool = false
+    record_mods: ui.Mods = ui.Mods {}
+    record_refused: bool = false
+    login_failed: str = ""
+    took_key: bool = false
+    key_failed: str = ""
+    report_kind: u64 = 0
+    report_title: ui.TextField = ui.TextField {}
+    report_words: ui.TextField = ui.TextField {}
+    report_attach: bool = true
+    report_sending: bool = false
+    report_failed: bool = false
+    report_note: str = ""
+    anim: Option<Act> = .None
+    anim_ns: u64 = 0
+}

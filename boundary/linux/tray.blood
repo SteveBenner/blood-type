@@ -1,0 +1,309 @@
+namespace blood_type.tray
+
+const ITEM_PATH: str = "/StatusNotifierItem"
+const MENU_PATH: str = "/MenuBar"
+const ITEM_IFACE: str = "org.kde.StatusNotifierItem"
+const MENU_IFACE: str = "com.canonical.dbusmenu"
+const PROPERTIES_IFACE: str = "org.freedesktop.DBus.Properties"
+const INTROSPECT_IFACE: str = "org.freedesktop.DBus.Introspectable"
+const WATCHER: str = "org.kde.StatusNotifierWatcher"
+const WATCHER_PATH: str = "/StatusNotifierWatcher"
+const SMALL_PIXELS: u64 = 22
+const LARGE_PIXELS: u64 = 44
+const INK_STEPS: u64 = 4
+const DROP_X: f64 = 6.0
+const DROP_Y: f64 = 14.0
+const DROP_RADIUS: f64 = 5.0
+const DROP_TIP: f64 = 3.0
+const DROP_SHOULDER: f64 = 11.5
+const DROP_WAIST: f64 = 4.33
+const INK_SHADE: u8 = 242
+const OPEN_ID: i32 = 1
+const SETTINGS_ID: i32 = 2
+const SEPARATOR_ID: i32 = 3
+const QUIT_ID: i32 = 4
+const MENU_REVISION: u32 = 1
+
+pub enum Heard {
+    Elsewhere
+    Handled
+    Asked(blood_type.Signal)
+    Clicked(Vec<blood_type.Signal>)
+}
+
+fn text(value: str) -> blood_type.dbus.Value { blood_type.dbus.text(value) }
+
+fn own_name() -> str needs { std.sys.Process } { "org.kde.StatusNotifierItem-${std.sys.Process.pid()}-1" }
+
+pub fn watch_rule() -> str {
+    "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='$WATCHER'"
+}
+
+pub fn register(mut bus: blood_type.dbus.Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Process } fails { blood_type.Trouble } {
+    let message = blood_type.dbus.method(WATCHER, WATCHER_PATH, WATCHER, "RegisterStatusNotifierItem").with(text(own_name()))
+    let _ = bus.send(message)?
+}
+
+pub fn announce(mut bus: blood_type.dbus.Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Process } fails { blood_type.Trouble } {
+    let claim = blood_type.dbus.method("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName")
+        .with(text(own_name())).with(blood_type.dbus.Value.Uint32(0))
+    let _ = bus.send(claim)?
+    register(mut bus)?
+}
+
+fn inked(x: f64, y: f64) -> bool {
+    let across = if x > DROP_X { x - DROP_X } else { DROP_X - x }
+    let down = y - DROP_Y
+    let bowl = across * across + down * down <= DROP_RADIUS * DROP_RADIUS
+    let point = y >= DROP_TIP && y <= DROP_SHOULDER && across <= DROP_WAIST * (y - DROP_TIP) / (DROP_SHOULDER - DROP_TIP)
+    let baseline = x >= 12.0 && x < 21.0 && y >= 16.0 && y < 19.0
+    bowl || point || baseline
+}
+
+fn ink_alpha(x: u64, y: u64, scale: f64) -> u8 {
+    let held: u32 = 0
+    for down in 0..INK_STEPS {
+        for across in 0..INK_STEPS {
+            let at_x = (x.to_f64() + (across.to_f64() + 0.5) / INK_STEPS.to_f64()) / scale
+            let at_y = (y.to_f64() + (down.to_f64() + 0.5) / INK_STEPS.to_f64()) / scale
+            if inked(at_x, at_y) { held += 1 }
+        }
+    }
+    (held * 255 / (INK_STEPS * INK_STEPS).to_u32()).to_u8()
+}
+
+fn pixmap(size: u64) -> blood_type.dbus.Value {
+    let scale = size.to_f64() / SMALL_PIXELS.to_f64()
+    let data: Vec<u8> = []
+    for y in 0..size {
+        for x in 0..size {
+            let alpha = ink_alpha(x, y, scale)
+            data.push(alpha)
+            for _ in 0..3 { data.push((alpha.to_u32() * INK_SHADE.to_u32() / 255).to_u8()) }
+        }
+    }
+    let side = size.to_i32()
+    blood_type.dbus.Value.Struct([blood_type.dbus.Value.Int32(side), blood_type.dbus.Value.Int32(side), blood_type.dbus.Value.Bytes(data)])
+}
+
+fn pictures(move items: Vec<blood_type.dbus.Value>) -> blood_type.dbus.Value { blood_type.dbus.Value.Array { of: "(iiay)", items: move items } }
+
+fn icon() -> blood_type.dbus.Value { pictures([pixmap(SMALL_PIXELS), pixmap(LARGE_PIXELS)]) }
+
+fn item_properties() -> Vec<blood_type.dbus.Value> {
+    [
+        blood_type.dbus.entry("Category", text("ApplicationStatus")),
+        blood_type.dbus.entry("Id", text("blood-type")),
+        blood_type.dbus.entry("Title", text("BloodType")),
+        blood_type.dbus.entry("Status", text("Active")),
+        blood_type.dbus.entry("WindowId", blood_type.dbus.Value.Int32(0)),
+        blood_type.dbus.entry("IconName", text("")),
+        blood_type.dbus.entry("IconThemePath", text("")),
+        blood_type.dbus.entry("IconPixmap", icon()),
+        blood_type.dbus.entry("OverlayIconName", text("")),
+        blood_type.dbus.entry("OverlayIconPixmap", pictures([])),
+        blood_type.dbus.entry("AttentionIconName", text("")),
+        blood_type.dbus.entry("AttentionIconPixmap", pictures([])),
+        blood_type.dbus.entry("AttentionMovieName", text("")),
+        blood_type.dbus.entry("ToolTip", blood_type.dbus.Value.Struct([text(""), pictures([]), text("BloodType"), text("")])),
+        blood_type.dbus.entry("ItemIsMenu", blood_type.dbus.Value.Bool(false)),
+        blood_type.dbus.entry("Menu", blood_type.dbus.Value.Path(MENU_PATH.clone())),
+    ]
+}
+
+fn menu_bar_properties() -> Vec<blood_type.dbus.Value> {
+    [
+        blood_type.dbus.entry("Version", blood_type.dbus.Value.Uint32(3)),
+        blood_type.dbus.entry("TextDirection", text("ltr")),
+        blood_type.dbus.entry("Status", text("normal")),
+        blood_type.dbus.entry("IconThemePath", blood_type.dbus.Value.Array { of: "s", items: [] }),
+    ]
+}
+
+fn row_properties(id: i32) -> Vec<blood_type.dbus.Value> {
+    if id == 0 { return [blood_type.dbus.entry("children-display", text("submenu"))] }
+    if id == SEPARATOR_ID {
+        return [blood_type.dbus.entry("type", text("separator")), blood_type.dbus.entry("visible", blood_type.dbus.Value.Bool(true))]
+    }
+    let label = if id == OPEN_ID { "Open BloodType" } else if id == SETTINGS_ID { "Settings" } else { "Quit" }
+    [
+        blood_type.dbus.entry("label", text(label)),
+        blood_type.dbus.entry("enabled", blood_type.dbus.Value.Bool(true)),
+        blood_type.dbus.entry("visible", blood_type.dbus.Value.Bool(true)),
+    ]
+}
+
+fn known_row(id: i64) -> Option<i32> {
+    if id >= 0 && id <= QUIT_ID.to_i64() { .Some(id.to_i32()) } else { .None }
+}
+
+fn layout(id: i32, depth: i64) -> blood_type.dbus.Value {
+    let children: Vec<blood_type.dbus.Value> = []
+    if id == 0 && depth != 0 {
+        for child in [OPEN_ID, SETTINGS_ID, SEPARATOR_ID, QUIT_ID] {
+            children.push(blood_type.dbus.variant(layout(child, 0)))
+        }
+    }
+    blood_type.dbus.Value.Struct([
+        blood_type.dbus.Value.Int32(id),
+        blood_type.dbus.dict(row_properties(id)),
+        blood_type.dbus.Value.Array { of: "v", items: children },
+    ])
+}
+
+fn chosen(id: i64, event: str) -> Option<blood_type.Signal> {
+    if event != "clicked" { return .None }
+    if id == OPEN_ID.to_i64() { .Some(.Toggle) }
+    else if id == SETTINGS_ID.to_i64() { .Some(.OpenSettings) }
+    else if id == QUIT_ID.to_i64() { .Some(.Quit) }
+    else { .None }
+}
+
+fn pick(move all: Vec<blood_type.dbus.Value>, name: str) -> Option<blood_type.dbus.Value> {
+    blood_type.dbus.dict(move all).lookup(name)
+}
+
+fn properties_call(mut bus: blood_type.dbus.Bus, m: blood_type.dbus.Message, move all: Vec<blood_type.dbus.Value>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    if m.member == "GetAll" {
+        bus.reply(m, [blood_type.dbus.dict(move all)])?
+    } else if m.member == "Get" {
+        let wanted = m.arg(1).as_text()
+        match pick(move all, wanted) {
+            .Some(found) => bus.reply(m, [found])?
+            .None => bus.reply_error(m, "org.freedesktop.DBus.Error.InvalidArgs", "no such property")?
+        }
+    } else {
+        bus.reply_error(m, "org.freedesktop.DBus.Error.PropertyReadOnly", "read only")?
+    }
+}
+
+fn method_xml(name: str, inputs: str, outputs: str) -> str {
+    let out = "<method name=\"$name\">"
+    for code in inputs.split(" ") {
+        if code.len > 0 { out.push("<arg type=\"$code\" direction=\"in\"/>") }
+    }
+    for code in outputs.split(" ") {
+        if code.len > 0 { out.push("<arg type=\"$code\" direction=\"out\"/>") }
+    }
+    out.push("</method>")
+    out
+}
+
+fn properties_xml(all: Vec<blood_type.dbus.Value>) -> str {
+    let out = ""
+    for one in all {
+        if one is .Pair { key, value } {
+            let name = key.view().as_text()
+            let kind = match value.view() {
+                .Variant(inner) => inner.view().signature()
+                _ => "v"
+            }
+            out.push("<property name=\"$name\" type=\"$kind\" access=\"read\"/>")
+        }
+    }
+    out
+}
+
+fn item_xml() -> str {
+    let out = "<node><interface name=\"$ITEM_IFACE\">"
+    out.push(properties_xml(item_properties()))
+    out.push(method_xml("Activate", "i i", ""))
+    out.push(method_xml("SecondaryActivate", "i i", ""))
+    out.push(method_xml("ContextMenu", "i i", ""))
+    out.push(method_xml("Scroll", "i s", ""))
+    out.push("<signal name=\"NewIcon\"/><signal name=\"NewStatus\"><arg type=\"s\"/></signal></interface></node>")
+    out
+}
+
+fn menu_xml() -> str {
+    let out = "<node><interface name=\"$MENU_IFACE\">"
+    out.push(properties_xml(menu_bar_properties()))
+    out.push(method_xml("GetLayout", "i i as", "u (ia{sv}av)"))
+    out.push(method_xml("GetGroupProperties", "ai as", "a(ia{sv})"))
+    out.push(method_xml("GetProperty", "i s", "v"))
+    out.push(method_xml("Event", "i s v u", ""))
+    out.push(method_xml("EventGroup", "a(isvu)", "ai"))
+    out.push(method_xml("AboutToShow", "i", "b"))
+    out.push(method_xml("AboutToShowGroup", "ai", "ai ai"))
+    out.push("<signal name=\"LayoutUpdated\"><arg type=\"u\"/><arg type=\"i\"/></signal></interface></node>")
+    out
+}
+
+fn item_call(mut bus: blood_type.dbus.Bus, m: blood_type.dbus.Message) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    if m.member == "Activate" || m.member == "SecondaryActivate" {
+        bus.reply(m, [])?
+        return .Asked(.Toggle)
+    }
+    if m.member == "ContextMenu" || m.member == "Scroll" || m.member == "ProvideXdgActivationToken" { bus.reply(m, [])? }
+    else { bus.reply_error(m, "org.freedesktop.DBus.Error.UnknownMethod", "not offered")? }
+    .Handled
+}
+
+fn menu_call(mut bus: blood_type.dbus.Bus, m: blood_type.dbus.Message) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    if m.member == "GetLayout" {
+        match known_row(m.arg(0).as_number()) {
+            .Some(id) => bus.reply(m, [blood_type.dbus.Value.Uint32(MENU_REVISION), layout(id, m.arg(1).as_number())])?
+            .None => bus.reply_error(m, "org.freedesktop.DBus.Error.InvalidArgs", "no such item")?
+        }
+    } else if m.member == "GetGroupProperties" {
+        let wanted: Vec<i32> = []
+        for value in m.arg(0).items() {
+            if known_row(value.as_number()) is .Some(id) {
+                if wanted.len() <= QUIT_ID.to_u64() { wanted.push(id) }
+            }
+        }
+        if wanted.is_empty() { wanted = [0, OPEN_ID, SETTINGS_ID, SEPARATOR_ID, QUIT_ID] }
+        let rows: Vec<blood_type.dbus.Value> = []
+        for id in wanted {
+            rows.push(blood_type.dbus.Value.Struct([blood_type.dbus.Value.Int32(id), blood_type.dbus.dict(row_properties(id))]))
+        }
+        bus.reply(m, [blood_type.dbus.Value.Array { of: "(ia{sv})", items: rows }])?
+    } else if m.member == "GetProperty" {
+        let found: Option<blood_type.dbus.Value> = match known_row(m.arg(0).as_number()) {
+            .Some(id) => pick(row_properties(id), m.arg(1).as_text())
+            .None => .None
+        }
+        match found {
+            .Some(value) => bus.reply(m, [value])?
+            .None => bus.reply_error(m, "org.freedesktop.DBus.Error.InvalidArgs", "no such property")?
+        }
+    } else if m.member == "Event" {
+        bus.reply(m, [])?
+        if chosen(m.arg(0).as_number(), m.arg(1).as_text()) is .Some(signal) { return .Asked(signal) }
+    } else if m.member == "EventGroup" {
+        let asked: Vec<blood_type.Signal> = []
+        for event in m.arg(0).items() {
+            let parts = event.items()
+            if parts.len() < 2 || asked.len() >= 8 { continue }
+            if chosen(parts[0].as_number(), parts[1].as_text()) is .Some(signal) { asked.push(signal) }
+        }
+        bus.reply(m, [blood_type.dbus.Value.Array { of: "i", items: [] }])?
+        return .Clicked(asked)
+    } else if m.member == "AboutToShow" {
+        bus.reply(m, [blood_type.dbus.Value.Bool(false)])?
+    } else if m.member == "AboutToShowGroup" {
+        bus.reply(m, [blood_type.dbus.Value.Array { of: "i", items: [] }, blood_type.dbus.Value.Array { of: "i", items: [] }])?
+    } else {
+        bus.reply_error(m, "org.freedesktop.DBus.Error.UnknownMethod", "not offered")?
+    }
+    .Handled
+}
+
+pub fn hear(mut bus: blood_type.dbus.Bus, m: blood_type.dbus.Message) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    if m.kind == blood_type.dbus.SIGNAL && m.member == "NameOwnerChanged" && m.arg(0).as_text() == WATCHER {
+        if m.arg(2).as_text().len > 0 { register(mut bus)? }
+        return .Handled
+    }
+    if m.kind != blood_type.dbus.CALL || (m.path != ITEM_PATH && m.path != MENU_PATH) { return .Elsewhere }
+    let item = m.path == ITEM_PATH
+    if m.interface == INTROSPECT_IFACE {
+        bus.reply(m, [text(if item { item_xml() } else { menu_xml() })])?
+        return .Handled
+    }
+    if m.interface == PROPERTIES_IFACE {
+        let all = if item { item_properties() } else { menu_bar_properties() }
+        properties_call(mut bus, m, all)?
+        return .Handled
+    }
+    if item { item_call(mut bus, m)? } else { menu_call(mut bus, m)? }
+}

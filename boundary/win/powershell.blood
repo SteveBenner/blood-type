@@ -1,0 +1,370 @@
+namespace blood_type.win
+
+const POWERSHELL: str = "powershell"
+const ANSWER_BYTES: u64 = 8_388_608
+const ANSWER_LINES: u64 = 4_096
+const SLICE_NS: u64 = 20_000_000
+const MS_NS: u64 = 1_000_000
+
+const SCRIPT: str = r#"
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+Add-Type -AssemblyName System.Drawing
+$source = @'
+using System;
+using System.Runtime.InteropServices;
+public static class BloodTypeShell {
+  [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellItemImageFactory { [PreserveSig] int GetImage(SIZE size, int flags, out IntPtr bitmap); }
+  [StructLayout(LayoutKind.Sequential)] struct SIZE { public int cx; public int cy; }
+  [StructLayout(LayoutKind.Sequential)] struct BITMAP { public int type, width, height, widthBytes; public short planes, bits; public IntPtr data; }
+  [StructLayout(LayoutKind.Sequential)] struct HEADER { public int size, width, height; public short planes, bits; public int compression, sizeImage, x, y, used, important; }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+  static extern void SHCreateItemFromParsingName(string path, IntPtr bind, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory factory);
+  [DllImport("gdi32.dll")] static extern int GetObject(IntPtr handle, int size, out BITMAP bitmap);
+  [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr dc, IntPtr bitmap, uint start, uint lines, byte[] bits, ref HEADER header, uint usage);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int left, top, right, bottom; }
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out RECT rect);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  public static void PointerInto(IntPtr window) {
+    RECT area; POINT at;
+    if (!GetWindowRect(window, out area) || !GetCursorPos(out at)) throw new InvalidOperationException();
+    if (at.x >= area.left && at.x < area.right && at.y >= area.top && at.y < area.bottom) return;
+    if (!SetCursorPos(area.left + (area.right - area.left) / 2, area.top + (area.bottom - area.top) / 2)) throw new InvalidOperationException();
+  }
+  public static byte[] Pixels(string path, int side, int flags, out int width, out int height) {
+    Guid riid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+    IShellItemImageFactory factory;
+    SHCreateItemFromParsingName(path, IntPtr.Zero, ref riid, out factory);
+    SIZE size; size.cx = side; size.cy = side;
+    IntPtr handle;
+    Marshal.ThrowExceptionForHR(factory.GetImage(size, flags, out handle));
+    IntPtr dc = GetDC(IntPtr.Zero);
+    try {
+      BITMAP info;
+      if (GetObject(handle, Marshal.SizeOf(typeof(BITMAP)), out info) == 0) throw new InvalidOperationException();
+      width = info.width; height = Math.Abs(info.height);
+      HEADER header = new HEADER();
+      header.size = 40; header.width = width; header.height = -height; header.planes = 1; header.bits = 32;
+      byte[] bytes = new byte[width * height * 4];
+      if (GetDIBits(dc, handle, 0, (uint)height, bytes, ref header, 0) == 0) throw new InvalidOperationException();
+      return bytes;
+    } finally { ReleaseDC(IntPtr.Zero, dc); DeleteObject(handle); }
+  }
+}
+'@
+Add-Type -TypeDefinition $source
+$ascii = [regex]'[^\x20-\x7e]'
+function Send($value) {
+  $json = ConvertTo-Json $value -Compress -Depth 4
+  $json = $ascii.Replace($json, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) '\u{0:x4}' -f [int][char]$m.Value })
+  [Console]::Out.WriteLine($json)
+  [Console]::Out.Flush()
+}
+function Open-Rows($sql) {
+  $connection = New-Object -ComObject ADODB.Connection
+  $connection.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+  $records = $connection.Execute($sql)
+  return @{ connection = $connection; records = $records }
+}
+function Send-Rows($q) {
+  $held = Open-Rows $q.sql
+  $records = $held.records
+  $epoch = New-Object DateTime(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+  $batch = New-Object System.Collections.ArrayList
+  while (-not $records.EOF) {
+    $modified = $records.Fields.Item('System.DateModified').Value
+    $length = $records.Fields.Item('System.Size').Value
+    $seconds = 0
+    $bytes = 0
+    if ($modified -is [DateTime]) { $seconds = [int64]([DateTime]::SpecifyKind($modified, [DateTimeKind]::Utc) - $epoch).TotalSeconds }
+    if ($length -isnot [DBNull] -and $length -ne $null) { $bytes = [int64]$length }
+    [void]$batch.Add(@{ p = [string]$records.Fields.Item('System.ItemPathDisplay').Value; m = $seconds; s = $bytes; d = ([string]$records.Fields.Item('System.ItemType').Value -eq 'Directory') })
+    if ($batch.Count -ge 200) {
+      Send @{ id = $q.id; rows = $batch.ToArray() }
+      $batch.Clear()
+    }
+    $records.MoveNext()
+  }
+  $held.connection.Close()
+  Send @{ id = $q.id; rows = $batch.ToArray() }
+  Send @{ id = $q.id; done = $true }
+}
+function Send-Count($q) {
+  $held = Open-Rows $q.sql
+  $count = 0
+  if (-not $held.records.EOF) { $count = $held.records.GetRows().GetLength(1) }
+  $held.connection.Close()
+  Send @{ id = $q.id; done = $true; n = $count }
+}
+function Send-State($q) {
+  $service = Get-Service -Name WSearch -ErrorAction SilentlyContinue
+  $state = 'Missing'
+  if ($service -ne $null) { $state = [string]$service.Status }
+  Send @{ id = $q.id; done = $true; service = $state }
+}
+function Send-Pixels($q) {
+  $width = 0
+  $height = 0
+  $flags = 8
+  if ($q.icon) { $flags = 4 }
+  try {
+    $bytes = [BloodTypeShell]::Pixels($q.path, [int]$q.pixels, $flags, [ref]$width, [ref]$height)
+  } catch {
+    if (-not $q.icon) { throw }
+    $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($q.path)
+    $bitmap = $icon.ToBitmap()
+    $area = New-Object System.Drawing.Rectangle(0, 0, $bitmap.Width, $bitmap.Height)
+    $locked = $bitmap.LockBits($area, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+    $width = $bitmap.Width
+    $height = $bitmap.Height
+    $bytes = New-Object byte[] ($width * $height * 4)
+    [System.Runtime.InteropServices.Marshal]::Copy($locked.Scan0, $bytes, 0, $bytes.Length)
+    $bitmap.UnlockBits($locked)
+    $bitmap.Dispose()
+    $icon.Dispose()
+  }
+  Send @{ id = $q.id; done = $true; w = $width; h = $height; bgra = [Convert]::ToBase64String($bytes) }
+}
+function Send-Pointer($q) {
+  $until = [DateTime]::UtcNow.AddMilliseconds(2000)
+  while ($true) {
+    $window = [BloodTypeShell]::GetForegroundWindow()
+    $owner = [uint32]0
+    if ($window -ne [IntPtr]::Zero) { [void][BloodTypeShell]::GetWindowThreadProcessId($window, [ref]$owner) }
+    if ($owner -ne 0 -and $owner -ne [uint32]$q.pid) { [BloodTypeShell]::PointerInto($window); break }
+    if ([DateTime]::UtcNow -ge $until) { break }
+    Start-Sleep -Milliseconds 150
+  }
+  Send @{ id = $q.id; done = $true }
+}
+while (($line = [Console]::In.ReadLine()) -ne $null) {
+  $q = $null
+  try {
+    $q = ConvertFrom-Json $line
+    if ($q.op -eq 'rows') { Send-Rows $q }
+    elseif ($q.op -eq 'count') { Send-Count $q }
+    elseif ($q.op -eq 'state') { Send-State $q }
+    elseif ($q.op -eq 'pixels') { Send-Pixels $q }
+    elseif ($q.op -eq 'pointer') { Send-Pointer $q }
+    elseif ($q.op -eq 'clip') { Set-Clipboard -Value $q.text; Send @{ id = $q.id; done = $true } }
+    else { Send @{ id = $q.id; error = 'unknown question' } }
+  } catch {
+    Send @{ id = $q.id; error = $_.Exception.GetType().Name }
+  }
+}
+"#
+
+pub shareable service PowerShell {
+    fn ask(question: str, timeout_ms: u64, take: (std.json.Value) -> bool) fails { blood_type.Trouble }
+}
+
+pub enum Answer {
+    Part { body: std.json.Value }
+    Done { body: std.json.Value }
+    Failed { why: str }
+    Stale
+}
+
+struct Session {
+    children: Vec<std.sys.IoChild>
+    asked: u64
+}
+
+fn hex_digit(n: u16) -> u8 {
+    let low = (n & 15).to_u8()
+    if low < 10 { '0' + low } else { 'a' + (low - 10) }
+}
+
+pub fn json_text(text: str) -> str {
+    let units = std.utf16.utf8_to_utf16(text)
+    let out = "\""
+    for unit in units {
+        if unit >= 32 && unit < 127 && unit != 34 && unit != 92 {
+            out.push_byte((unit & 127).to_u8())
+        } else {
+            out.push("\\u")
+            out.push_byte(hex_digit(unit >> 12) & 127)
+            out.push_byte(hex_digit(unit >> 8) & 127)
+            out.push_byte(hex_digit(unit >> 4) & 127)
+            out.push_byte(hex_digit(unit) & 127)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+pub fn text_of(body: std.json.Value, key: str) -> str {
+    if body.get_view(key) is .Some(found) {
+        if found.as_str() is .Some(text) { return text.clone() }
+    }
+    ""
+}
+
+pub fn number_of(body: std.json.Value, key: str) -> i64 {
+    if body.get_view(key) is .Some(found) {
+        if found.as_i64() is .Some(n) { return n }
+    }
+    0
+}
+
+pub fn flag_of(body: std.json.Value, key: str) -> bool {
+    if body.get_view(key) is .Some(found) {
+        if found.as_bool() is .Some(b) { return b }
+    }
+    false
+}
+
+pub fn read_answer(line: str, id: u64) -> Answer fails { blood_type.Trouble } {
+    let body: std.json.Value = try {
+        std.json.Value.parse(line)?
+    } catch {
+        std.json.Bad { .. } => fail .Broken { why: "PowerShell answered something that is not JSON" }
+    }
+    if number_of(body, "id") != id.to_i64() { return Answer.Stale }
+    let why = text_of(body, "error")
+    if why.len > 0 { return Answer.Failed { why } }
+    if flag_of(body, "done") { return Answer.Done { body: move body } }
+    Answer.Part { body: move body }
+}
+
+pub fn encoded_script() -> str {
+    let units = std.utf16.utf8_to_utf16(SCRIPT)
+    let wide: Vec<u8> = Vec.with_capacity(units.len() * 2)
+    for unit in units {
+        wide.push((unit & 255).to_u8())
+        wide.push((unit >> 8).to_u8())
+    }
+    std.enc.base64_str(wide.view_of(), .Standard)
+}
+
+fn pipe_trouble(e: std.sys.IoError) -> blood_type.Trouble {
+    match e.kind {
+        .NotFound => blood_type.Trouble.Missing { what: POWERSHELL }
+        .Denied => blood_type.Trouble.Refused { why: "$POWERSHELL: ${e.kind.message()}" }
+        _ => blood_type.Trouble.Broken { why: "$POWERSHELL: ${e.kind.message()}" }
+    }
+}
+
+fn start_child(root: str) -> std.sys.IoChild needs { std.sys.Process } fails { blood_type.Trouble } {
+    let cmd = std.sys.command("$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    std.sys.arg(mut cmd, "-NoProfile")
+    std.sys.arg(mut cmd, "-NonInteractive")
+    std.sys.arg(mut cmd, "-EncodedCommand")
+    std.sys.arg(mut cmd, encoded_script())
+    let options = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Pipe
+        stdout: std.sys.Stream.Capture
+        stderr: std.sys.Stream.Null
+        own_group: true
+        reset_sigpipe: true
+    }
+    std.sys.spawn_io(cmd, options) catch { e => fail pipe_trouble(e) }
+}
+
+fn read_step(mut child: std.sys.IoChild, mut pending: std.bytes.Bytes, deadline: u64) needs { std.sys.Clock } fails { blood_type.Trouble } {
+    let now = std.sys.Clock.now()
+    if now >= deadline { fail .TimedOut { what: POWERSHELL } }
+    let wait = std.num.min(deadline - now, SLICE_NS)
+    let got: Result<u64, std.sys.IoError> = try child.read_stdout_within(mut pending, wait)
+    match got {
+        .Ok(count) => {
+            if count == 0 { fail .Broken { why: "PowerShell ended without answering" } }
+        }
+        .Err(e) => {
+            if !(e.kind is .TimedOut) { fail pipe_trouble(e) }
+        }
+    }
+}
+
+fn next_line(mut child: std.sys.IoChild, mut pending: std.bytes.Bytes, deadline: u64) -> str needs { std.sys.Clock } fails { blood_type.Trouble } {
+    while true {
+        let end = std.bytes.find_byte(pending.view_of(), 0, pending.len(), '\n')
+        if end < pending.len() {
+            let text = std.text.from_utf8_lossy(pending.view_range(0, end))
+            let rest = pending.view_range(end + 1, pending.len()).to_vec()
+            pending.clear()
+            pending.push_bytes(rest.view_of())
+            return std.text.trim(text)
+        }
+        if pending.len() > ANSWER_BYTES { fail .TooLarge { bytes: ANSWER_BYTES } }
+        read_step(mut child, mut pending, deadline)?
+    }
+    ""
+}
+
+fn exchange(mut child: std.sys.IoChild, id: u64, question: str, deadline: u64, take: (std.json.Value) -> bool) -> bool needs { std.sys.Clock } fails { blood_type.Trouble } {
+    child.write_all("{\"id\":$id,$question}\n") catch { e => fail pipe_trouble(e) }
+    let pending = std.bytes.Bytes.new()
+    let lines: u64 = 0
+    while true {
+        let text = next_line(mut child, mut pending, deadline)?
+        lines += 1
+        if lines > ANSWER_LINES { fail .TooLarge { bytes: ANSWER_BYTES } }
+        match read_answer(text, id)? {
+            .Part { body } => {
+                if !take(body) { return false }
+            }
+            .Done { body } => {
+                let _ = take(body)
+                return true
+            }
+            .Failed { why } => fail .Refused { why: "Windows PowerShell: $why" }
+            .Stale => {}
+        }
+    }
+    false
+}
+
+fn converse(mut s: Session, root: str, question: str, timeout_ms: u64, take: (std.json.Value) -> bool) needs { std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    let deadline = std.sys.Clock.now() + timeout_ms * MS_NS
+    if s.children.len() == 0 {
+        let fresh = start_child(root)?
+        s.children.push_linear(move fresh)
+    }
+    let child = s.children.pop_linear() catch { std.NotFound { .. } => fail .Broken { why: "PowerShell is not running" } }
+    s.asked += 1
+    let talked: Result<bool, blood_type.Trouble> = try exchange(mut child, s.asked, question, deadline, take)
+    let reusable = match talked {
+        .Ok(finished) => finished
+        .Err(why) => why is .Refused { .. }
+    }
+    if reusable {
+        s.children.push_linear(move child)
+    } else {
+        std.sys.IoChild.abort(move child)
+    }
+    match talked {
+        .Ok(_) => {}
+        .Err(why) => fail why.clone()
+    }
+}
+
+fn session_close(move held: std.sync.Mutex<Session>) needs { std.sys.Process } {
+    let session = std.sync.Mutex.into_inner(move held)
+    let Session { children, asked: _ } = session
+    children.drain_with({ move child => std.sys.IoChild.abort(move child) })
+}
+
+pub layer PowerShell.Live(move root: str): PowerShell needs { std.sys.Process, std.sys.Clock } {
+    let session: std.sync.Mutex<Session> = std.sync.Mutex.new(Session { children: Vec.new_linear<std.sys.IoChild>(), asked: 0 })
+    defer session_close(move session)
+
+    fn ask(question: str, timeout_ms: u64, take: (std.json.Value) -> bool) fails { blood_type.Trouble } {
+        let talked: Result<(), blood_type.Trouble> = std.sync.Mutex.with(session, |mut s: Session| -> Result<(), blood_type.Trouble> {
+            try converse(mut s, root, question, timeout_ms, take)
+        })
+        match talked {
+            .Ok(_) => {}
+            .Err(why) => fail why.clone()
+        }
+    }
+}

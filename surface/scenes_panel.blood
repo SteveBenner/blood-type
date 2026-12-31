@@ -1,0 +1,389 @@
+namespace blood_type
+
+priv const SCENE_NOW: u64 = 10_000_000_000
+
+priv fn scene_entry(kind: Kind, id: str, name: str, detail: str, path: str) -> Entry {
+    Entry { kind: kind, id: id.clone(), name: name.clone(), detail: detail.clone(), path: path.clone(), icon: "", words: "" }
+}
+
+priv fn scene_file(name: str, folder: str) -> Entry {
+    let path = "/srv/sample/$folder/$name"
+    scene_entry(.File, path, name, "~/$folder", path)
+}
+
+priv fn scene_folder(name: str, folder: str) -> Entry {
+    let path = "/srv/sample/$folder/$name"
+    Entry { icon: "folder", ..scene_entry(.Folder, path, name, "~/$folder", path) }
+}
+
+priv fn scene_app(id: str, name: str, detail: str, running: bool) -> Entry {
+    Entry { running: running, verb: (if running { Verb.Switch } else { Verb.Open }), ..scene_entry(.App, id, name, detail, "/usr/share/applications/$id") }
+}
+
+priv fn scene_hit(entry: Entry, marks: Vec<u32>) -> Hit { Hit { entry: entry.clone(), score: 0, marks: marks.clone() } }
+
+priv fn scene_picture(width: u32, height: u32, blue: u8, green: u8, red: u8, alpha: u8) -> Picture {
+    let count = width.to_u64() * height.to_u64()
+    let bgra: Vec<u8> = Vec.with_capacity(count * 4u64)
+    for _ in 0..count {
+        bgra.push(blue)
+        bgra.push(green)
+        bgra.push(red)
+        bgra.push(alpha)
+    }
+    Picture { width: width, height: height, bgra: bgra }
+}
+
+priv fn scene_bands(width: u32, height: u32) -> Picture {
+    let count = width.to_u64() * height.to_u64()
+    let bgra: Vec<u8> = Vec.with_capacity(count * 4u64)
+    for at in 0..count {
+        let band = (at % width.to_u64()) * 4u64 / width.to_u64()
+        let (b, g, r, a) = if band == 0u64 {
+            (0u8, 0u8, 255u8, 255u8)
+        } else if band == 1u64 {
+            (0u8, 255u8, 0u8, 255u8)
+        } else if band == 2u64 {
+            (255u8, 0u8, 0u8, 255u8)
+        } else {
+            (32u8, 64u8, 128u8, 128u8)
+        }
+        bgra.push(b)
+        bgra.push(g)
+        bgra.push(r)
+        bgra.push(a)
+    }
+    Picture { width: width, height: height, bgra: bgra }
+}
+
+priv fn scene_results() -> Vec<Hit> {
+    [
+        scene_hit(scene_file("Report 2026.pdf", "Documents"), [0u32, 1u32, 2u32])
+        scene_hit(scene_folder("Reports", "Documents"), [0u32, 1u32, 2u32])
+        scene_hit(scene_app("org.example.Repaper.desktop", "Repaper", "Document scanner", true), [0u32, 1u32, 2u32])
+        scene_hit(scene_file("replay-notes-with-a-very-long-name-that-has-to-be-cut-somewhere-in-the-middle.md", "Projects/type/documents/drafts/older"), [0u32, 1u32, 2u32])
+        scene_hit(scene_file("prepare.rs", "Projects/type/src"), [1u32, 2u32, 3u32])
+        scene_hit(scene_file("holiday repose.jpg", "Pictures"), [8u32, 9u32, 10u32])
+        scene_hit(scene_entry(.Action, ACTION_RESET, "Reset colors", "Brings back the colors of the theme.", ""), [0u32, 1u32])
+        scene_hit(scene_file("repository.txt", "Downloads"), [0u32, 1u32, 2u32])
+        scene_hit(scene_file("rep-budget.xlsx", "Documents"), [0u32, 1u32, 2u32])
+    ]
+}
+
+priv fn scene_many(count: u64) -> Vec<Hit> {
+    let out = scene_results()
+    for i in out.len()..count { out.push(scene_hit(scene_file("report-$i.txt", "Documents"), [0u32, 1u32, 2u32])) }
+    out
+}
+
+priv fn scene_long() -> Vec<Hit> {
+    let folder = "Projects/type/documents/drafts/from-the-last-three-years/kept-for-reference/older"
+    let out: Vec<Hit> = []
+    for i in 0..8u64 {
+        let name = "replay-notes-number-$i-with-a-name-of-eighty-letters-that-must-be-cut-short.md"
+        out.push(scene_hit(scene_file(name, folder), [0u32, 1u32, 2u32]))
+    }
+    out
+}
+
+priv fn scene_start(mut s: blood_type.State, text: str) {
+    s.shared.now_ns = SCENE_NOW
+    panel_open(mut s)
+    s.panel.opened_at = 1u64
+    s.panel.field.set(text)
+    s.panel.query = .Some(parse(text, s.panel.query_serial, s.shared.clips))
+    s.panel.mode = parse(text, s.panel.query_serial, s.shared.clips).mode
+}
+
+priv fn scene_page(mut s: blood_type.State, hits: Vec<Hit>, more: bool, trouble: Option<Trouble>) {
+    s.panel.waiting_since = 0u64
+    let page = Page { serial: s.panel.query_serial, hits: hits.clone(), from: 0u64, more: more, note: .None, trouble: trouble.clone() }
+    panel_hear(mut s, Answer.Found { page: page })
+    s.panel.height_at = 0u64
+}
+
+priv fn scene_icons(mut s: blood_type.State) {
+    let waiting: Vec<PanelAsked> = []
+    for one in s.panel.asked { waiting.push(PanelAsked { name: one.name.clone(), id: one.id.clone(), pixels: one.pixels }) }
+    let turn: u64 = 0u64
+    for one in waiting {
+        let shade = (60u64 + (turn % 4u64) * 50u64).to_u8()
+        panel_hear(mut s, Answer.Iconed { id: one.id.clone(), pixels: one.pixels, picture: scene_picture(one.pixels, one.pixels, shade, 150u8, (255u8 - shade), 255u8) })
+        turn += 1u64
+    }
+}
+
+priv fn scene_list(mut s: blood_type.State, text: str, hits: Vec<Hit>) {
+    scene_start(mut s, text)
+    scene_page(mut s, hits, false, .None)
+}
+
+priv fn scene_look(mut s: blood_type.State, entry: Entry, kind: PreviewKind, picture: Option<Picture>, lines: Vec<Line>, facts: Vec<Fact>, cut: bool) {
+    scene_list(mut s, "rep", [scene_hit(entry, [0u32, 1u32, 2u32]), scene_hit(scene_folder("Reports", "Documents"), [0u32, 1u32, 2u32])])
+    let preview = Preview { path: entry.path.clone(), kind: kind, picture: picture.clone(), lines: lines.clone(), facts: facts.clone(), cut: cut }
+    panel_hear(mut s, Answer.Pictured { serial: s.panel.look_serial, preview: preview })
+    s.panel.preview_came = 0u64
+}
+
+priv fn scene_fact(label: str, value: str) -> Fact { Fact { label: label.clone(), value: value.clone() } }
+
+priv fn scene_line(text: str, runs: Vec<Run>, heading: u8) -> Line { Line { text: text.clone(), runs: runs.clone(), heading: heading } }
+
+priv fn scene_code_line(text: str, runs: Vec<Run>) -> Line { Line { text: text.clone(), runs: runs.clone(), code: true } }
+
+priv fn scene_fenced() -> Vec<Line> {
+    let source = "A fence with no language:\n\n```\nblood-type scene results out.png\n```\n\n```rust\n// counts the names\nfn count() -> u64 { 4 }\n```\n\n| Key | Does |\n|---|---|\n| Tab | Skin tone |\n| Escape | Close |\n"
+    let made = markdown_lines(source, false)
+    made.lines.clone()
+}
+
+priv fn scene_file_facts(kind: str) -> Vec<Fact> {
+    [scene_fact("Kind", kind), scene_fact("Size", "2.4 MB"), scene_fact("Changed", "2026-12-12 09:30"), scene_fact("Folder", "~/Documents")]
+}
+
+priv fn scene_code() -> Vec<Line> {
+    let out: Vec<Line> = [
+        scene_line("pub fn prepare(names: [str]) -> u64 {", [Run { from: 0u32, to: 6u32, shade: .Keyword }, Run { from: 7u32, to: 14u32, shade: .Name }, Run { from: 29u32, to: 32u32, shade: .Type }], 0u8)
+        scene_line("    // counts the names", [Run { from: 4u32, to: 23u32, shade: .Comment }], 0u8)
+        scene_line("    let title = \"report\"", [Run { from: 4u32, to: 7u32, shade: .Keyword }, Run { from: 16u32, to: 24u32, shade: .Text }], 0u8)
+        scene_line("    let limit = 400", [Run { from: 4u32, to: 7u32, shade: .Keyword }, Run { from: 16u32, to: 19u32, shade: .Number }], 0u8)
+    ]
+    for i in 0..14 { out.push(scene_line("    total += names[$i].len() + names[$i].len() + names[$i].len() + names[$i].len()", [], 0u8)) }
+    out
+}
+
+priv fn scene_markdown() -> Vec<Line> {
+    [
+        scene_line("Release notes", [], 1u8)
+        scene_line("", [], 0u8)
+        scene_line("What changed", [], 2u8)
+        scene_line("", [], 0u8)
+        scene_line("The launcher opens faster and draws", [], 0u8)
+        scene_line("its results while you type.", [], 0u8)
+        scene_line("", [], 0u8)
+        scene_line("• A preview of every file, with its facts", [], 0u8)
+        scene_line("  and its path below the picture", [], 0u8)
+        scene_line("• Skin tones for emoji", [], 0u8)
+        scene_line("", [], 0u8)
+        scene_line("│ Keep the text short.", [], 0u8)
+        scene_line("", [], 0u8)
+        scene_code_line("blood-type scene results out.png", [Run { from: 0u32, to: 10u32, shade: .Keyword }])
+    ]
+}
+
+priv fn scene_emoji(mut s: blood_type.State, text: str) {
+    scene_start(mut s, text)
+    let page = find(s.panel.query.clone().map_or("", { move query => query.text.clone() }), s.shared.settings.recent_emoji, s.shared.settings.skin_tone, 0u64, 200u64)
+    scene_page(mut s, page.hits, page.more, .None)
+    scene_icons(mut s)
+}
+
+priv fn scene_index(state: IndexState, files: u64) -> IndexReport {
+    IndexReport { state: state, files: files, whole_home: false, skips_git: false, can_restore: false, note: "" }
+}
+
+priv fn scene_colors(mut s: blood_type.State, paint: Paint) {
+    s.shared.settings.look.dark = paint.clone()
+    s.shared.settings.look.light = paint.clone()
+    s.shared.repaint()
+}
+
+priv fn scene_opening(mut s: blood_type.State, rest: str) -> bool {
+    let cut = rest.find(":") ?? rest.len()
+    if cut >= rest.len() { return false }
+    let word: str = rest[0u64..cut].clone()
+    let digits: str = rest[cut + 1u64..rest.len()].clone()
+    let opening: Opening = if word == "None" {
+        .None
+    } else if word == "Fade" {
+        .Fade
+    } else if word == "Rise" {
+        .Rise
+    } else if word == "Focus" {
+        .Focus
+    } else if word == "Unfold" {
+        .Unfold
+    } else if word == "Settle" {
+        .Settle
+    } else if word == "Sweep" {
+        .Sweep
+    } else if word == "Spring" {
+        .Spring
+    } else {
+        return false
+    }
+    let percent: u64 = if digits == "0" { 0u64 } else if digits == "25" { 25u64 } else if digits == "50" { 50u64 } else if digits == "75" { 75u64 } else if digits == "100" { 100u64 } else { return false }
+    scene_list(mut s, "rep", scene_results())
+    s.shared.settings.look.opening = opening
+    s.panel.opened_at = SCENE_NOW - panel_ns(panel_opening_ms(opening, false) * percent / 100u64)
+    true
+}
+
+priv fn scene_named(name: str, mut s: blood_type.State) -> bool {
+    let preview_on = s.shared.settings.show_preview
+    if name == "field-empty" || name == "recent" {
+        s.panel.peek = true
+        scene_start(mut s, "")
+        s.panel.peek = true
+        scene_page(mut s, [scene_hit(scene_app("org.gnome.Terminal.desktop", "Terminal", "Terminal", true), []), scene_hit(scene_file("Report 2026.pdf", "Documents"), [])], false, .None)
+    } else if name == "field-hover" {
+        scene_list(mut s, "", [])
+        s.panel.over = "bar"
+        s.panel.over_since = 1u64
+    } else if name == "above" {
+        s.shared.spot = Spot { top: 436.0, up: true, ..s.shared.spot }
+        scene_list(mut s, "rep", scene_results())
+        scene_icons(mut s)
+    } else if name == "menu-file" {
+        scene_list(mut s, "rep", scene_results())
+        s.panel.chosen = 0u64
+        menu_show(mut s, s.shared.panel_scale().to_f32() * 180.0, s.shared.panel_scale().to_f32() * 140.0, false)
+        menu_hear(mut s, s.panel.menu_serial, [scene_app("org.gnome.TextEditor.desktop", "Text Editor", "", false), scene_app("org.example.Draw.desktop", "Draw", "", false), Entry { id: CHOICE_TERMINAL, ..scene_app("t", "Open in terminal", "", false) }])
+        if s.panel.menu.clone() is .Some(menu) { s.panel.menu = .Some(PanelMenu { chosen: .Some(1u64), ..menu.clone() }) }
+    } else if name == "menu-folder" {
+        scene_list(mut s, "rep", [scene_hit(scene_folder("Reports", "Documents"), [0u32, 1u32, 2u32])])
+        menu_show(mut s, s.shared.panel_scale().to_f32() * 180.0, s.shared.panel_scale().to_f32() * 140.0, false)
+        menu_hear(mut s, s.panel.menu_serial, [Entry { id: CHOICE_TERMINAL, ..scene_app("t", "Open in terminal", "", false) }])
+        if s.panel.menu.clone() is .Some(menu) { s.panel.menu = .Some(PanelMenu { chosen: .Some(menu.items.len() - 1u64), armed: true, ..menu.clone() }) }
+    } else if name == "menu-app" {
+        scene_list(mut s, "ter", [scene_hit(scene_app("org.gnome.Terminal.desktop", "Terminal", "Terminal", true), [0u32, 1u32, 2u32])])
+        menu_show(mut s, s.shared.panel_scale().to_f32() * 180.0, s.shared.panel_scale().to_f32() * 140.0, false)
+        menu_hear(mut s, s.panel.menu_serial, [scene_app("new", "New Window", "", false), scene_app("prefs", "Preferences", "", false)])
+    } else if name == "field-only" {
+        scene_list(mut s, "", [])
+    } else if name == "results" {
+        scene_list(mut s, "rep", scene_results())
+        scene_icons(mut s)
+    } else if name == "results-long" {
+        scene_list(mut s, "rep", scene_long())
+        s.panel.chosen = 1u64
+    } else if name == "results-end-note" {
+        scene_start(mut s, "rep")
+        let found = scene_results()
+        let shown: Vec<Hit> = []
+        for i in 0..5u64 { shown.push(found[i].clone()) }
+        let page = Page { serial: s.panel.query_serial, hits: shown, from: 0u64, more: false, note: .Some("Only the best 200 matches are listed"), trouble: .None }
+        panel_hear(mut s, Answer.Found { page: page })
+    } else if name == "results-scrolled" {
+        scene_start(mut s, "rep")
+        scene_page(mut s, scene_many(60u64), true, .None)
+        panel_update_scroll(mut s, 1900.0)
+        s.panel.asked_more = true
+        s.panel.more_since = SCENE_NOW - panel_ns(400u64)
+        s.panel.scroll = panel_content(s) - PANEL_BODY
+        s.panel.chosen = 57u64
+        s.panel.scrolled_at = SCENE_NOW
+    } else if name == "results-no-preview" {
+        s.shared.settings.show_preview = false
+        s.shared.spot = Spot { wide: PANEL_NARROW, ..s.shared.spot }
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "no-results" {
+        scene_list(mut s, "qqqq", [])
+    } else if name == "index-problem" {
+        s.shared.index = .Some(scene_index(.Off, 0u64))
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "index-working" {
+        s.shared.index = .Some(scene_index(.Working, 48_210u64))
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "open-failed" {
+        scene_list(mut s, "rep", scene_results())
+        panel_hear(mut s, Answer.OpenFailed { name: "Report 2026.pdf", why: .Refused { why: "No app can open this kind of file" } })
+    } else if name == "search-failed" {
+        scene_start(mut s, "rep")
+        scene_page(mut s, [], false, .Some(.Broken { why: "The index did not answer" }))
+    } else if name == "row-states" {
+        scene_list(mut s, "rep", scene_results())
+        s.panel.chosen = 1u64
+        s.panel.hover = .Some(3u64)
+        s.panel.pressed = .Some(4u64)
+        panel_say(mut s, "Path copied")
+    } else if name == "preview-picture" {
+        scene_look(mut s, scene_file("replay.png", "Pictures"), .Picture, .Some(scene_bands(728u32, 400u32)), [], [scene_fact("Kind", "PNG picture"), scene_fact("Size", "2.4 MB"), scene_fact("Dimensions", "728 × 400"), scene_fact("Changed", "2026-12-30 09:30")], false)
+    } else if name == "preview-picture-tall" {
+        scene_look(mut s, scene_file("replay-tall.png", "Pictures"), .Picture, .Some(scene_bands(300u32, 728u32)), [], [scene_fact("Kind", "PNG picture"), scene_fact("Dimensions", "300 × 728")], false)
+    } else if name == "preview-picture-small" {
+        scene_look(mut s, scene_file("replay-small.png", "Pictures"), .Picture, .Some(scene_bands(96u32, 64u32)), [], [scene_fact("Kind", "PNG picture"), scene_fact("Dimensions", "96 × 64")], false)
+    } else if name == "preview-too-large" {
+        scene_list(mut s, "rep", scene_results())
+        let path = s.panel.hits[0u64].entry.path.clone()
+        panel_hear(mut s, Answer.PreviewFailed { serial: s.panel.look_serial, path: path, why: .TooLarge { bytes: 80_000_000u64 }, facts: scene_file_facts("PDF document") })
+    } else if name == "preview-pdf" {
+        scene_look(mut s, scene_file("Report 2026.pdf", "Documents"), .Picture, .Some(scene_picture(368u32, 520u32, 255u8, 255u8, 255u8, 255u8)), [], scene_file_facts("PDF document"), false)
+    } else if name == "preview-code" {
+        scene_look(mut s, scene_file("prepare.rs", "Projects/type/src"), .Text, .None, scene_code(), scene_file_facts("Rust source"), true)
+    } else if name == "preview-markdown" {
+        scene_look(mut s, scene_file("replay.md", "Documents"), .Markdown, .None, scene_markdown(), scene_file_facts("Markdown"), false)
+    } else if name == "preview-markdown-code" {
+        scene_look(mut s, scene_file("replay.md", "Documents"), .Markdown, .None, scene_fenced(), scene_file_facts("Markdown"), false)
+    } else if name == "settings-note" {
+        scene_list(mut s, "rep", scene_results())
+        s.shared.settings_note = "Your settings were damaged. BloodType uses its defaults."
+    } else if name == "emoji-scrolled" {
+        scene_emoji(mut s, ":")
+        s.panel.scroll = PANEL_CELL / 2.0
+    } else if name == "preview-folder" {
+        let lines: Vec<Line> = [scene_line("drafts/", [], 0u8), scene_line("older/", [], 0u8)]
+        for i in 0..38 { lines.push(scene_line("report-$i.txt", [], 0u8)) }
+        scene_look(mut s, scene_folder("Reports", "Archive"), .Folder, .None, lines, [scene_fact("Kind", "Folder"), scene_fact("Items", "42"), scene_fact("Size", "18 MB"), scene_fact("Changed", "2026-12-29 17:05")], true)
+    } else if name == "preview-app" {
+        let entry = scene_app("org.example.Repaper.desktop", "Repaper", "Document scanner", false)
+        scene_look(mut s, entry, .App, .None, [], [scene_fact("Name", "Repaper"), scene_fact("Summary", "Scans paper documents and keeps them in one folder that you choose yourself"), scene_fact("Version", "4.2.0"), scene_fact("Source", "Flathub")], false)
+        scene_icons(mut s)
+    } else if name == "preview-facts" {
+        scene_look(mut s, scene_file("replay.bin", "Downloads"), .Facts, .None, [], [scene_fact("Name", "replay.bin"), scene_fact("About", "There is no preview for this kind of file."), scene_fact("Kind", "BIN file"), scene_fact("Size", "812 bytes")], false)
+    } else if name == "preview-loading" {
+        scene_list(mut s, "rep", scene_results())
+        s.panel.preview_since = SCENE_NOW - panel_ns(2400u64)
+    } else if name == "preview-failed" {
+        scene_list(mut s, "rep", scene_results())
+        let path = s.panel.hits[0u64].entry.path.clone()
+        panel_hear(mut s, Answer.PreviewFailed { serial: s.panel.look_serial, path: path, why: .Broken { why: "The file is damaged" }, facts: scene_file_facts("PDF document") })
+    } else if name == "emoji" {
+        remember(mut s.shared.settings.recent_emoji, "🎉")
+        remember(mut s.shared.settings.recent_emoji, "👍")
+        scene_emoji(mut s, ":")
+    } else if name == "emoji-search" {
+        scene_emoji(mut s, ":hand")
+    } else if name == "opacity-70" {
+        s.shared.settings.look.opacity = THEME_OPACITY_MIN
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "user-gradient" {
+        scene_colors(mut s, Paint { background: .Some("#1d2a4a"), background_to: .Some("#3a1d2f"), gradient: true })
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "user-gradient-across" {
+        scene_colors(mut s, Paint { background: .Some("#1d2a4a"), background_to: .Some("#3a1d2f"), gradient: true, gradient_vertical: false })
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "user-panel-color" {
+        scene_colors(mut s, Paint { background: .Some("#e8dcc4") })
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "radius-0" {
+        s.shared.settings.look.radius = 0.0
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "radius-20" {
+        s.shared.settings.look.radius = THEME_RADIUS_MAX
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "size-80" {
+        s.shared.settings.look.scale = THEME_SCALE_MIN
+        scene_list(mut s, "rep", scene_results())
+    } else if name == "size-160" {
+        s.shared.settings.look.scale = THEME_SCALE_MAX
+        scene_list(mut s, "rep", scene_results())
+    } else {
+        s.shared.settings.show_preview = preview_on
+        s.shared.spot = Spot { wide: panel_width(preview_on), ..s.shared.spot }
+        return false
+    }
+    true
+}
+
+pub fn panel_scene(name: str, mut s: blood_type.State) -> bool {
+    s.shared.now_ns = SCENE_NOW
+    s.shared.today = "2026-12-30"
+    s.shared.yesterday = "2026-12-29"
+    s.shared.repaint()
+    let known = if name.starts_with("opening:") { scene_opening(mut s, name[8u64..name.len()].clone()) } else { scene_named(name, mut s) }
+    s.shared.repaint()
+    s.shared.wishes = []
+    known
+}
+

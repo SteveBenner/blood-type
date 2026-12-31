@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.SteveBenner.BloodType</string>
+    <key>CFBundleName</key>
+    <string>BloodType</string>
+    <key>CFBundleDisplayName</key>
+    <string>BloodType</string>
+    <key>CFBundleExecutable</key>
+    <string>blood-type</string>
+    <key>CFBundleIconFile</key>
+    <string>blood-type</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>VERSION</string>
+    <key>CFBundleVersion</key>
+    <string>VERSION</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>BloodType asks Finder to move a file to the Trash, and System Events to paste an emoji, only when you choose it.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>BloodType lists and previews files on the Desktop when you search for them.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>BloodType lists and previews files in Documents when you search for them.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>BloodType lists and previews files in Downloads when you search for them.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>BloodType lists and previews files on removable drives when you search for them.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>BloodType lists and previews files on network drives when you search for them.</string>
+</dict>
+</plist>

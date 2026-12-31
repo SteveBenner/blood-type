@@ -1,0 +1,598 @@
+namespace blood_type.bell
+
+const APP_ID: str = "io.github.SteveBenner.BloodType"
+const SHORTCUT_ID: str = "open"
+const SHORTCUT_TITLE: str = "Open BloodType"
+const PORTAL: str = "org.freedesktop.portal.Desktop"
+const PORTAL_PATH: str = "/org/freedesktop/portal/desktop"
+const SHORTCUTS_IFACE: str = "org.freedesktop.portal.GlobalShortcuts"
+const SETTINGS_IFACE: str = "org.freedesktop.portal.Settings"
+const REQUEST_IFACE: str = "org.freedesktop.portal.Request"
+const SESSION_IFACE: str = "org.freedesktop.portal.Session"
+const REGISTRY_IFACE: str = "org.freedesktop.host.portal.Registry"
+const APPEARANCE: str = "org.freedesktop.appearance"
+const DBUS_NAME: str = "org.freedesktop.DBus"
+const DBUS_PATH: str = "/org/freedesktop/DBus"
+const START_BUDGET_NS: u64 = 300_000_000
+const SECOND_NS: u64 = 1_000_000_000
+const RETRY_MAX_SECONDS: u64 = 30
+const TRIES_MAX: u64 = 20
+const TURN_MESSAGES: u64 = 64
+const SIGNALS_MAX: u64 = 64
+const HELD_NS: u64 = 2_500_000_000
+
+@derive(std.Eq, Copy)
+pub enum Step { Register, Settings, Create, List, Bind }
+
+pub struct Waiting {
+    step: Step
+    serial: u32 = 0
+    path: str = ""
+}
+
+pub linear struct State {
+    address: str
+    bus: Option<blood_type.dbus.Bus>
+    signals: Vec<blood_type.Signal>
+    waiting: Vec<Waiting>
+    status: blood_type.ShortcutState
+    want: Option<blood_type.Shortcut>
+    session: str
+    may_ask: bool
+    known: bool
+    tokens: u64
+    retry_at: u64
+    delay: u64
+    tries: u64
+    panel: u64
+    pressed_at: u64
+}
+
+pub fn State.new(address: str) -> State {
+    State { address: address.clone(), bus: .None, signals: [], waiting: [], status: .Waiting, want: .None, session: "", may_ask: false, known: false, tokens: 0, retry_at: 0, delay: 0, tries: 0, panel: 0, pressed_at: 0 }
+}
+
+pub fn trigger(want: blood_type.Shortcut) -> str {
+    let out = ""
+    if want.ctrl { out.push("CTRL+") }
+    if want.alt { out.push("ALT+") }
+    if want.shift { out.push("SHIFT+") }
+    if want.cmd { out.push("LOGO+") }
+    if want.key == "Space" { out.push("space") }
+    else if want.key.len == 1 { out.push(std.text.from_utf8_lossy(lowered(want.key).view_of())) }
+    else { out.push(want.key) }
+    out
+}
+
+fn lowered(value: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for code in std.bytes.of_str(value) {
+        out.push(if code >= 'A' && code <= 'Z' { code + 32 } else { code })
+    }
+    out
+}
+
+fn lower(value: str) -> str { std.text.from_utf8_lossy(lowered(value).view_of()) }
+
+pub fn matches(described: str, want: blood_type.Shortcut) -> bool {
+    let shown = lower(described)
+    let key = lower(want.key)
+    if !shown.ends_with(key) { return false }
+    let control = shown.contains("ctrl") || shown.contains("control")
+    let logo = shown.contains("super") || shown.contains("logo") || shown.contains("meta")
+    control == want.ctrl && shown.contains("alt") == want.alt && shown.contains("shift") == want.shift && logo == want.cmd
+}
+
+fn raise_signal(mut s: State, signal: blood_type.Signal) {
+    if s.signals.len() >= SIGNALS_MAX { s.signals.drop_front(1) }
+    s.signals.push(signal)
+}
+
+fn settle(mut s: State, status: blood_type.ShortcutState) {
+    if s.status == status { return }
+    s.status = status
+    raise_signal(mut s, .ShortcutChanged)
+}
+
+fn text(value: str) -> blood_type.dbus.Value { blood_type.dbus.text(value) }
+
+fn path_value(value: str) -> blood_type.dbus.Value { blood_type.dbus.Value.Path(value.clone()) }
+
+fn portal(interface: str, member: str) -> blood_type.dbus.Message { blood_type.dbus.method(PORTAL, PORTAL_PATH, interface, member) }
+
+fn expect(mut s: State, mut bus: blood_type.dbus.Bus, step: Step, message: blood_type.dbus.Message, path: str) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let serial = bus.send(message)?
+    let kept = [Waiting { step: one.step, serial: one.serial, path: one.path.clone() } for one in s.waiting if one.step != step]
+    s.waiting = kept
+    s.waiting.push(Waiting { step, serial, path: path.clone() })
+}
+
+fn request_path(bus: blood_type.dbus.Bus, token: str) -> str {
+    let name = bus.name()
+    let sender: Vec<u8> = []
+    for code in std.bytes.of_str(name) {
+        if code != ':' { sender.push(if code == '.' { '_' } else { code }) }
+    }
+    "$PORTAL_PATH/request/${std.text.from_utf8_lossy(sender.view_of())}/$token"
+}
+
+fn next_token(mut s: State) -> str {
+    s.tokens += 1
+    "blood_type${s.tokens}"
+}
+
+fn create_session(mut s: State, mut bus: blood_type.dbus.Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    if s.session.len > 0 {
+        let old = blood_type.dbus.method(PORTAL, s.session, SESSION_IFACE, "Close")
+        old.flags = blood_type.dbus.NO_REPLY
+        let _ = bus.send(old)?
+    }
+    s.session = ""
+    let token = next_token(mut s)
+    let session_token = next_token(mut s)
+    let options = blood_type.dbus.dict([
+        blood_type.dbus.entry("handle_token", text(token)),
+        blood_type.dbus.entry("session_handle_token", text(session_token)),
+    ])
+    let path = request_path(bus, token)
+    expect(mut s, mut bus, .Create, portal(SHORTCUTS_IFACE, "CreateSession").with(options), path)?
+}
+
+fn register(mut s: State, mut bus: blood_type.dbus.Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    s.known = false
+    let message = portal(REGISTRY_IFACE, "Register").with(text(APP_ID)).with(blood_type.dbus.dict([]))
+    expect(mut s, mut bus, .Register, message, "")?
+}
+
+fn registered(mut s: State, mut bus: blood_type.dbus.Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    s.known = true
+    let wanted = blood_type.dbus.Value.Array { of: "s", items: [text(APPEARANCE)] }
+    expect(mut s, mut bus, .Settings, portal(SETTINGS_IFACE, "ReadAll").with(wanted), "")?
+    if s.want.is_some() { create_session(mut s, mut bus)? }
+}
+
+fn is_registering(s: State) -> bool {
+    for one in s.waiting {
+        if one.step == .Register { return true }
+    }
+    false
+}
+
+fn list_shortcuts(mut s: State, mut bus: blood_type.dbus.Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let token = next_token(mut s)
+    let options = blood_type.dbus.dict([blood_type.dbus.entry("handle_token", text(token))])
+    let message = portal(SHORTCUTS_IFACE, "ListShortcuts").with(path_value(s.session)).with(options)
+    let path = request_path(bus, token)
+    expect(mut s, mut bus, .List, message, path)?
+}
+
+fn bind_shortcut(mut s: State, mut bus: blood_type.dbus.Bus, want: blood_type.Shortcut) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    s.may_ask = false
+    let token = next_token(mut s)
+    let shortcut = blood_type.dbus.Value.Struct([
+        text(SHORTCUT_ID),
+        blood_type.dbus.dict([
+            blood_type.dbus.entry("description", text(SHORTCUT_TITLE)),
+            blood_type.dbus.entry("preferred_trigger", text(trigger(want))),
+        ]),
+    ])
+    let message = portal(SHORTCUTS_IFACE, "BindShortcuts")
+        .with(path_value(s.session))
+        .with(blood_type.dbus.Value.Array { of: "(sa{sv})", items: [shortcut] })
+        .with(text(""))
+        .with(blood_type.dbus.dict([blood_type.dbus.entry("handle_token", text(token))]))
+    let path = request_path(bus, token)
+    expect(mut s, mut bus, .Bind, message, path)?
+}
+
+fn bound_trigger(results: blood_type.dbus.Value) -> Option<str> {
+    let .Some(list) = results.lookup("shortcuts") else { return .None }
+    for one in list.items() {
+        let parts = one.items()
+        if parts.len() != 2 || parts[0].as_text() != SHORTCUT_ID { continue }
+        let described = match parts[1].lookup("trigger_description") {
+            .Some(value) => value.as_text()
+            .None => ""
+        }
+        return .Some(described)
+    }
+    .None
+}
+
+fn responded(mut s: State, mut bus: blood_type.dbus.Bus, step: Step, m: blood_type.dbus.Message) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let code = m.arg(0).as_number()
+    let results = m.arg(1)
+    if code != 0 {
+        settle(mut s, if step == .Bind { .Refused } else { .Unsupported })
+        return
+    }
+    let .Some(want) = s.want.clone() else { return }
+    if step == .Create {
+        s.session = match results.lookup("session_handle") {
+            .Some(handle) => handle.as_text()
+            .None => ""
+        }
+        if s.session.len == 0 { settle(mut s, .Unsupported) }
+        else { list_shortcuts(mut s, mut bus)? }
+    } else if step == .List {
+        match bound_trigger(results) {
+            .Some(described) => {
+                if matches(described, want) { settle(mut s, .Active) }
+                else if s.may_ask { bind_shortcut(mut s, mut bus, want)? }
+                else { settle(mut s, if described.len == 0 { .Taken } else { .Active }) }
+            }
+            .None => {
+                if s.may_ask { bind_shortcut(mut s, mut bus, want)? }
+                else { settle(mut s, .Waiting) }
+            }
+        }
+    } else if step == .Bind {
+        match bound_trigger(results) {
+            .Some(described) => settle(mut s, if described.len == 0 { .Taken } else { .Active })
+            .None => settle(mut s, .Refused)
+        }
+    }
+}
+
+fn apply_setting(mut s: State, name: str, value: blood_type.dbus.Value) {
+    let number = value.as_number()
+    if name == "color-scheme" {
+        raise_signal(mut s, if number == 1 { .AppearanceDark } else if number == 2 { .AppearanceLight } else { .AppearanceNone })
+    } else if name == "reduced-motion" {
+        raise_signal(mut s, if number == 1 { .MotionReduced } else { .MotionFull })
+    }
+}
+
+fn take_waiting(mut s: State, serial: u32, path: str) -> Option<Step> {
+    for i in 0..s.waiting.len() {
+        let by_serial = serial != 0 && s.waiting[i].serial == serial
+        let by_path = path.len > 0 && s.waiting[i].path == path
+        if by_serial || by_path {
+            let step = s.waiting[i].step
+            if by_path || step == .Register || step == .Settings {
+                let gone = try s.waiting.remove(i)
+                if gone is .Err(_) { return .None }
+            } else {
+                s.waiting[i].serial = 0
+            }
+            return .Some(step)
+        }
+    }
+    .None
+}
+
+fn returned(mut s: State, mut bus: blood_type.dbus.Bus, m: blood_type.dbus.Message) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let .Some(step) = take_waiting(mut s, m.reply_serial, "") else { return }
+    if step == .Register {
+        registered(mut s, mut bus)?
+        return
+    }
+    if m.kind == blood_type.dbus.ERROR {
+        if step == .Settings { return }
+        settle(mut s, .Unsupported)
+        return
+    }
+    if step == .Settings {
+        if m.arg(0).lookup(APPEARANCE) is .Some(space) {
+            if space.lookup("color-scheme") is .Some(value) { apply_setting(mut s, "color-scheme", value) }
+            if space.lookup("reduced-motion") is .Some(value) { apply_setting(mut s, "reduced-motion", value) }
+        }
+    } else {
+        let handle = m.arg(0).as_text()
+        for i in 0..s.waiting.len() {
+            if s.waiting[i].step == step { s.waiting[i].path = handle.clone() }
+        }
+    }
+}
+
+fn signalled(mut s: State, mut bus: blood_type.dbus.Bus, m: blood_type.dbus.Message) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    if m.interface == REQUEST_IFACE && m.member == "Response" {
+        if take_waiting(mut s, 0, m.path) is .Some(step) { responded(mut s, mut bus, step, m)? }
+    } else if m.interface == SHORTCUTS_IFACE && m.member == "Activated" {
+        if s.session.len > 0 && m.arg(0).as_text() == s.session && m.arg(1).as_text() == SHORTCUT_ID {
+            let now = std.sys.Clock.now()
+            let repeated = s.pressed_at > 0 && now - s.pressed_at < HELD_NS
+            s.pressed_at = now
+            if !repeated { raise_signal(mut s, .KeyPressed) }
+        }
+    } else if m.interface == SHORTCUTS_IFACE && m.member == "Deactivated" {
+        if s.session.len > 0 && m.arg(0).as_text() == s.session && m.arg(1).as_text() == SHORTCUT_ID {
+            s.pressed_at = 0
+            raise_signal(mut s, .KeyReleased)
+        }
+    } else if m.interface == SHORTCUTS_IFACE && m.member == "ShortcutsChanged" {
+        if m.arg(0).as_text() == s.session {
+            let changed = blood_type.dbus.dict([blood_type.dbus.entry("shortcuts", m.arg(1))])
+            if bound_trigger(changed) is .Some(described) { settle(mut s, if described.len == 0 { .Taken } else { .Active }) }
+        }
+    } else if m.interface == SESSION_IFACE && m.member == "Closed" {
+        if s.session.len > 0 && m.path == s.session {
+            s.session = ""
+            settle(mut s, .Waiting)
+        }
+    } else if m.interface == SETTINGS_IFACE && m.member == "SettingChanged" {
+        if m.arg(0).as_text() == APPEARANCE { apply_setting(mut s, m.arg(1).as_text(), m.arg(2)) }
+    } else if m.interface == DBUS_NAME && m.member == "NameOwnerChanged" && m.arg(0).as_text() == PORTAL {
+        if m.arg(2).as_text().len > 0 && !is_registering(s) { register(mut s, mut bus)? }
+    }
+}
+
+fn dispatch(mut s: State, mut bus: blood_type.dbus.Bus, m: blood_type.dbus.Message) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    if bus.answer_peer(m)? { return }
+    match blood_type.tray.hear(mut bus, m)? {
+        .Handled => return
+        .Asked(signal) => {
+            raise_signal(mut s, signal)
+            return
+        }
+        .Clicked(asked) => {
+            for signal in asked { raise_signal(mut s, signal) }
+            return
+        }
+        .Elsewhere => {}
+    }
+    if m.kind == blood_type.dbus.CALL {
+        bus.reply_error(m, "org.freedesktop.DBus.Error.UnknownObject", "not offered")?
+    } else if m.kind == blood_type.dbus.SIGNAL {
+        signalled(mut s, mut bus, m)?
+    } else {
+        returned(mut s, mut bus, m)?
+    }
+}
+
+fn subscribe(mut bus: blood_type.dbus.Bus, rule: str) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let message = blood_type.dbus.method(DBUS_NAME, DBUS_PATH, DBUS_NAME, "AddMatch").with(text(rule))
+    message.flags = blood_type.dbus.NO_REPLY
+    let _ = bus.send(message)?
+}
+
+fn furnish(mut s: State, mut bus: blood_type.dbus.Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    subscribe(mut bus, "type='signal',sender='$PORTAL',interface='$REQUEST_IFACE',member='Response'")?
+    subscribe(mut bus, "type='signal',sender='$PORTAL',interface='$SHORTCUTS_IFACE'")?
+    subscribe(mut bus, "type='signal',sender='$PORTAL',interface='$SESSION_IFACE',member='Closed'")?
+    subscribe(mut bus, "type='signal',sender='$PORTAL',interface='$SETTINGS_IFACE',member='SettingChanged',arg0='$APPEARANCE'")?
+    subscribe(mut bus, "type='signal',sender='$DBUS_NAME',member='NameOwnerChanged',arg0='$PORTAL'")?
+    subscribe(mut bus, blood_type.tray.watch_rule())?
+    register(mut s, mut bus)?
+    blood_type.tray.announce(mut bus)?
+}
+
+fn lost(mut s: State, move bus: blood_type.dbus.Bus) needs { std.sys.Net, std.sys.Clock, std.sys.Random } {
+    bus.close()
+    s.waiting.clear()
+    s.session = ""
+    s.known = false
+    later(mut s)
+    if s.status == .Active { settle(mut s, .Waiting) }
+}
+
+fn jittered(wait: u64) -> u64 needs { std.sys.Random } {
+    let drawn = try std.sys.Random.bytes(8)
+    match drawn {
+        .Ok(bytes) => {
+            let number: u64 = 0
+            for byte in bytes { number = (number << 8) | byte.to_u64() }
+            wait / 2 + number % (wait / 2 + 1)
+        }
+        .Err(_) => wait
+    }
+}
+
+fn later(mut s: State) needs { std.sys.Clock, std.sys.Random } {
+    s.delay = if s.delay == 0 { 1 } else { std.num.min(s.delay * 2, RETRY_MAX_SECONDS) }
+    s.retry_at = std.sys.Clock.now() + jittered(s.delay * SECOND_NS)
+}
+
+fn keep(mut s: State, move bus: blood_type.dbus.Bus) needs { std.sys.Net } {
+    let empty = std.mem.replace(mut s.bus, .Some(move bus))
+    match move empty {
+        .None => {}
+        .Some(old) => old.close()
+    }
+}
+
+pub fn State.dial(mut s: State) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random } {
+    if s.bus.is_some() { return }
+    let dialed = try blood_type.dbus.connect(s.address, START_BUDGET_NS)
+    match move dialed {
+        .Ok(bus) => {
+            let ready = try furnish(mut s, mut bus)
+            match ready {
+                .Ok(_) => {
+                    s.delay = 0
+                    s.tries = 0
+                    keep(mut s, move bus)
+                }
+                .Err(_) => {
+                    lost(mut s, move bus)
+                    failed(mut s)
+                }
+            }
+        }
+        .Err(e) => {
+            match e {
+                .Unsupported { .. } | .Missing { .. } => settle(mut s, .Unsupported)
+                .Refused { .. } => s.tries = TRIES_MAX
+                .Broken { .. } | .TooLarge { .. } | .TimedOut { .. } => {}
+            }
+            later(mut s)
+            failed(mut s)
+        }
+    }
+}
+
+fn failed(mut s: State) {
+    s.tries += 1
+    if s.tries >= TRIES_MAX { settle(mut s, .Unsupported) }
+}
+
+fn pump(mut s: State, mut bus: blood_type.dbus.Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    for _ in 0..TURN_MESSAGES {
+        let got = bus.pending()?
+        match move got {
+            .Some(m) => dispatch(mut s, mut bus, m)?
+            .None => return
+        }
+    }
+}
+
+pub fn State.turn(mut s: State) -> Vec<blood_type.Signal> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random } {
+    if s.bus.is_none() && s.tries < TRIES_MAX && std.sys.Clock.now() >= s.retry_at { s.dial() }
+    let held = std.mem.replace(mut s.bus, .None)
+    if move held is .Some(bus) {
+        let done = try pump(mut s, mut bus)
+        match done {
+            .Ok(_) => keep(mut s, move bus)
+            .Err(_) => lost(mut s, move bus)
+        }
+    }
+    std.mem.take(mut s.signals)
+}
+
+pub fn State.want_shortcut(mut s: State, want: blood_type.Shortcut) -> blood_type.ShortcutState needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random } {
+    let same = match s.want {
+        .Some(old) => old == want
+        .None => false
+    }
+    let busy = s.waiting.len() > 0 && s.status == .Waiting
+    if same && busy { return s.status }
+    s.want = .Some(want.clone())
+    s.may_ask = true
+    if s.tries >= TRIES_MAX {
+        s.tries = 0
+        s.delay = 0
+        s.status = .Waiting
+        s.dial()
+        return s.status
+    }
+    let held = std.mem.replace(mut s.bus, .None)
+    if move held is .Some(bus) {
+        s.status = .Waiting
+        let started: Result<(), blood_type.Trouble> = if s.known { try create_session(mut s, mut bus) } else { .Ok(()) }
+        match started {
+            .Ok(_) => keep(mut s, move bus)
+            .Err(_) => lost(mut s, move bus)
+        }
+    }
+    s.status
+}
+
+pub fn State.status(s: State) -> blood_type.ShortcutState { s.status }
+
+pub fn State.wake_fd(s: State) -> i32 {
+    match s.bus {
+        .Some(bus) => bus.raw_fd()
+        .None => -1
+    }
+}
+
+pub fn State.end(move s: State) needs { std.sys.Net } {
+    let State { bus, .. } = move s
+    if move bus is .Some(open) { open.close() }
+}
+
+fn bring(entry: blood_type.Entry) -> bool needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    for window in blood_type.x11.windows()? {
+        if window.listed && blood_type.class_matches(window.class, entry) {
+            blood_type.x11.activate(window.id)?
+            return true
+        }
+    }
+    false
+}
+
+fn dress_own(title: str, pid: u32) -> u64 needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    for window in blood_type.x11.windows()? {
+        if window.title == title && (window.pid == pid || window.pid == 0) {
+            blood_type.x11.dress(window.id)?
+            return window.id
+        }
+    }
+    0
+}
+
+pub layer blood_type.Bell.Linux: blood_type.Bell needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random } {
+    let held: std.sync.Mutex<State> = opened()
+    defer closed(move held)
+
+    fn begin_start(name: str) -> Option<str> {
+        let made = try blood_type.x11.startup_begin(name)
+        match move made {
+            .Ok(id) => id
+            .Err(_) => .None
+        }
+    }
+
+    fn end_start(id: str) -> bool {
+        let ended: Result<(), blood_type.Trouble> = try blood_type.x11.startup_end(id)
+        ended is .Ok(_)
+    }
+
+    fn raise(entry: blood_type.Entry) -> bool {
+        let done = try bring(entry)
+        match done {
+            .Ok(found) => found
+            .Err(_) => false
+        }
+    }
+
+    fn shortcut(want: blood_type.Shortcut) -> blood_type.ShortcutState {
+        held.with { mut s => s.want_shortcut(want) }
+    }
+
+    fn state() -> blood_type.ShortcutState {
+        held.with { mut s => s.status() }
+    }
+
+    fn drain() -> Vec<blood_type.Signal> {
+        held.with { mut s => s.turn() }
+    }
+
+    fn wake_fd() -> i32 {
+        held.with { mut s => s.wake_fd() }
+    }
+
+    fn shown_windows() -> Vec<str> {
+        let seen = try blood_type.x11.windows()
+        match seen {
+            .Ok(windows) => [window.class.clone() for window in windows if window.listed]
+            .Err(_) => []
+        }
+    }
+
+    fn dress(title: str) -> bool {
+        let done = try dress_own(title, std.sys.Process.pid())
+        match done {
+            .Ok(found) => {
+                held.with { mut s => s.panel = found }
+                found != 0
+            }
+            .Err(_) => false
+        }
+    }
+
+    fn take_keyboard() -> bool {
+        let panel = held.with { mut s => s.panel }
+        if panel == 0 { return false }
+        let done: Result<(), blood_type.Trouble> = try blood_type.x11.activate(panel)
+        done is .Ok(_)
+    }
+
+    fn catch_clicks(strip: blood_type.Strip) -> bool {
+        let panel = held.with { mut s => s.panel }
+        if panel == 0 { return false }
+        let done: Result<(), blood_type.Trouble> = try blood_type.x11.catch_clicks(panel, strip)
+        done is .Ok(_)
+    }
+}
+
+fn opened() -> std.sync.Mutex<State> needs { std.sys.Unix, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random } {
+    let state = State.new(std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "")
+    state.dial()
+    std.sync.Mutex.new(move state)
+}
+
+fn closed(move held: std.sync.Mutex<State>) needs { std.sys.Net } {
+    let state = std.sync.Mutex.into_inner(move held)
+    state.end()
+}

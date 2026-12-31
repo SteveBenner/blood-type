@@ -1,0 +1,55 @@
+namespace blood_type.mac
+
+const QLMANAGE: str = "/usr/bin/qlmanage"
+const THUMB_TIMEOUT_MS: u64 = 8_000
+const THUMB_BYTES: u64 = 33_554_432
+const THUMB_PIXELS_MAX: u32 = 2_048
+const COVERED: [str; 30] = ["pdf", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "mp4", "m4v", "mov", "mkv", "avi", "webm", "mp3", "m4a", "flac", "ogg", "wav", "heic", "heif", "avif", "jxl", "ttf", "otf", "ttc", "pages"]
+
+pub fn last_name(path: str) -> str {
+    let parts = std.text.split(path, "/")
+    parts[parts.len() - 1].clone()
+}
+
+pub fn quicklook_covers(path: str) -> bool {
+    let name = std.text.lower(last_name(path))
+    for ext in COVERED {
+        if std.text.ends_with(name, ".$ext") { return true }
+    }
+    false
+}
+
+fn read_drawn(folder: str, path: str, pixels: u32) -> blood_type.Picture needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    let _ = ran([QLMANAGE, "-t", "-s", "$pixels", "-o", folder.clone(), path.clone()], TOOL_BYTES, THUMB_TIMEOUT_MS)?
+    let bytes = read_bounded("$folder/${last_name(path)}.png", THUMB_BYTES, "thumbnail")?
+    png_picture(bytes.view_of(), pixels)?
+}
+
+fn drop_folder(folder: str) needs { std.sys.Fs } fails { blood_type.Trouble } {
+    std.sys.Fs.remove_tree(folder) catch { e => fail file_trouble("thumbnail folder", e) }
+}
+
+fn quicklook_draw(env: std.sys.EnvMap, path: str, pixels: u32, turn: u64) -> blood_type.Picture needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    if !std.text.starts_with(path, "/") { fail .Refused { why: "not an absolute path" } }
+    let base = env.get("TMPDIR") ?? "/tmp"
+    let root = std.text.strip_suffix(base, "/") ?? base.clone()
+    let stamp = std.sys.Clock.wall().ns
+    let folder = "$root/blood-type-thumb-${std.sys.Process.pid()}-$stamp-$turn"
+    std.sys.Fs.create_dir_mode(folder, 0o700) catch { e => fail file_trouble("thumbnail folder", e) }
+    let drawn: Result<blood_type.Picture, blood_type.Trouble> = try read_drawn(folder, path, std.num.min(pixels, THUMB_PIXELS_MAX))
+    drop_folder(folder)?
+    match move drawn {
+        .Ok(picture) => picture
+        .Err(why) => fail why.clone()
+    }
+}
+
+pub layer blood_type.Thumbs.QuickLook(move env: std.sys.EnvMap): blood_type.Thumbs needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let turns: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+
+    fn covers(path: str) -> bool { quicklook_covers(path) }
+
+    fn draw(path: str, pixels: u32) -> blood_type.Picture fails { blood_type.Trouble } {
+        quicklook_draw(env, path, pixels, turns.fetch_add(1, .Relaxed))?
+    }
+}

@@ -1,0 +1,212 @@
+namespace blood_type
+
+priv const SHORTCUT_KEYS: [str; 14] = [
+    "Up|Down",
+    "Page Up|Page Down",
+    "Ctrl+Home|Ctrl+End",
+    "Enter",
+    "Ctrl+Enter",
+    "Alt+Enter",
+    "Shift+F10",
+    "Tab",
+    "Shift+Tab",
+    "Ctrl+Up|Ctrl+Down",
+    "Escape",
+    "Ctrl+Comma",
+    ":",
+    "/|~",
+]
+priv const SHORTCUT_WORDS: [str; 14] = [
+    "Move through the results",
+    "Move by a page",
+    "First or last result",
+    "Open, or browse a folder",
+    "Show in folder, or open a folder",
+    "Copy path",
+    "Menu of the result",
+    "Browse, or complete",
+    "One folder up",
+    "Scroll the preview",
+    "Clear, then close",
+    "Settings",
+    "Emoji",
+    "Folders",
+]
+
+pub fn shortcut_names(platform: Platform, want: Shortcut) -> Vec<str> {
+    let mac = platform is .MacOs
+    let out: Vec<str> = []
+    if want.ctrl { out.push("Ctrl") }
+    if want.alt { out.push(if mac { "Option" } else { "Alt" }) }
+    if want.shift { out.push("Shift") }
+    if want.cmd { out.push(if mac { "Cmd" } else { "Super" }) }
+    out.push(want.key.clone())
+    out
+}
+
+pub fn shortcut_is_alt_space(want: Shortcut) -> bool {
+    want.alt && !want.ctrl && !want.shift && !want.cmd && want.key == "Space"
+}
+
+pub fn shortcut_taken(s: State) -> bool { s.shared.shortcut == .Taken || s.shared.rival is .Some(_) }
+
+pub fn shortcut_offers_take(s: State) -> bool {
+    !s.settings.recording && shortcut_taken(s) && shortcut_is_alt_space(s.shared.settings.shortcut)
+}
+
+priv fn shortcut_state_words(s: State) -> (str, bool) {
+    if s.settings.record_refused { return ("Add Ctrl, Alt, or Super.", true) }
+    if !s.settings.key_failed.is_empty() { return ("The shortcut could not be moved. ${s.settings.key_failed}", true) }
+    if shortcut_taken(s) {
+        if shortcut_is_alt_space(s.shared.settings.shortcut) {
+            return ("Ubuntu uses Alt+Space for the window menu. BloodType can take it over.", true)
+        }
+        return ("Another app or Ubuntu itself uses these keys. Choose others.", true)
+    }
+    match s.shared.shortcut {
+        .Active => ("BloodType opens with these keys.", false),
+        .Waiting => ("Ubuntu asks you to allow this shortcut. Look for its window.", false),
+        .Refused => ("Ubuntu did not allow the shortcut. Press Change to ask again.", true),
+        .Unsupported => ("This desktop gives apps no shortcut. Add one in its keyboard settings that runs: blood-type toggle", true),
+        .Taken => ("Another app or Ubuntu itself uses these keys. Choose others.", true),
+    }
+}
+
+pub fn shortcut_stops(s: State) -> Vec<Act> {
+    let out: Vec<Act> = []
+    if s.settings.recording {
+        out.push(.Recorder)
+    } else {
+        out.push(.ShortcutChange)
+        if shortcut_taken(s) && shortcut_is_alt_space(s.shared.settings.shortcut) { out.push(.TakeOver) }
+    }
+    out.push(.Login)
+    out
+}
+
+priv fn shortcut_platform_words(platform: Platform, text: str) -> str {
+    if !(platform is .MacOs) { return text.clone() }
+    settings_fill_in(settings_fill_in(text, "Ctrl", "Cmd"), "Alt", "Option")
+}
+
+priv fn shortcut_recorder(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, y: f32) {
+    let held = s.settings.record_mods
+    let mac = s.shared.platform is .MacOs
+    let words = ""
+    let ctrl = if mac { held.ctrl } else { held.cmd }
+    let logo = if mac { held.cmd } else { held.ctrl }
+    if ctrl { words.push("Ctrl+") }
+    if held.opt { words.push(if mac { "Option+" } else { "Alt+" }) }
+    if held.shift { words.push("Shift+") }
+    if logo { words.push(if mac { "Cmd+" } else { "Super+" }) }
+    let empty = words.is_empty()
+    let shown = if empty { "Press the new keys" } else { words }
+    settings_place(k, mut v, "recorder", 472.0, y, 200.0, 28.0, ui.Style {}) { mut v =>
+        settings_box(k, mut v, 0.0, 0.0, 200.0, 28.0, k.control, k.focus, 1.5, 6.0)
+        let ink = if empty { settings_hint_ink(k) } else { k.text }
+        settings_text(k, mut v, shown, .Body, ink, 8.0, 4.0, 184.0, .Left)
+        settings_sense(k, mut v, 200.0, 28.0)
+        v.on_click(settings_press(.Recorder))
+        v.on_input_masked(ui.InputMask.keys().with(ui.InputMask.Flag.Text)) { move event =>
+            match event.kind {
+                .Key { key, repeat } => if repeat {
+                    .Take
+                } else {
+                    let name = shortcut_key_name(key)
+                    if key is .Escape {
+                        .Send(settings_msg(SettingsMsg.RecordCancel))
+                    } else {
+                        .Send(settings_msg(SettingsMsg.Recorded { key: name, mods: event.mods }))
+                    }
+                },
+                .Text { text } => .Send(settings_msg(SettingsMsg.Recorded { key: std.text.upper(text), mods: event.mods })),
+                .Mods => .Send(settings_msg(SettingsMsg.RecordHeld { mods: event.mods })),
+                _ => .Take,
+            }
+        }
+    }
+}
+
+pub fn shortcut_key_name(key: ui.KeyIn) -> str {
+    match key {
+        .Tab => "Tab",
+        .Enter => "Enter",
+        .Escape => "Escape",
+        .Backspace => "Backspace",
+        .Space => "Space",
+        .Insert => "Insert",
+        .Delete => "Delete",
+        .Home => "Home",
+        .End => "End",
+        .PageUp => "Page Up",
+        .PageDown => "Page Down",
+        .Left => "Left",
+        .Right => "Right",
+        .Up => "Up",
+        .Down => "Down",
+        .F { n } => "F$n",
+        .Char { ch } => {
+            if ch > 32 && ch < 127 {
+                let out = ""
+                out.push_byte(ch.to_u8())
+                std.text.upper(out)
+            } else if ch == 32 {
+                "Space"
+            } else {
+                ""
+            }
+        },
+        .Hotkey { .. } => "",
+    }
+}
+
+priv fn shortcut_keys_table(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, top: f32) {
+    let y = settings_group(k, mut v, top, "Keys in the panel")
+    for i in 0..13u64 {
+        let x = (i / 7).to_f32() * 344.0
+        let row = y + (i % 7).to_f32() * 28.0
+        let at = x
+        for name in std.text.split(SHORTCUT_KEYS[i], "|") {
+            at += settings_cap(k, mut v, shortcut_platform_words(s.shared.platform, name), at, row + 4.0, 20.0) + 4.0
+        }
+        settings_text(k, mut v, SHORTCUT_WORDS[i], .Meta, k.text_quiet, x + 176.0, row + 6.0, 152.0, .Left)
+    }
+}
+
+pub fn draw_shortcut(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    settings_text(k, mut v, "Shortcut", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    let y = settings_group(k, mut v, 52.0, "Open BloodType")
+    settings_text(k, mut v, "Shortcut", .Body, k.text, 0.0, y + 8.0, 200.0, .Left)
+    if s.settings.recording {
+        shortcut_recorder(s, k, mut v, y + 4.0)
+    } else {
+        let w = settings_button_width(k, mut v, "Change", .Quiet)
+        settings_button(s, k, mut v, .ShortcutChange, "Change", 672.0 - w, y + 4.0, w, .Quiet, false, k.canvas, "")
+        let names = shortcut_names(s.shared.platform, s.shared.settings.shortcut)
+        let total: f32 = 0.0
+        for i in 0..names.len() { total += settings_cap_width(k, mut v, names[i], 28.0) + 4.0 }
+        let at = 672.0 - w - 8.0 - total + 4.0
+        for i in 0..names.len() {
+            at += settings_cap(k, mut v, names[i], at, y + 4.0, 28.0) + 4.0
+        }
+    }
+    let (words, problem) = shortcut_state_words(s)
+    let offers = shortcut_offers_take(s)
+    let line: f32 = if offers { y + 50.0 } else { y + 38.0 }
+    if problem { settings_icon(k, mut v, "state glyph", .Warn, 0.0, line + 2.0, 12.0, k.warn) }
+    settings_text(k, mut v, words, .Meta, k.text_quiet, if problem { 18.0 } else { 0.0 }, line, 520.0, .Left)
+    let below = y + 60.0
+    if offers {
+        let _ = settings_quiet_right(s, k, mut v, .TakeOver, "Use it for BloodType", 672.0, y + 44.0, .Quiet, false, k.canvas, "")
+        below = y + 80.0
+    }
+    settings_fill(k, mut v, 0.0, below - 1.0, 672.0, 1.0, settings_line_color(k), 0.0)
+    let words_login = if s.settings.login_failed.is_empty() {
+        "BloodType waits in the background and opens at once."
+    } else {
+        "Start at login could not be changed. ${s.settings.login_failed}"
+    }
+    let end = settings_row(k, mut v, below, "Start at login", words_login, 560.0)
+    settings_switch(s, k, mut v, .Login, s.shared.settings.start_at_login, 636.0, below + 16.0, false, k.canvas)
+    shortcut_keys_table(s, k, mut v, end)
+}

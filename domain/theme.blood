@@ -1,0 +1,508 @@
+namespace blood_type
+
+priv const THEME_PRESETS_MAX: u64 = 24
+priv const THEME_NAME_MAX_BYTES: u64 = 64
+pub const THEME_OPACITY_MIN: f64 = 0.70
+pub const THEME_RADIUS_MAX: f64 = 20.0
+pub const THEME_SCALE_MIN: f64 = 0.8
+pub const THEME_SCALE_MAX: f64 = 1.6
+priv const THEME_RADIUS: f64 = 12.0
+priv const THEME_DARK_NAME: str = "Savant Dark"
+priv const THEME_LIGHT_NAME: str = "Savant Light"
+priv const THEME_TEXT_FLOOR: f64 = 4.5
+priv const THEME_MARK_FLOOR: f64 = 3.0
+
+pub struct Roles {
+    background: Rgba
+    background_to: Rgba
+    raised: Rgba
+    border: Rgba
+    text: Rgba
+    text_quiet: Rgba
+    accent: Rgba
+    selected: Rgba
+    match_mark: Rgba
+    placeholder: Rgba
+    accent_contrast: Rgba
+    accent_hover: Rgba
+    row_hover: Rgba
+    row_selected_solid: Rgba
+    row_pressed: Rgba
+    hairline: Rgba
+    edge: Rgba
+    thumb: Rgba
+    focus: Rgba
+    ok: Rgba
+    warn: Rgba
+    danger: Rgba
+    rail: Rgba
+    canvas: Rgba
+    control: Rgba
+    control_edge: Rgba
+    popover: Rgba
+    radius: f64
+    opacity: f64
+    dark: bool
+    gradient: bool
+    gradient_vertical: bool
+}
+
+@derive(std.Show)
+pub struct WeakPair {
+    role: str
+    ground: str
+    ratio: f64
+    least: f64
+    nearest: Rgba
+    readable: bool
+    opacity: Option<f64>
+}
+
+priv struct ThemeBase {
+    background: Rgba
+    background_to: Rgba
+    raised: Rgba
+    border: Rgba
+    text: Rgba
+    text_quiet: Rgba
+    accent: Rgba
+    accent_hover: Rgba
+    accent_contrast: Rgba
+    selected: Rgba
+    match_mark: Rgba
+    hover_ink: Rgba
+    focus: Rgba
+    ok: Rgba
+    warn: Rgba
+    danger: Rgba
+    rail: Rgba
+    canvas: Rgba
+    control: Rgba
+    control_edge: Rgba
+    popover: Rgba
+}
+
+priv struct ThemeGround {
+    name: str
+    color: Rgba
+}
+
+priv fn theme_solid(rgb: u32) -> Rgba { color_of(rgb, 1.0) }
+
+priv fn theme_base(dark: bool) -> ThemeBase {
+    if dark {
+        ThemeBase {
+            background: theme_solid(0x17191c),
+            background_to: theme_solid(0x121316),
+            raised: theme_solid(0x1e2024),
+            border: color_of(0xffffff, 0.14),
+            text: theme_solid(0xf2f2f4),
+            text_quiet: theme_solid(0xd6d8dd),
+            accent: theme_solid(0xf2f2f4),
+            accent_hover: theme_solid(0xffffff),
+            accent_contrast: theme_solid(0x121316),
+            selected: color_of(0xf2f2f4, 0.12),
+            match_mark: theme_solid(0xcdd9ff),
+            hover_ink: theme_solid(0xffffff),
+            focus: theme_solid(0x507cee),
+            ok: theme_solid(0xace6c2),
+            warn: theme_solid(0xf4d594),
+            danger: theme_solid(0xffcdce),
+            rail: theme_solid(0x0d0e10),
+            canvas: theme_solid(0x121316),
+            control: theme_solid(0x1e2024),
+            control_edge: theme_solid(0x3e3f43),
+            popover: theme_solid(0x17191c),
+        }
+    } else {
+        ThemeBase {
+            background: theme_solid(0xffffff),
+            background_to: theme_solid(0xfcfcfc),
+            raised: theme_solid(0xf0f0f2),
+            border: color_of(0x0f1114, 0.16),
+            text: theme_solid(0x17181a),
+            text_quiet: theme_solid(0x5e6169),
+            accent: theme_solid(0x17181a),
+            accent_hover: theme_solid(0x2b2d31),
+            accent_contrast: theme_solid(0xffffff),
+            selected: color_of(0x17181a, 0.12),
+            match_mark: theme_solid(0x2a55c9),
+            hover_ink: theme_solid(0x0f1114),
+            focus: theme_solid(0x3f6fe6),
+            ok: theme_solid(0x19703d),
+            warn: theme_solid(0x7d5a00),
+            danger: theme_solid(0xb3282b),
+            rail: theme_solid(0xf3f3f4),
+            canvas: theme_solid(0xfcfcfc),
+            control: theme_solid(0xf0f0f2),
+            control_edge: theme_solid(0xccccce),
+            popover: theme_solid(0xffffff),
+        }
+    }
+}
+
+priv fn theme_dark(theme: ThemeChoice, system_dark: Option<bool>) -> bool {
+    match theme {
+        .Dark => true,
+        .Light => false,
+        .Auto => system_dark ?? true,
+    }
+}
+
+priv fn theme_chosen(value: Option<str>) -> Option<Rgba> {
+    let .Some(text) = value else { return .None }
+    parse_hex(text)
+}
+
+priv fn theme_opaque(c: Rgba) -> Rgba { Rgba { r: c.r, g: c.g, b: c.b, a: 1.0 } }
+
+priv fn theme_stepped(panel: Rgba, base: Rgba, raised: Rgba) -> Rgba {
+    Rgba {
+        r: std.f64.clamp(panel.r + raised.r - base.r, 0.0, 1.0),
+        g: std.f64.clamp(panel.g + raised.g - base.g, 0.0, 1.0),
+        b: std.f64.clamp(panel.b + raised.b - base.b, 0.0, 1.0),
+        a: 1.0,
+    }
+}
+
+priv fn theme_alpha(c: Rgba, a: f64) -> Rgba { Rgba { r: c.r, g: c.g, b: c.b, a } }
+
+priv fn theme_panel_mix(fill: Rgba, opacity: f64, desktop: f64) -> Rgba {
+    let rest = desktop * (1.0 - opacity)
+    Rgba {
+        r: fill.r * opacity + rest,
+        g: fill.g * opacity + rest,
+        b: fill.b * opacity + rest,
+        a: 1.0,
+    }
+}
+
+priv fn theme_panel_linear(fill: Rgba, opacity: f64, desktop: f64) -> Rgba {
+    let rest = desktop * (1.0 - opacity)
+    Rgba {
+        r: color_unit(color_encode(color_linear(fill.r) * opacity) + rest),
+        g: color_unit(color_encode(color_linear(fill.g) * opacity) + rest),
+        b: color_unit(color_encode(color_linear(fill.b) * opacity) + rest),
+        a: 1.0,
+    }
+}
+
+priv fn theme_panel_grounds(mut out: Vec<ThemeGround>, name: str, fill: Rgba, opacity: f64) {
+    for desktop in [0.0f64, 1.0f64] {
+        out.push(ThemeGround { name: name.clone(), color: theme_panel_mix(fill, opacity, desktop) })
+        out.push(ThemeGround { name: name.clone(), color: theme_panel_linear(fill, opacity, desktop) })
+    }
+}
+
+priv fn theme_grounds(r: Roles, opacity: f64, solids: bool) -> Vec<ThemeGround> {
+    let out: Vec<ThemeGround> = []
+    theme_panel_grounds(mut out, "background", r.background, opacity)
+    if r.gradient { theme_panel_grounds(mut out, "background_to", r.background_to, opacity) }
+    if solids {
+        out.push(ThemeGround { name: "selected", color: r.row_selected_solid })
+        out.push(ThemeGround { name: "raised", color: r.raised })
+    }
+    out
+}
+
+priv fn theme_colors(grounds: [ThemeGround]) -> Vec<Rgba> {
+    [ground.color for ground in grounds]
+}
+
+priv fn theme_follow(color: Rgba, every: [Rgba], panel: [Rgba], least: f64) -> Rgba {
+    let wide = color_readable(color, every, least)
+    if wide.passes { return wide.color }
+    color_readable(color, panel, least).color
+}
+
+priv fn theme_text_ratio(dark: bool, background: Rgba, paint: blood_type.Paint) -> f64 {
+    let base = theme_base(dark)
+    let ground = if paint.gradient {
+        color_linear_mix(background, theme_opaque(theme_chosen(paint.background_to) ?? base.background_to), 0.5)
+    } else {
+        background
+    }
+    contrast(base.text, ground)
+}
+
+priv fn theme_base_dark(asked: bool, paint: blood_type.Paint) -> bool {
+    let .Some(chosen) = theme_chosen(paint.background) else { return asked }
+    let background = theme_opaque(chosen)
+    let other = !asked
+    if theme_text_ratio(other, background, paint) > theme_text_ratio(asked, background, paint) { other } else { asked }
+}
+
+pub fn theme_scale_from(share: f64) -> f64 { THEME_SCALE_MIN + share * (THEME_SCALE_MAX - THEME_SCALE_MIN) }
+
+pub fn theme_scale_share(scale: f64) -> f64 { (scale - THEME_SCALE_MIN) / (THEME_SCALE_MAX - THEME_SCALE_MIN) }
+
+pub fn theme_opacity_from(share: f64) -> f64 { THEME_OPACITY_MIN + share * (1.0 - THEME_OPACITY_MIN) }
+
+pub fn theme_opacity_share(opacity: f64) -> f64 { (opacity - THEME_OPACITY_MIN) / (1.0 - THEME_OPACITY_MIN) }
+
+pub fn theme_radius_from(share: f64) -> f64 { share * THEME_RADIUS_MAX }
+
+pub fn theme_radius_share(radius: f64) -> f64 { radius / THEME_RADIUS_MAX }
+
+pub fn roles(look: blood_type.Look, system_dark: Option<bool>) -> Roles {
+    let asked = theme_dark(look.theme, system_dark)
+    let paint = theme_slot(look, asked)
+    let dark = theme_base_dark(asked, paint)
+    let base = theme_base(dark)
+    let opacity = if std.f64.is_nan(look.opacity) { 1.0 } else { std.f64.clamp(look.opacity, THEME_OPACITY_MIN, 1.0) }
+    let radius = if std.f64.is_nan(look.radius) { THEME_RADIUS } else { std.f64.clamp(look.radius, 0.0, THEME_RADIUS_MAX) }
+    let own_text = theme_chosen(paint.text)
+    let own_quiet = theme_chosen(paint.text_quiet)
+    let own_mark = theme_chosen(paint.match_mark)
+    let own_accent = theme_chosen(paint.accent)
+    let background = theme_opaque(theme_chosen(paint.background) ?? base.background)
+    let background_to = theme_opaque(theme_chosen(paint.background_to) ?? base.background_to)
+    let derived = if theme_chosen(paint.background) is .Some(_) { theme_stepped(background, base.background, base.raised) } else { base.raised }
+    let raised = theme_opaque(theme_chosen(paint.raised) ?? derived)
+    let border = theme_chosen(paint.border) ?? base.border
+    let selected = theme_chosen(paint.selected) ?? base.selected
+    let ground = if paint.gradient { color_linear_mix(background, background_to, 0.5) } else { background }
+    let row_selected_solid = color_rounded(over(selected, ground))
+    let r = Roles {
+        background,
+        background_to,
+        raised,
+        border,
+        text: theme_opaque(own_text ?? base.text),
+        text_quiet: theme_opaque(own_quiet ?? base.text_quiet),
+        accent: theme_opaque(own_accent ?? base.accent),
+        selected,
+        match_mark: theme_opaque(own_mark ?? base.match_mark),
+        placeholder: base.text,
+        accent_contrast: base.accent_contrast,
+        accent_hover: base.accent_hover,
+        row_hover: color_rounded(over(theme_alpha(base.hover_ink, 0.07), ground)),
+        row_selected_solid,
+        row_pressed: color_rounded(over(theme_alpha(selected, 0.16), ground)),
+        hairline: color_rounded(over(theme_alpha(border, border.a / 2.0), ground)),
+        edge: color_rounded(over(border, ground)),
+        thumb: base.text,
+        focus: base.focus,
+        ok: base.ok,
+        warn: base.warn,
+        danger: base.danger,
+        rail: base.rail,
+        canvas: base.canvas,
+        control: base.control,
+        control_edge: base.control_edge,
+        popover: base.popover,
+        radius,
+        opacity,
+        dark,
+        gradient: paint.gradient,
+        gradient_vertical: paint.gradient_vertical,
+    }
+    let every = theme_colors(theme_grounds(r, opacity, true))
+    let panel = theme_colors(theme_grounds(r, opacity, false))
+    if own_text is .None { r.text = theme_follow(r.text, every, panel, THEME_TEXT_FLOOR) }
+    if own_quiet is .None { r.text_quiet = theme_follow(r.text_quiet, every, panel, THEME_TEXT_FLOOR) }
+    if own_mark is .None { r.match_mark = theme_follow(r.match_mark, every, panel, THEME_MARK_FLOOR) }
+    if own_accent is .None { r.accent = theme_follow(r.accent, every, panel, THEME_MARK_FLOOR) }
+    r.placeholder = theme_follow(color_mix(ground, r.text, 0.70), panel, panel, THEME_TEXT_FLOOR)
+    r.thumb = color_rounded(color_mix(ground, r.text, 0.35))
+    r.ok = theme_follow(r.ok, every, panel, THEME_TEXT_FLOOR)
+    r.warn = theme_follow(r.warn, every, panel, THEME_TEXT_FLOOR)
+    r.danger = theme_follow(r.danger, every, panel, THEME_TEXT_FLOOR)
+    if own_accent is .Some(_) || r.accent != base.accent {
+        let near_black = theme_solid(0x121316)
+        let white = theme_solid(0xffffff)
+        r.accent_contrast = if contrast(near_black, r.accent) >= contrast(white, r.accent) { near_black } else { white }
+    }
+    r
+}
+
+pub fn code_color(r: Roles, shade: blood_type.Shade) -> Rgba {
+    match shade {
+        .Plain => r.text,
+        .Keyword => theme_solid(if r.dark { 0xb7a0eau32 } else { 0x6548bdu32 }),
+        .Text => theme_solid(if r.dark { 0x7ccf9du32 } else { 0x19703du32 }),
+        .Number => theme_solid(if r.dark { 0xe0a070u32 } else { 0xa8541au32 }),
+        .Comment => r.text_quiet,
+        .Name => theme_solid(if r.dark { 0x8aa9ffu32 } else { 0x2a55c9u32 }),
+        .Type => theme_solid(if r.dark { 0x6fc2b8u32 } else { 0x0f7a73u32 }),
+        .Mark => theme_solid(if r.dark { 0xdcdde1u32 } else { 0x4d5057u32 }),
+    }
+}
+
+priv fn theme_role(r: Roles, role: str) -> Option<Rgba> {
+    match role {
+        "background" => .Some(r.background),
+        "background_to" => .Some(r.background_to),
+        "raised" => .Some(r.raised),
+        "border" => .Some(r.border),
+        "text" => .Some(r.text),
+        "text_quiet" => .Some(r.text_quiet),
+        "accent" => .Some(r.accent),
+        "selected" => .Some(r.selected),
+        "match_mark" => .Some(r.match_mark),
+        _ => .None,
+    }
+}
+
+pub fn lowest_ratio(r: Roles, role: str) -> Option<f64> {
+    let color = theme_role(r, role)?
+    let grounds = theme_colors(theme_grounds(r, r.opacity, false))
+    .Some(color_lowest(color, grounds))
+}
+
+priv fn theme_passing_opacity(r: Roles, color: Rgba, least: f64, solids: bool) -> Option<f64> {
+    let from = std.f64.round(r.opacity * 100.0).to_u64()
+    for percent in from..=100u64 {
+        let opacity = percent.to_f64() / 100.0
+        let grounds = theme_colors(theme_grounds(r, opacity, solids))
+        if color_lowest(color, grounds) >= least { return .Some(opacity) }
+    }
+    .None
+}
+
+priv fn theme_check(r: Roles, mut out: Vec<WeakPair>, role: str, least: f64, grounds: [ThemeGround]) {
+    let .Some(color) = theme_role(r, role) else { return }
+    let shown = color_rounded(color)
+    let ratio = 21.0
+    let ground = ""
+    for candidate in grounds {
+        let found = contrast(shown, candidate.color)
+        if found < ratio {
+            ratio = found
+            ground = candidate.name.clone()
+        }
+    }
+    if ratio >= least { return }
+    let colors = theme_colors(grounds)
+    let nearest = color_readable(shown, colors, least)
+    let opacity = theme_passing_opacity(r, shown, least, role != "accent")
+    out.push(WeakPair { role: role.clone(), ground, ratio, least, nearest: nearest.color, readable: nearest.passes, opacity })
+}
+
+pub fn weak_pairs(r: Roles) -> Vec<WeakPair> {
+    let every = theme_grounds(r, r.opacity, true)
+    let cap = theme_grounds(r, r.opacity, false)
+    cap.push(ThemeGround { name: "selected", color: r.row_selected_solid })
+    let out: Vec<WeakPair> = []
+    theme_check(r, mut out, "text", THEME_TEXT_FLOOR, every)
+    theme_check(r, mut out, "text_quiet", THEME_TEXT_FLOOR, every)
+    theme_check(r, mut out, "match_mark", THEME_MARK_FLOOR, every)
+    theme_check(r, mut out, "accent", THEME_MARK_FLOOR, cap)
+    out
+}
+
+priv fn theme_slot(look: blood_type.Look, dark: bool) -> blood_type.Paint {
+    if dark { look.dark.clone() } else { look.light.clone() }
+}
+
+priv fn theme_put(mut look: blood_type.Look, dark: bool, move paint: blood_type.Paint) {
+    if dark { look.dark = paint } else { look.light = paint }
+}
+
+priv fn theme_find(look: blood_type.Look, name: str) -> Option<u64> {
+    for at in 0..look.presets.len() {
+        if look.presets[at].name == name { return .Some(at) }
+    }
+    .None
+}
+
+priv fn theme_name_ok(name: str) -> bool {
+    !name.is_empty() && name.len() <= THEME_NAME_MAX_BYTES && name != THEME_DARK_NAME && name != THEME_LIGHT_NAME
+}
+
+pub fn preset(look: blood_type.Look, name: str, system_dark: Option<bool>) -> blood_type.Preset {
+    let dark = theme_dark(look.theme, system_dark)
+    blood_type.Preset {
+        name: name.trim().clone(),
+        base: if dark { blood_type.ThemeChoice.Dark } else { blood_type.ThemeChoice.Light },
+        paint: theme_slot(look, dark),
+        opacity: look.opacity,
+        radius: look.radius,
+    }
+}
+
+pub fn save_preset(mut look: blood_type.Look, name: str, system_dark: Option<bool>) -> bool {
+    let made = preset(look, name, system_dark)
+    if !theme_name_ok(made.name) { return false }
+    if theme_find(look, made.name) is .Some(at) {
+        look.presets[at] = made
+        return true
+    }
+    if look.presets.len() >= THEME_PRESETS_MAX { return false }
+    look.presets.push(made)
+    true
+}
+
+priv fn theme_choose(mut look: blood_type.Look, dark: bool, system_dark: Option<bool>) {
+    if look.theme is .Auto && (system_dark ?? true) == dark { return }
+    look.theme = if dark { blood_type.ThemeChoice.Dark } else { blood_type.ThemeChoice.Light }
+}
+
+pub fn use_preset(mut look: blood_type.Look, name: str, system_dark: Option<bool>) -> bool {
+    if name == THEME_DARK_NAME || name == THEME_LIGHT_NAME {
+        let dark = name == THEME_DARK_NAME
+        theme_put(mut look, dark, blood_type.Paint {})
+        look.opacity = 1.0
+        look.radius = THEME_RADIUS
+        theme_choose(mut look, dark, system_dark)
+        return true
+    }
+    let .Some(at) = theme_find(look, name) else { return false }
+    let chosen = look.presets[at].clone()
+    let dark = theme_dark(chosen.base, system_dark)
+    look.opacity = std.f64.clamp(chosen.opacity, THEME_OPACITY_MIN, 1.0)
+    look.radius = std.f64.clamp(chosen.radius, 0.0, THEME_RADIUS_MAX)
+    theme_put(mut look, dark, chosen.paint.clone())
+    theme_choose(mut look, dark, system_dark)
+    true
+}
+
+pub fn rename_preset(mut look: blood_type.Look, from: str, to: str) -> bool {
+    let wanted = to.trim().clone()
+    if !theme_name_ok(wanted) { return false }
+    let .Some(at) = theme_find(look, from) else { return false }
+    if wanted != from && theme_find(look, wanted) is .Some(_) { return false }
+    look.presets[at].name = wanted
+    true
+}
+
+pub fn delete_preset(mut look: blood_type.Look, name: str) -> bool {
+    let .Some(at) = theme_find(look, name) else { return false }
+    let kept: Vec<blood_type.Preset> = []
+    for i in 0..look.presets.len() {
+        if i != at { kept.push(look.presets[i].clone()) }
+    }
+    look.presets = kept
+    true
+}
+
+pub fn reset_role(mut look: blood_type.Look, dark: bool, role: str) -> bool {
+    let paint = theme_slot(look, dark)
+    match role {
+        "background" => paint.background = .None,
+        "background_to" => paint.background_to = .None,
+        "raised" => paint.raised = .None,
+        "border" => paint.border = .None,
+        "text" => paint.text = .None,
+        "text_quiet" => paint.text_quiet = .None,
+        "accent" => paint.accent = .None,
+        "selected" => paint.selected = .None,
+        "match_mark" => paint.match_mark = .None,
+        _ => return false,
+    }
+    theme_put(mut look, dark, paint)
+    true
+}
+
+pub fn reset_colors(mut look: blood_type.Look, dark: bool) {
+    theme_put(mut look, dark, blood_type.Paint {})
+}
+
+pub fn reset_look(mut look: blood_type.Look) {
+    let fresh = blood_type.Look {}
+    let presets = look.presets.clone()
+    let swatches = look.swatches.clone()
+    look = fresh
+    look.presets = presets
+    look.swatches = swatches
+}

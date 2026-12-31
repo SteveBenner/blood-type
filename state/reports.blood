@@ -1,0 +1,19 @@
+namespace blood_type
+
+priv const REPORTS_KEPT: u64 = 50
+
+pub fn save_report(at: Places, report: Report) needs { std.sys.Fs } fails { Trouble } {
+    if at.data.is_empty() { fail .Missing { what: "a folder for reports" } }
+    let folder = "${at.data}/reports"
+    let text = std.json.encode_pretty(report)
+    files_replace(folder, "$folder/${report.id}.json", std.bytes.of_str(text).view_of(), "the report")?
+    reports_trim(folder)
+}
+
+priv fn reports_trim(folder: str) needs { std.sys.Fs } {
+    let listed = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return }
+    let names = [entry.name.clone() for entry in listed if entry.name.starts_with("report-") && entry.name.ends_with(".json")]
+    if names.len() <= REPORTS_KEPT { return }
+    names.sort()
+    for i in 0..names.len() - REPORTS_KEPT { let _ = try std.sys.Fs.remove("$folder/${names[i]}") }
+}

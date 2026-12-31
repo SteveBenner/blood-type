@@ -1,0 +1,108 @@
+namespace blood_type
+
+const FOLDER_ENTRIES_MAX: u64 = 20_000
+
+pub struct Listing {
+    folder: str
+    entries: Vec<std.sys.DirEntry>
+    cut: bool = false
+}
+
+pub struct Typed {
+    folder: str
+    rest: str
+}
+
+pub fn typed_path(text: str, home: str) -> Typed {
+    let full = if text == "~" { "$home/" } else if text.starts_with("~/") { "$home${text[1..]}" } else { text.clone() }
+    let cut = full.rfind("/") ?? 0
+    let folder = if cut == 0 { "/" } else { full[0..cut].clone() }
+    let rest = if cut + 1 <= full.len() { full[cut + 1..].clone() } else { "" }
+    Typed { folder, rest }
+}
+
+pub fn shown_folder(folder: str, home: str) -> str {
+    if folder == home { return "~" }
+    if !home.is_empty() && folder.starts_with("$home/") { return "~${folder[home.len()..]}" }
+    folder.clone()
+}
+
+fn joined(folder: str, name: str) -> str { if folder.ends_with("/") { "$folder$name" } else { "$folder/$name" } }
+
+fn listed_entry(folder: str, home: str, item: std.sys.DirEntry) -> Entry {
+    let path = joined(folder, item.name)
+    let is_folder = item.kind is .Dir
+    Entry {
+        kind: if is_folder { Kind.Folder } else { Kind.File }
+        id: path.clone()
+        name: item.name.clone()
+        detail: shown_folder(folder, home)
+        path
+        icon: if is_folder { "folder" } else { "" }
+        words: ""
+    }
+}
+
+pub fn list_folder(folder: str) -> Listing needs { std.sys.Fs } fails { Trouble } {
+    let found: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try std.sys.Fs.list(folder)
+    match move found {
+        .Ok(entries) => {
+            let cut = entries.len() > FOLDER_ENTRIES_MAX
+            entries.truncate(FOLDER_ENTRIES_MAX)
+            Listing { folder: folder.clone(), entries, cut }
+        }
+        .Err(e) => match e.kind {
+            .NotFound | .NotDir => fail .Missing { what: "that folder" }
+            .Denied | .NotPermitted => fail .Refused { why: "your account has no access to it" }
+            _ => fail .Broken { why: e.kind.message() }
+        }
+    }
+}
+
+fn folder_first(a: Hit, b: Hit) -> std.Ordering {
+    let folders = (b.entry.kind is .Folder).cmp(a.entry.kind is .Folder)
+    b.score.cmp(a.score).then(folders).then(std.text.lower(a.entry.name).cmp(std.text.lower(b.entry.name)))
+}
+
+pub fn folder_hits(listing: Listing, rest: str, home: str, learned: Learned, now: i64) -> Vec<Hit> {
+    let hidden = rest.starts_with(".")
+    let out: Vec<Hit> = []
+    for item in listing.entries {
+        if item.hidden && !hidden { continue }
+        let entry = listed_entry(listing.folder, home, item)
+        if rest.is_empty() {
+            out.push(Hit { entry, score: 0, marks: [] })
+            continue
+        }
+        let bare = Entry { path: "", ..entry.clone() }
+        if hit(bare, rest, learned, now) is .Some(found) { out.push(Hit { entry, score: found.score, marks: found.marks.clone() }) }
+    }
+    out.sort_by { a, b => folder_first(a, b) }
+    out
+}
+
+pub fn with_facts(entry: Entry) -> Entry needs { std.sys.Fs } {
+    let seen = try std.sys.Fs.stat(entry.path)
+    match seen {
+        .Ok(stat) => {
+            let is_folder = stat.kind is .Dir
+            Entry {
+                kind: if is_folder { Kind.Folder } else { Kind.File }
+                icon: if is_folder { "folder" } else { entry.icon.clone() }
+                modified: stat.modified.ns / 1_000_000_000
+                bytes: if is_folder { 0 } else { stat.len }
+                ..entry.clone()
+            }
+        }
+        .Err(_) => entry.clone()
+    }
+}
+
+pub fn path_entry(path: str, home: str) -> Option<Entry> needs { std.sys.Fs } {
+    let there = try std.sys.Fs.exists(path)
+    if !(there is .Ok(true)) { return .None }
+    let cut = path.rfind("/") ?? 0
+    let folder = if cut == 0 { "/" } else { path[0..cut].clone() }
+    let bare = Entry { kind: .File, id: path.clone(), name: path[cut + 1..].clone(), detail: shown_folder(folder, home), path: path.clone(), icon: "", words: "" }
+    .Some(with_facts(bare))
+}

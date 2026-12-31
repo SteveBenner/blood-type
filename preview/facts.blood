@@ -1,0 +1,196 @@
+namespace blood_type
+
+pub fn facts_size_text(bytes: u64) -> str {
+    if bytes == 1u64 { return "1 byte" }
+    if bytes < 1000u64 { return "$bytes bytes" }
+    let units: [str; 4] = ["KB", "MB", "GB", "TB"]
+    let step: u64 = 1000u64
+    let at: u64 = 0u64
+    while at < 3u64 && bytes / step >= 999u64 {
+        step *= 1000u64
+        at += 1u64
+    }
+    let tenths = (bytes / (step / 100u64) + 5u64) / 10u64
+    let whole = tenths / 10u64
+    let part = tenths % 10u64
+    let unit = units[at]
+    "$whole.$part $unit"
+}
+
+priv fn facts_date_text(at: std.time.Timestamp) -> str needs { std.sys.Clock } {
+    let civil = try { std.time.local(at)? } catch { std.sys.IoError { .. } => std.time.utc(at) }
+    std.time.format_civil(civil, "%Y-%m-%d %H:%M")
+}
+
+priv fn facts_is_inside(path: str, home: str) -> bool {
+    let b: [u8] = path
+    home.len() > 1u64 && path.starts_with(home) && (b.len == home.len() || b[home.len()] == '/' || b[home.len()] == '\\')
+}
+
+priv fn facts_folder_text(path: str, home: str) -> str {
+    let b: [u8] = path
+    let end = b.len
+    while end > 1u64 && (b[end - 1u64] == '/' || b[end - 1u64] == '\\') { end -= 1u64 }
+    while end > 0u64 && b[end - 1u64] != '/' && b[end - 1u64] != '\\' { end -= 1u64 }
+    if end > 1u64 { end -= 1u64 }
+    let parent: str = path[0u64..end].clone()
+    if !facts_is_inside(parent, home) { return parent }
+    let rest: str = parent[home.len()..parent.len()].clone()
+    "~$rest"
+}
+
+priv fn facts_extension(path: str) -> str {
+    let b: [u8] = path
+    let i = b.len
+    while i > 0u64 {
+        let c = b[i - 1u64]
+        if c == '/' || c == '\\' { return "" }
+        if c == '.' {
+            if i == 1u64 || b[i - 2u64] == '/' || b[i - 2u64] == '\\' || b.len - i > 12u64 { return "" }
+            let tail: str = path[i..b.len].clone()
+            return tail.lower()
+        }
+        i -= 1u64
+    }
+    ""
+}
+
+priv fn facts_kind_word(extension: str) -> str {
+    match extension {
+        "png" => "PNG picture",
+        "jpg" | "jpeg" => "JPEG picture",
+        "gif" => "GIF picture",
+        "bmp" => "BMP picture",
+        "webp" => "WebP picture",
+        "svg" => "SVG picture",
+        "heic" | "heif" => "HEIF picture",
+        "avif" => "AVIF picture",
+        "jxl" => "JPEG XL picture",
+        "pdf" => "PDF document",
+        "doc" | "docx" | "odt" | "rtf" => "Text document",
+        "xls" | "xlsx" | "ods" => "Spreadsheet",
+        "ppt" | "pptx" | "odp" => "Presentation",
+        "mp4" | "mkv" | "webm" | "mov" | "avi" => "Video",
+        "mp3" | "flac" | "ogg" | "wav" | "m4a" | "opus" => "Audio",
+        "zip" => "ZIP archive",
+        "gz" | "xz" | "zst" | "bz2" | "tar" | "7z" | "rar" => "Archive",
+        "ttf" | "otf" | "woff" | "woff2" => "Font",
+        "md" | "markdown" => "Markdown",
+        "txt" => "Text",
+        "json" => "JSON",
+        "yaml" | "yml" => "YAML",
+        "toml" => "TOML",
+        "rs" => "Rust source",
+        "blood" => "Blood source",
+        "py" => "Python source",
+        "js" | "mjs" | "cjs" => "JavaScript source",
+        "ts" | "tsx" => "TypeScript source",
+        "rb" => "Ruby source",
+        "sh" | "bash" | "zsh" => "Shell script",
+        "c" | "h" => "C source",
+        "cpp" | "cc" | "hpp" => "C++ source",
+        "html" | "htm" => "HTML",
+        "css" => "CSS",
+        _ => "",
+    }
+}
+
+priv fn facts_fact(label: str, value: str) -> Fact {
+    Fact { label: label.clone(), value: value.clone() }
+}
+
+priv fn facts_for_file(path: str, home: str, kind: str, stat: std.sys.Stat) -> Vec<Fact> needs { std.sys.Clock } {
+    let facts: Vec<Fact> = []
+    facts.push(facts_fact("Kind", kind))
+    facts.push(facts_fact("Size", facts_size_text(stat.len)))
+    facts.push(facts_fact("Changed", facts_date_text(stat.modified)))
+    facts.push(facts_fact("Folder", facts_folder_text(path, home)))
+    facts
+}
+
+priv fn facts_word_for(path: str, fallback: str) -> str {
+    let extension = facts_extension(path)
+    let word = facts_kind_word(extension)
+    if word.len() > 0u64 { return word }
+    if fallback.len() > 0u64 { return fallback.clone() }
+    if extension.len() == 0u64 { return "File" }
+    let upper = extension.upper()
+    "$upper file"
+}
+
+pub fn facts_kind_of(path: str) -> str {
+    facts_word_for(path, "")
+}
+
+priv fn facts_app_source(path: str, home: str) -> str {
+    if path.len() == 0u64 { return "" }
+    if path.contains("/snapd/") || path.starts_with("/snap/") { return "Snap" }
+    if path.contains("/flatpak/") { return "Flatpak" }
+    if path.ends_with(".lnk") { return "Start menu" }
+    if path.starts_with("/System/Applications") { return "macOS" }
+    if path.ends_with(".app") || path.ends_with(".app/") { return "Applications folder" }
+    if path.contains("/.local/share/applications/") { return "This user" }
+    if path.starts_with("/usr/local/") { return "Installed for this computer" }
+    if path.starts_with("/usr/") { return "System package" }
+    facts_folder_text(path, home)
+}
+
+priv fn facts_keyed_value(text: [u8], key: str) -> str {
+    let k: [u8] = key
+    let at: u64 = 0u64
+    let seen: u64 = 0u64
+    while at < text.len && seen < 4000u64 {
+        let end = std.bytes.find_byte(text, at, text.len, 10u8)
+        if end - at > k.len && text[at..at + k.len].eq(k) {
+            let raw: str = std.text.from_utf8_lossy(text[at + k.len..end])
+            let value: str = raw.trim().clone()
+            return value
+        }
+        at = end + 1u64
+        seen += 1u64
+    }
+    ""
+}
+
+priv fn facts_snap_version(path: str) -> str needs { std.sys.Fs } {
+    if !path.contains("/snapd/desktop/") { return "" }
+    let b: [u8] = path
+    let start = b.len
+    while start > 0u64 && b[start - 1u64] != '/' { start -= 1u64 }
+    let end = start
+    while end < b.len && b[end] != '_' { end += 1u64 }
+    if end == b.len || end == start { return "" }
+    let name: str = path[start..end].clone()
+    if name.starts_with(".") { return "" }
+    let meta = "/snap/$name/current/meta/snap.yaml"
+    try {
+        let body = std.sys.Fs.read_regular_bounded(meta, APPS_FILE_BYTES)?
+        let value = facts_keyed_value(body.view_of(), "version:")
+        value.replace("'", "").replace("\"", "")
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { "" } else { "not readable" },
+    }
+}
+
+priv fn facts_app_version(path: str) -> str needs { std.sys.Fs } {
+    if !path.ends_with(".desktop") { return "" }
+    let stated = try {
+        let body = std.sys.Fs.read_regular_bounded(path, APPS_FILE_BYTES)?
+        facts_keyed_value(body.view_of(), "X-AppImage-Version=")
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { "" } else { "not readable" },
+    }
+    if stated.len() > 0u64 { return stated }
+    facts_snap_version(path)
+}
+
+priv fn facts_for_app(entry: Entry, home: str) -> Vec<Fact> needs { std.sys.Fs } {
+    let facts: Vec<Fact> = []
+    facts.push(facts_fact("Name", entry.name))
+    if entry.detail.len() > 0u64 { facts.push(facts_fact("Summary", entry.detail)) }
+    let version = facts_app_version(entry.path)
+    if version.len() > 0u64 { facts.push(facts_fact("Version", version)) }
+    let source = facts_app_source(entry.path, home)
+    if source.len() > 0u64 { facts.push(facts_fact("Source", source)) }
+    facts
+}

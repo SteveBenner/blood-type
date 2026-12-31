@@ -1,0 +1,247 @@
+namespace blood_type.mac
+
+const MDFIND: str = "/usr/bin/mdfind"
+const FOUND_BYTES: u64 = 67_108_864
+const FOUND_MAX: u64 = 1_000_000
+const RECENT_MAX: u64 = 50_000
+const WORDS_MAX: u64 = 8
+const WORD_BYTES: u64 = 128
+const FIND_TIMEOUT_MS: u64 = 15_000
+const NAMES_TIMEOUT_MS: u64 = 60_000
+const COUNT_TIMEOUT_MS: u64 = 60_000
+const EVERY_NAME: str = "kMDItemFSName != \"\""
+const CHANGED: str = "kMDItemFSContentChangeDate"
+const ONLY_FOLDERS: str = "kMDItemContentType == \"public.folder\""
+const ONLY_FILES: str = "kMDItemContentType != \"public.folder\""
+const CHANGED_TEXT_BYTES: u64 = 25
+
+pub fn split_found(bytes: [u8], most: u64) -> Vec<str> {
+    let found: Vec<str> = []
+    let at: u64 = 0
+    while at < bytes.len && found.len() < most {
+        let end = std.bytes.find_byte(bytes, at, bytes.len, 0)
+        if end > at && bytes[at] == '/' {
+            found.push(std.text.from_utf8_lossy(bytes[at..end]))
+        }
+        at = end + 1
+    }
+    found
+}
+
+pub fn escape_term(word: str) -> str {
+    let out = std.text.replace(word, "\\", "\\\\")
+    out = std.text.replace(out, "\"", "\\\"")
+    out = std.text.replace(out, "*", "\\*")
+    std.text.replace(out, "'", "\\'")
+}
+
+pub fn search_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let split = std.text.split_whitespace(text)
+    for i in 0..split.len() {
+        if words.len() >= WORDS_MAX { break }
+        if split[i].len <= WORD_BYTES { words.push(split[i].clone()) }
+    }
+    words
+}
+
+pub fn name_question(words: [str]) -> str {
+    let out = ""
+    for i in 0..words.len {
+        if i > 0 { out.push(" && ") }
+        out.push("kMDItemFSName == \"*${escape_term(words[i])}*\"cd")
+    }
+    out
+}
+
+pub fn content_question(words: [str]) -> str {
+    let out = ""
+    for i in 0..words.len {
+        if i > 0 { out.push(" && ") }
+        out.push("kMDItemTextContent == \"${escape_term(words[i])}*\"cd")
+    }
+    out
+}
+
+fn found_by(home: str, question: str, timeout_ms: u64) -> Vec<str> needs { std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    let out = ran([MDFIND, "-0", "-onlyin", home.clone(), question.clone()], FOUND_BYTES, timeout_ms)?
+    split_found(out.bytes.view_of(), FOUND_MAX)
+}
+
+fn folder_text(folder: str, home: str) -> str {
+    if folder == home { return "~" }
+    if std.text.starts_with(folder, "$home/") { return "~${folder[home.len..folder.len]}" }
+    folder.clone()
+}
+
+pub fn mac_entry(path: str, is_folder: bool, bytes: u64, modified: i64, home: str) -> blood_type.Entry {
+    let cut: u64 = 0
+    let at = std.text.find_byte_in(path, 0, path.len, '/')
+    while at < path.len {
+        cut = at
+        at = std.text.find_byte_in(path, at + 1, path.len, '/')
+    }
+    let folder = if cut == 0 { "/" } else { path[0..cut].clone() }
+    blood_type.Entry {
+        kind: if is_folder { blood_type.Kind.Folder } else { blood_type.Kind.File }
+        id: path.clone()
+        name: path[cut + 1..path.len].clone()
+        detail: folder_text(folder, home)
+        path: path.clone()
+        icon: ""
+        words: ""
+        modified
+        bytes
+    }
+}
+
+fn entry_at(path: str, home: str) -> Option<blood_type.Entry> needs { std.sys.Fs } {
+    try {
+        let found = std.sys.Fs.stat(path)?
+        Option<blood_type.Entry>.Some(mac_entry(path, found.kind is .Dir, found.len, found.modified.ns / 1_000_000_000, home))
+    } catch {
+        std.sys.IoError { .. } => Option<blood_type.Entry>.None
+    }
+}
+
+pub fn changed_seconds(text: str) -> i64 {
+    if text.len != CHANGED_TEXT_BYTES || !std.text.ends_with(text, " +0000") { return 0 }
+    let read: Result<std.time.Timestamp, std.Malformed> = try std.time.parse_rfc3339("${text[0..10]}T${text[11..19]}Z")
+    match read {
+        .Ok(at) => at.ns / 1_000_000_000
+        .Err(_) => 0
+    }
+}
+
+pub fn dated_line(line: str, is_folder: bool, home: str) -> Option<blood_type.Entry> {
+    let mark = "   $CHANGED = "
+    let cut = line.rfind(mark) ?? 0
+    if cut == 0 || !std.text.starts_with(line, "/") { return .None }
+    .Some(mac_entry(line[0..cut].clone(), is_folder, 0, changed_seconds(line[cut + mark.len..line.len].clone()), home))
+}
+
+fn dated_by(home: str, question: str, is_folder: bool, timeout_ms: u64, take: (move blood_type.Entry) -> bool) needs { std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    blood_type.lines([MDFIND, "-onlyin", home.clone(), "-attr", CHANGED, question.clone()], timeout_ms, { line =>
+        let more = true
+        if dated_line(line, is_folder, home) is .Some(entry) { more = take(entry.clone()) }
+        more
+    })?
+}
+
+fn recent_entries(env: std.sys.EnvMap, limit: u64) -> Vec<blood_type.Entry> needs { std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    if limit == 0 { return [] }
+    let home = home_folder(env)?
+    let entries: Vec<blood_type.Entry> = []
+    let spans: [u64; 4] = [1, 7, 30, 365]
+    for days in spans {
+        entries.clear()
+        dated_by(home, "$ONLY_FILES && $CHANGED >= $$time.today(-$days)", false, FIND_TIMEOUT_MS, { move entry =>
+            entries.push(move entry)
+            entries.len() < RECENT_MAX
+        })?
+        if entries.len() >= limit { break }
+    }
+    std.Vec.sort_by(mut entries, { a, b => b.modified.cmp(a.modified) })
+    entries.truncate(limit)
+    entries
+}
+
+fn hand_names(env: std.sys.EnvMap, limit: u64, take: (move blood_type.Entry) -> bool) -> u64 needs { std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    if limit == 0 { return 0 }
+    let home = home_folder(env)?
+    let ages: [str; 3] = [
+        "$CHANGED >= $$time.today(-30)",
+        "$CHANGED >= $$time.today(-365) && $CHANGED < $$time.today(-30)",
+        "!($CHANGED >= $$time.today(-365))",
+    ]
+    let handed: u64 = 0
+    let more = true
+    for age in ages {
+        for is_folder in [false, true] {
+            if !more { return handed }
+            let kind = if is_folder { ONLY_FOLDERS } else { ONLY_FILES }
+            dated_by(home, "$kind && $age", is_folder, NAMES_TIMEOUT_MS, { move entry =>
+                handed += 1
+                more = take(move entry) && handed < limit
+                more
+            })?
+        }
+    }
+    handed
+}
+
+fn matching(env: std.sys.EnvMap, text: str, from: u64, limit: u64, stop: () -> bool) -> Vec<blood_type.Entry> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    let words = search_words(text)
+    if words.len() == 0 || limit == 0 || from >= FOUND_MAX { return [] }
+    let home = home_folder(env)?
+    let wanted = from + std.num.min(limit, FOUND_MAX)
+    let paths = found_by(home, name_question(words.view_of()), FIND_TIMEOUT_MS)?
+    if paths.len() < wanted && !stop() {
+        let seen: std.Set<str> = std.Set.new()
+        for i in 0..paths.len() { seen.insert(paths[i].clone()) }
+        let inside = found_by(home, content_question(words.view_of()), FIND_TIMEOUT_MS)?
+        for i in 0..inside.len() {
+            if paths.len() >= wanted { break }
+            if !seen.contains(inside[i]) { paths.push(inside[i].clone()) }
+        }
+    }
+    let entries: Vec<blood_type.Entry> = []
+    let at = from
+    while at < paths.len() && entries.len() < limit {
+        if entry_at(paths[at], home) is .Some(entry) { entries.push(entry.clone()) }
+        at += 1
+    }
+    entries
+}
+
+pub fn count_of(text: str) -> Option<u64> {
+    let digits = std.text.trim(text)
+    if digits.len == 0 || digits.len > 18 { return .None }
+    let total: u64 = 0
+    let bytes: [u8] = digits
+    for b in bytes {
+        if b < '0' || b > '9' { return .None }
+        total = total * 10 + (b - '0').to_u64()
+    }
+    .Some(total)
+}
+
+fn spotlight_state(state: blood_type.IndexState, files: u64, note: str) -> blood_type.IndexReport {
+    blood_type.IndexReport { state, files, whole_home: true, skips_git: false, can_restore: false, note: note.clone() }
+}
+
+fn spotlight_report(env: std.sys.EnvMap) -> blood_type.IndexReport needs { std.sys.Process, std.sys.Clock } {
+    try {
+        let home = home_folder(env)?
+        let out = blood_type.run([MDFIND, "-count", "-onlyin", home, EVERY_NAME], TOOL_BYTES, COUNT_TIMEOUT_MS, { => false })?
+        if !out.ok() {
+            return spotlight_state(.Off, 0, "Spotlight did not answer. Turn on indexing for your home folder in System Settings.")
+        }
+        match count_of(out.text()) {
+            .Some(0) => spotlight_state(.Empty, 0, "Spotlight holds no file of your home folder. Check Spotlight in System Settings.")
+            .Some(files) => spotlight_state(.Ready, files, "Spotlight is ready.")
+            .None => spotlight_state(.Off, 0, "Spotlight gave no count. Check Spotlight in System Settings.")
+        }
+    } catch {
+        blood_type.Trouble.Missing { .. } => spotlight_state(.Missing, 0, "mdfind or your home folder was not found.")
+        blood_type.Trouble.Refused { .. } | blood_type.Trouble.Broken { .. } | blood_type.Trouble.TooLarge { .. } | blood_type.Trouble.TimedOut { .. } | blood_type.Trouble.Unsupported { .. } => spotlight_state(.Off, 0, "Spotlight did not answer in time. Check Spotlight in System Settings.")
+    }
+}
+
+pub layer blood_type.FileIndex.Spotlight(move env: std.sys.EnvMap): blood_type.FileIndex needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn report() -> blood_type.IndexReport { spotlight_report(env) }
+
+    fn recent(limit: u64) -> Vec<blood_type.Entry> fails { blood_type.Trouble } { recent_entries(env, limit)? }
+
+    fn names(limit: u64, _skip: [str], take: (move blood_type.Entry) -> bool) -> u64 fails { blood_type.Trouble } { hand_names(env, limit, take)? }
+
+    fn find(text: str, from: u64, limit: u64, stop: () -> bool) -> Vec<blood_type.Entry> fails { blood_type.Trouble } { matching(env, text, from, limit, stop)? }
+
+    fn apply(_folders: [str], _skip_folders: [str], _skip_files: [str]) fails { blood_type.Trouble } {
+        fail .Unsupported { what: "changing what Spotlight indexes" }
+    }
+
+    fn restore() fails { blood_type.Trouble } {
+        fail .Unsupported { what: "changing what Spotlight indexes" }
+    }
+}

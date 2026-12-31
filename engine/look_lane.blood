@@ -1,0 +1,78 @@
+namespace blood_type
+
+fn look_key(entry: Entry, pixels: u32) -> Option<str> needs { std.sys.Fs } {
+    if !(entry.kind is .File) { return .None }
+    let seen = try std.sys.Fs.stat(entry.path)
+    match seen {
+        .Ok(stat) => if stat.kind is .File { .Some(key(entry.path, stat.len, stat.modified.ns, pixels)) } else { .None }
+        .Err(_) => .None
+    }
+}
+
+fn look_is_large(entry: Entry) -> bool needs { std.sys.Fs } {
+    if !(entry.kind is .File) { return false }
+    let seen = try std.sys.Fs.stat(entry.path)
+    match seen {
+        .Ok(stat) => stat.len > PREVIEW_DRIVE_MAX_BYTES
+        .Err(_) => false
+    }
+}
+
+fn look_facts(entry: Entry, home: str) -> Vec<Fact> needs { std.sys.Fs, std.sys.Clock } {
+    if !(entry.kind is .File) { return [] }
+    let seen = try std.sys.Fs.stat(entry.path)
+    match seen {
+        .Ok(stat) => facts_for_file(entry.path, home, facts_word_for(entry.path, ""), stat)
+        .Err(_) => []
+    }
+}
+
+fn look_keep(at: Places, mut cache: PreviewCache, mut unkept: str, name: str, made: Preview) needs { std.sys.Fs, std.sys.Clock } {
+    let kept: Result<(), Trouble> = try cache.put(name, made)
+    let said = match kept {
+        .Ok(_) => ""
+        .Err(why) => trouble_name(why)
+    }
+    if said == unkept { return }
+    note(at, "preview_cache", [("trouble", if said.is_empty() { "none" } else { said.clone() })])
+    unkept = said
+}
+
+fn look_make(at: Places, mut cache: PreviewCache, mut unkept: str, entry: Entry, tools: PreviewTools, pixels: u32, far: bool, stop: () -> bool) -> Preview needs { Desk, Thumbs, ClipSource, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if entry.kind is .Clip { return ClipSource.read(entry.id)? }
+    let name = look_key(entry, pixels)
+    if name is .Some(known) {
+        if cache.get(known) is .Some(kept) { return kept }
+    }
+    if far && look_is_large(entry) { fail .TooLarge { bytes: PREVIEW_DRIVE_MAX_BYTES } }
+    let made = make(entry, tools, pixels, stop)?
+    if name is .Some(known) { look_keep(at, mut cache, mut unkept, known, made) }
+    made
+}
+
+pub fn look_lane(mail: Mail, at: Places, tools: PreviewTools) needs { Desk, Thumbs, ClipSource, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    let cache = PreviewCache.new("${at.cache}/previews", PREVIEW_MEMORY_BYTES, PREVIEW_DISK_BYTES)
+    let unkept = ""
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.look.recv()
+        let .Ok(ask) = move came else { return }
+        match ask {
+            .Preview { entry, pixels, serial, far } => {
+                if mail.look_is_old(serial) { continue }
+                let made: Result<Preview, Trouble> = try look_make(at, mut cache, mut unkept, entry, tools, pixels, far, { => mail.look_is_old(serial) })
+                if mail.look_is_old(serial) { continue }
+                match move made {
+                    .Ok(preview) => mail.answer(.Pictured { serial, preview: move preview })
+                    .Err(why) => mail.answer(.PreviewFailed { serial, path: entry.path.clone(), why, facts: look_facts(entry, tools.home) })
+                }
+            }
+            .Prepare { entries, pixels } => {
+                for entry in entries {
+                    if mail.look.len() > 0 || mail.is_closing() { break }
+                    let _ = try look_make(at, mut cache, mut unkept, entry, tools, pixels, false, { => mail.look.len() > 0 || mail.is_closing() })
+                }
+            }
+            _ => {}
+        }
+    }
+}

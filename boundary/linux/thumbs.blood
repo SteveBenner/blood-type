@@ -1,0 +1,281 @@
+namespace blood_type
+
+const THUMB_WAIT_MS: u64 = 8_000
+const THUMB_SPACE_BYTES: u64 = 1_073_741_824
+const THUMB_PICTURE_BYTES: u64 = 16_777_216
+const THUMB_GLOBS_BYTES: u64 = 2_097_152
+const THUMB_ENTRY_BYTES: u64 = 65_536
+const THUMB_TOOLS_CAP: u64 = 256
+const THUMB_CHUNKS: u64 = 64
+const THUMB_SIDE_CAP: u32 = 1_024
+const THUMB_SHELVES: [(str, u32); 4] = [("normal", 128), ("large", 256), ("x-large", 512), ("xx-large", 1024)]
+
+pub struct ThumbType {
+    weight: u64
+    mime: str
+    ending: str
+}
+
+pub struct ThumbTool {
+    exec: Vec<str>
+    mimes: Vec<str>
+}
+
+pub struct ThumbShelf {
+    cache: str
+    types: Vec<ThumbType>
+    tools: Vec<ThumbTool>
+    child_env: Vec<str>
+    unreadable: bool
+}
+
+fn thumb_env(env: std.sys.EnvMap) -> Vec<str> {
+    let kept: Vec<str> = []
+    for entry in env.entries_bytes() {
+        let name = std.text.from_utf8_lossy(entry.key.view_of())
+        let wanted = name == "HOME" || name == "PATH" || name == "LANG" || name == "TMPDIR" || name == "DISPLAY"
+            || name == "WAYLAND_DISPLAY" || name.starts_with("LC_") || name.starts_with("XDG_")
+        let value = std.text.from_utf8_lossy(entry.value.view_of())
+        if wanted { kept.push("$name=$value") }
+    }
+    kept
+}
+
+fn thumb_types(dirs: [str], mut unreadable: bool) -> Vec<ThumbType> needs { std.sys.Fs } {
+    let types: Vec<ThumbType> = []
+    for dir in dirs {
+        let text = linux_text("$dir/mime/globs2", THUMB_GLOBS_BYTES, mut unreadable)
+        for raw in std.text.split_views(text, "\n") {
+            if raw.starts_with("#") { continue }
+            let line = raw.to_owned()
+            let parts = std.text.split_views(line, ":")
+            if parts.len() < 3 { continue }
+            let glob = parts[2].to_owned()
+            if !glob.starts_with("*.") { continue }
+            let ending = glob[1..].clone()
+            if ending.contains("*") || ending.contains("?") || ending.contains("[") { continue }
+            types.push(ThumbType {
+                weight: std.num.parse_u64(parts[0].to_owned()) ?? 0
+                mime: parts[1].to_owned()
+                ending: ending.lower()
+            })
+        }
+    }
+    types
+}
+
+fn thumb_mime(types: [ThumbType], path: str) -> Option<str> {
+    let name = path_base(path).lower()
+    let best = ""
+    let weight: u64 = 0
+    let length: u64 = 0
+    for known in types {
+        if !name.ends_with(known.ending) { continue }
+        if known.weight > weight || (known.weight == weight && known.ending.len() > length) {
+            weight = known.weight
+            length = known.ending.len()
+            best = known.mime.clone()
+        }
+    }
+    if best == "" { .None } else { .Some(best) }
+}
+
+fn thumb_tools(dirs: [str], path_dirs: [str], mut unreadable: bool) -> Vec<ThumbTool> needs { std.sys.Fs } {
+    let tools: Vec<ThumbTool> = []
+    let named: Set<str> = Set.new()
+    for dir in dirs {
+        let asked: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try std.sys.Fs.list("$dir/thumbnailers")
+        let listed: Vec<std.sys.DirEntry> = []
+        match asked {
+            .Ok(found) => listed = found.clone()
+            .Err(e) => {
+                if !(e.kind is .NotFound | .NotDir) { unreadable = true }
+            }
+        }
+        for entry in listed {
+            if tools.len() >= THUMB_TOOLS_CAP { break }
+            if !entry.name.ends_with(".thumbnailer") || named.contains(entry.name) { continue }
+            named.insert(entry.name.clone())
+            let exec = ""
+            let try_exec = ""
+            let mimes: Vec<str> = []
+            for raw in std.text.split_views(linux_text("$dir/thumbnailers/${entry.name}", THUMB_ENTRY_BYTES, mut unreadable), "\n") {
+                let line = raw.trim()
+                let eq = line.find("=") ?? 0
+                if eq == 0 { continue }
+                let key = line[0..eq].trim()
+                let value = line[eq + 1..].trim()
+                if key == "Exec" { exec = value.clone() }
+                if key == "TryExec" { try_exec = value.clone() }
+                if key == "MimeType" { mimes = apps_unescape(value, true) }
+            }
+            let tokens = apps_tokens(exec)
+            if tokens.len() == 0 || mimes.len() == 0 { continue }
+            if try_exec != "" && !apps_can_run(try_exec, path_dirs) { continue }
+            tools.push(ThumbTool { exec: tokens, mimes })
+        }
+    }
+    tools
+}
+
+fn thumb_shelf(env: std.sys.EnvMap) -> ThumbShelf needs { std.sys.Fs } {
+    let home = env.get("HOME") ?? ""
+    let cache = env.get("XDG_CACHE_HOME") ?? ""
+    if !cache.starts_with("/") { cache = "$home/.cache" }
+    let data = env.get("XDG_DATA_HOME") ?? ""
+    if !data.starts_with("/") { data = "$home/.local/share" }
+    let dirs: Vec<str> = [data]
+    for dir in env_list(env, "XDG_DATA_DIRS", "/usr/local/share:/usr/share") { dirs.push(dir.clone()) }
+    let path_dirs = env_list(env, "PATH", "/usr/bin:/bin")
+    let unreadable = false
+    ThumbShelf {
+        cache: cache.clone()
+        types: thumb_types(dirs.view_of(), mut unreadable)
+        tools: thumb_tools(dirs.view_of(), path_dirs.view_of(), mut unreadable)
+        child_env: thumb_env(env)
+        unreadable
+    }
+}
+
+fn thumb_kind(mime: str) -> bool {
+    mime == "application/pdf" || mime == "application/msword" || mime == "application/rtf"
+        || mime.starts_with("application/vnd.openxmlformats-officedocument")
+        || mime.starts_with("application/vnd.oasis.opendocument")
+        || mime.starts_with("application/vnd.ms-")
+        || mime.starts_with("video/") || mime.starts_with("audio/")
+        || mime.starts_with("font/") || mime.starts_with("application/x-font-")
+        || mime == "image/heif" || mime == "image/heic" || mime == "image/avif" || mime == "image/jxl"
+}
+
+fn thumb_tool(tools: [ThumbTool], mime: str) -> Option<u64> {
+    for i in 0..tools.len() {
+        for known in tools[i].mimes { if known == mime { return .Some(i) } }
+    }
+    .None
+}
+
+fn thumb_covers(shelf: ThumbShelf, path: str) -> bool {
+    let .Some(mime) = thumb_mime(shelf.types.view_of(), path) else { return false }
+    thumb_kind(mime) && thumb_tool(shelf.tools.view_of(), mime) is .Some(_)
+}
+
+fn thumb_name(uri: str) -> str {
+    let digest = std.crypto.md5(std.bytes.of_str(uri).view_of())
+    let out = std.bytes.Bytes.new()
+    for i in 0..16 { out.push_hex(digest[i].to_u64(), 2, .Lower) }
+    "${std.text.from_utf8_lossy(out.view_of())}.png"
+}
+
+fn thumb_be(bytes: [u8], at: u64) -> u64 {
+    bytes[at].to_u64() * 16_777_216 + bytes[at + 1].to_u64() * 65_536 + bytes[at + 2].to_u64() * 256 + bytes[at + 3].to_u64()
+}
+
+fn thumb_stamp(bytes: [u8]) -> Option<i64> {
+    let at: u64 = 8
+    for _ in 0..THUMB_CHUNKS {
+        if at + 12 > bytes.len() { break }
+        let size = thumb_be(bytes, at)
+        if size > bytes.len() - at - 12 { break }
+        if std.text.from_utf8_lossy(bytes[at + 4..at + 8]) == "tEXt" {
+            let data = std.text.from_utf8_lossy(bytes[at + 8..at + 8 + size])
+            if data.starts_with("Thumb::MTime\0") {
+                let text = data[13..].clone()
+                let dot = text.find(".") ?? text.len()
+                let seconds = std.num.parse_u64(text[0..dot].clone()) ?? 0
+                return .Some(seconds.to_i64())
+            }
+        }
+        at += size + 12
+    }
+    .None
+}
+
+fn thumb_cached(shelf: ThumbShelf, uri: str, modified: i64, pixels: u32) -> Option<Picture> needs { std.sys.Fs } {
+    let name = thumb_name(uri)
+    for i in 0..4 {
+        let (folder, side) = THUMB_SHELVES[i]
+        if side < pixels && i < 3 { continue }
+        let held = try std.sys.Fs.read_regular_bounded("${shelf.cache}/thumbnails/$folder/$name", THUMB_PICTURE_BYTES)
+        if held is .Ok(bytes) {
+            if thumb_stamp(bytes.view_of()) != .Some(modified) { continue }
+            let drawn: Result<Picture, Trouble> = try picture_read(bytes.view_of(), pixels, false)
+            if drawn is .Ok(picture) { return .Some(picture.clone()) }
+        }
+    }
+    .None
+}
+
+fn thumb_argument(token: str, path: str, uri: str, out: str, pixels: u32) -> str {
+    let built = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < token.len() {
+        let b = token.byte(at)
+        if b == '%' && at + 1 < token.len() {
+            let code = token.byte(at + 1)
+            if code == 'i' { built.push_str(path) }
+            else if code == 'u' { built.push_str(uri) }
+            else if code == 'o' { built.push_str(out) }
+            else if code == 's' { built.push_u64(pixels.to_u64()) }
+            else if code == '%' { built.push_byte('%') }
+            at += 2
+            continue
+        }
+        built.push_byte(b)
+        at += 1
+    }
+    std.text.from_utf8_lossy(built.view_of())
+}
+
+fn thumb_run(shelf: ThumbShelf, tool: u64, path: str, uri: str, out: str, pixels: u32) -> Picture needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let argv: Vec<str> = [linux_tool("prlimit"), "--as=$THUMB_SPACE_BYTES", "--"]
+    for token in shelf.tools[tool].exec { argv.push(thumb_argument(token, path, uri, out, pixels)) }
+    let program = path_base(shelf.tools[tool].exec[0])
+    let ran: Result<Output, Trouble> = try run_in(argv, shelf.child_env.view_of(), THUMB_ENTRY_BYTES, THUMB_WAIT_MS, { => false })
+    let answer = match ran {
+        .Ok(done) => done
+        .Err(why) => {
+            if why is .TimedOut { .. } { fail .TimedOut { what: "the thumbnailer $program" } }
+            fail why.clone()
+        }
+    }
+    if !answer.ok() { fail .Broken { why: "the thumbnailer $program ended with ${answer.exit}" } }
+    let held = std.sys.Fs.read_regular_bounded(out, THUMB_PICTURE_BYTES) catch { std.sys.IoError { .. } => fail .Broken { why: "the thumbnailer wrote no picture" } }
+    if held.len() == 0 { fail .Broken { why: "the thumbnailer wrote no picture" } }
+    picture_read(held.view_of(), pixels, false)?
+}
+
+fn thumb_draw(shelf: ThumbShelf, ticket: u64, path: str, pixels: u32) -> Picture needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if !path.starts_with("/") || pixels == 0 { fail .Refused { why: "not a full path or an empty size" } }
+    let side = std.num.min(pixels, THUMB_SIDE_CAP)
+    let facts = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => fail .Missing { what: "file" } }
+    if !(facts.kind is .File) { fail .Unsupported { what: "a thumbnail of this kind of entry" } }
+    if shelf.unreadable && (shelf.types.len() == 0 || shelf.tools.len() == 0) { fail .Broken { why: "the thumbnailer lists cannot be read" } }
+    let uri = file_uri(path)
+    if thumb_cached(shelf, uri, facts.modified.ns / 1_000_000_000, side) is .Some(picture) { return picture.clone() }
+    let .Some(mime) = thumb_mime(shelf.types.view_of(), path) else { fail .Unsupported { what: "a thumbnail of an unknown type" } }
+    let .Some(tool) = thumb_tool(shelf.tools.view_of(), mime) else { fail .Unsupported { what: "no thumbnailer for $mime is installed" } }
+    let own = std.sys.Process.pid()
+    let now = std.sys.Clock.now()
+    let out = "/tmp/.gnome_desktop_thumbnail.blood-type-$own-$now-$ticket.png"
+    let made = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(out), .CreateNew, 0o600) catch { std.sys.IoError { .. } => fail .Refused { why: "the temporary preview cannot be made" } }
+    std.sys.Fs.close_quiet(move made)
+    let drawn: Result<Picture, Trouble> = try thumb_run(shelf, tool, path, uri, out, side)
+    std.sys.Fs.remove(out) catch { std.sys.IoError { kind, .. } => {
+        if !(kind is .NotFound) { fail .Broken { why: "the temporary preview cannot be removed" } }
+    } }
+    match drawn {
+        .Ok(picture) => picture.clone()
+        .Err(why) => fail why.clone()
+    }
+}
+
+pub layer blood_type.Thumbs.Freedesktop(move env: std.sys.EnvMap): blood_type.Thumbs needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let shelf: ThumbShelf = thumb_shelf(env)
+    let tickets: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+
+    fn covers(path: str) -> bool { thumb_covers(shelf, path) }
+
+    fn draw(path: str, pixels: u32) -> Picture fails { Trouble } {
+        thumb_draw(shelf, tickets.fetch_add(1, .Relaxed), path, pixels)?
+    }
+}

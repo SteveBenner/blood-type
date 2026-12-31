@@ -1,0 +1,158 @@
+namespace blood_type.win
+
+pub const LINK_BYTES: u64 = 1_048_576
+const LINK_HEADER: u64 = 76
+const EXTRA_BLOCKS: u64 = 64
+const HAS_ID_LIST: u32 = 0x1
+const HAS_INFO: u32 = 0x2
+const HAS_NAME: u32 = 0x4
+const HAS_RELATIVE: u32 = 0x8
+const HAS_FOLDER: u32 = 0x10
+const HAS_ARGUMENTS: u32 = 0x20
+const HAS_ICON: u32 = 0x40
+const IS_UNICODE: u32 = 0x80
+const TARGET_BLOCK: u32 = 0xa000_0001
+const ICON_BLOCK: u32 = 0xa000_0007
+const LINK_ID: [u8; 16] = [1, 20, 2, 0, 0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 70]
+
+pub struct Link {
+    target: str
+    arguments: str
+    folder: str
+    icon: str
+    icon_index: u32
+    name: str
+    relative: str
+}
+
+fn damaged() -> blood_type.Trouble { blood_type.Trouble.Broken { why: "the shortcut file is damaged" } }
+
+fn le16(bytes: [u8], at: u64) -> u32 fails { blood_type.Trouble } {
+    if at + 2 > bytes.len { fail damaged() }
+    bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8)
+}
+
+fn le32(bytes: [u8], at: u64) -> u32 fails { blood_type.Trouble } {
+    if at + 4 > bytes.len { fail damaged() }
+    bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16) | (bytes[at + 3].to_u32() << 24)
+}
+
+fn narrow_at(bytes: [u8], from: u64, to: u64) -> str {
+    let limit = std.num.min(to, bytes.len)
+    if from >= limit { return "" }
+    let end = std.bytes.find_byte(bytes, from, limit, 0)
+    std.text.from_utf8_lossy(bytes[from..end])
+}
+
+fn wide_at(bytes: [u8], from: u64, to: u64) -> str {
+    let units: Vec<u16> = []
+    let limit = std.num.min(to, bytes.len)
+    let at = from
+    while at + 2 <= limit {
+        let unit = (bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8)).to_u16()
+        if unit == 0 { break }
+        units.push(unit)
+        at += 2
+    }
+    std.utf16.utf16_to_utf8_lossy(units.view_of())
+}
+
+fn joined(base: str, rest: str) -> str {
+    if base.len == 0 { return rest.clone() }
+    if rest.len == 0 { return base.clone() }
+    if std.text.ends_with(base, "\\") { "$base$rest" } else { "$base\\$rest" }
+}
+
+fn info_target(bytes: [u8], start: u64, size: u64) -> str fails { blood_type.Trouble } {
+    let end = start + size
+    let header = le32(bytes, start + 4)?.to_u64()
+    let flags = le32(bytes, start + 8)?
+    let wide = header >= 36
+    let suffix = if wide && le32(bytes, start + 32)? != 0 {
+        wide_at(bytes, start + le32(bytes, start + 32)?.to_u64(), end)
+    } else {
+        narrow_at(bytes, start + le32(bytes, start + 24)?.to_u64(), end)
+    }
+    if flags & 1 != 0 {
+        let base = if wide && le32(bytes, start + 28)? != 0 {
+            wide_at(bytes, start + le32(bytes, start + 28)?.to_u64(), end)
+        } else {
+            narrow_at(bytes, start + le32(bytes, start + 16)?.to_u64(), end)
+        }
+        return "$base$suffix"
+    }
+    if flags & 2 != 0 {
+        let net = start + le32(bytes, start + 20)?.to_u64()
+        let share = narrow_at(bytes, net + le32(bytes, net + 8)?.to_u64(), end)
+        return joined(share, suffix)
+    }
+    ""
+}
+
+fn counted(bytes: [u8], mut at: u64, unicode: bool) -> str fails { blood_type.Trouble } {
+    let count = le16(bytes, at)?.to_u64()
+    let width: u64 = if unicode { 2 } else { 1 }
+    let from = at + 2
+    let to = from + count * width
+    if to > bytes.len { fail damaged() }
+    at = to
+    if unicode { wide_at(bytes, from, to) } else { narrow_at(bytes, from, to) }
+}
+
+pub fn parse_link(bytes: [u8]) -> Link fails { blood_type.Trouble } {
+    if bytes.len < LINK_HEADER || le32(bytes, 0)? != 76 || !std.bytes.eq(bytes[4..20], LINK_ID) { fail .Broken { why: "not a shortcut file" } }
+    let flags = le32(bytes, 20)?
+    let link = Link { target: "", arguments: "", folder: "", icon: "", icon_index: le32(bytes, 56)?, name: "", relative: "" }
+    let at = LINK_HEADER
+    if flags & HAS_ID_LIST != 0 {
+        at = at + 2 + le16(bytes, at)?.to_u64()
+    }
+    if flags & HAS_INFO != 0 {
+        let size = le32(bytes, at)?.to_u64()
+        if size < 28 || at + size > bytes.len { fail damaged() }
+        link.target = info_target(bytes, at, size)?
+        at += size
+    }
+    let unicode = flags & IS_UNICODE != 0
+    if flags & HAS_NAME != 0 { link.name = counted(bytes, mut at, unicode)? }
+    if flags & HAS_RELATIVE != 0 { link.relative = counted(bytes, mut at, unicode)? }
+    if flags & HAS_FOLDER != 0 { link.folder = counted(bytes, mut at, unicode)? }
+    if flags & HAS_ARGUMENTS != 0 { link.arguments = counted(bytes, mut at, unicode)? }
+    if flags & HAS_ICON != 0 { link.icon = counted(bytes, mut at, unicode)? }
+    let blocks: u64 = 0
+    while at + 8 <= bytes.len && blocks < EXTRA_BLOCKS {
+        blocks += 1
+        let size = le32(bytes, at)?.to_u64()
+        if size < 8 || size > bytes.len - at { break }
+        let kind = le32(bytes, at + 4)?
+        if size >= 788 && (kind == TARGET_BLOCK || kind == ICON_BLOCK) {
+            let found = wide_at(bytes, at + 268, at + 788)
+            let text = if found.len > 0 { found } else { narrow_at(bytes, at + 8, at + 268) }
+            if kind == TARGET_BLOCK && link.target.len == 0 { link.target = text.clone() }
+            if kind == ICON_BLOCK && text.len > 0 { link.icon = text.clone() }
+        }
+        at += size
+    }
+    link
+}
+
+pub fn expand_variables(text: str, value_of: (str) -> Option<str>) -> str {
+    let parts = std.text.split(text, "%")
+    if parts.len() < 3 { return text.clone() }
+    let out = parts[0].clone()
+    let i: u64 = 1
+    while i < parts.len() {
+        if i + 1 < parts.len() && parts[i].len > 0 {
+            if value_of(parts[i]) is .Some(value) {
+                out.push(value)
+                out.push(parts[i + 1])
+                i += 2
+                continue
+            }
+        }
+        out.push("%")
+        out.push(parts[i])
+        i += 1
+    }
+    out
+}

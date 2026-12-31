@@ -1,0 +1,81 @@
+namespace blood_type
+
+const WEB_TEXT_MS: u64 = 40_000
+const WEB_FILE_MS: u64 = 900_000
+const WEB_SAID_BYTES: u64 = 4_096
+
+fn web_tool() -> (str, bool) needs { std.sys.Fs } fails { Trouble } {
+    let curls: [str; 2] = ["/usr/bin/curl", "C:\\Windows\\System32\\curl.exe"]
+    for path in curls { if std.sys.Fs.exists(path) ?? false { return (path.clone(), true) } }
+    if std.sys.Fs.exists("/usr/bin/wget") ?? false { return ("/usr/bin/wget", false) }
+    fail .Missing { what: "curl or wget, which BloodType uses to reach GitHub" }
+}
+
+fn web_command(address: str, out: str, most: u64, seconds: u64) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let (tool, curl) = web_tool()?
+    if curl {
+        [tool, "--disable", "--silent", "--fail", "--location", "--max-redirs", "5", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--connect-timeout", "15", "--max-time", "$seconds", "--max-filesize", "$most", "--user-agent", "blood-type/$VERSION", "--output", out.clone(), "--", address.clone()]
+    } else {
+        [tool, "--no-config", "--quiet", "--tries=1", "--max-redirect=5", "--secure-protocol=TLSv1_2", "--timeout=15", "--no-hsts", "--user-agent=blood-type/$VERSION", "--output-document=$out", "--", address.clone()]
+    }
+}
+
+fn web_judge(answer: Output) -> Option<Trouble> {
+    if answer.ok() { return .None }
+    let code = match answer.exit {
+        .Code(n) => n
+        .Signal { .. } => 0
+        .Unknown => 0
+    }
+    match code {
+        22 | 8 => .Some(Trouble.Refused { why: "GitHub has no release of BloodType yet" })
+        5 | 6 | 7 | 4 => .Some(Trouble.Refused { why: "GitHub could not be reached. Check the connection" })
+        28 => .Some(Trouble.TimedOut { what: "GitHub" })
+        35 | 60 => .Some(Trouble.Refused { why: "the secure connection to GitHub failed" })
+        63 => .Some(Trouble.Broken { why: "the download is larger than it should be" })
+        _ => .Some(Trouble.Broken { why: "the download failed" })
+    }
+}
+
+fn web_size(path: str) -> u64 needs { std.sys.Fs } {
+    let seen = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
+    seen.len
+}
+
+pub fn web_text(address: str, folder: str, most: u64, stop: () -> bool) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let path = "$folder/answer.part"
+    web_clear(path)
+    let answer = run(web_command(address, path, most, WEB_TEXT_MS / 1_000 - 5)?, WEB_SAID_BYTES, WEB_TEXT_MS, { => stop() || web_size(path) > most })?
+    if web_judge(answer) is .Some(why) {
+        web_clear(path)
+        fail why
+    }
+    let bytes = std.sys.Fs.read_regular_bounded(path, most) catch { std.sys.IoError { .. } => fail .Broken { why: "the answer from GitHub cannot be read" } }
+    web_clear(path)
+    bytes
+}
+
+pub fn web_clear(path: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(path) }
+
+pub fn web_file(address: str, path: str, bytes: u64, stop: () -> bool, tell: (u64) -> ()) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    web_clear(path)
+    let answer = run(web_command(address, path, bytes, WEB_FILE_MS / 1_000 - 5)?, WEB_SAID_BYTES, WEB_FILE_MS, { =>
+        let have = web_size(path)
+        tell(have)
+        stop() || have > bytes
+    })?
+    if answer.stopped {
+        web_clear(path)
+        fail .Refused { why: "the download was stopped" }
+    }
+    if web_judge(answer) is .Some(why) {
+        web_clear(path)
+        fail why
+    }
+}
+
+pub fn web_file_is_whole(path: str, bytes: u64, sha256: str) needs { std.sys.Fs } fails { Trouble } {
+    let held = std.sys.Fs.read_regular_bounded(path, bytes) catch { std.sys.IoError { .. } => fail .Broken { why: "the download is not the size that the release states" } }
+    if held.len() != bytes { fail .Broken { why: "the download is not the size that the release states" } }
+    if std.enc.hex_32(std.crypto.sha256(held.view_of())) != sha256 { fail .Refused { why: "the download does not match the release, so it was not installed" } }
+}

@@ -1,0 +1,1323 @@
+namespace blood_type
+
+priv const UPDATE_HISTORY_MAX: u64 = 20
+priv const UPDATE_CONFIRM_MS: u64 = 6000
+priv const UPDATE_RULES_MS: u64 = 1000
+priv const UPDATE_GLOB_MS: u64 = 120
+priv const UPDATE_SLOW_MS: u64 = 200
+priv const UPDATE_TIP_MS: u64 = 500
+priv const UPDATE_KNOB_NS: u64 = 110_000_000
+
+priv fn update_stamp(mut s: State) -> u64 {
+    s.settings.stamp += 1
+    s.settings.stamp
+}
+
+priv fn update_remember(mut s: State) {
+    s.settings.history.push(s.shared.settings.look.clone())
+    if s.settings.history.len() > UPDATE_HISTORY_MAX {
+        let kept: Vec<Look> = []
+        for i in 1..s.settings.history.len() { kept.push(s.settings.history[i].clone()) }
+        s.settings.history = kept
+    }
+}
+
+priv fn update_drop_last(mut s: State) {
+    let _ = s.settings.history.pop() ?? Look { theme: .Auto }
+}
+
+priv fn update_undo(mut s: State) {
+    if s.settings.history.is_empty() { return }
+    let look = s.settings.history.pop() ?? s.shared.settings.look.clone()
+    look.swatches = s.shared.settings.look.swatches.clone()
+    s.shared.settings.look = look
+    s.shared.keep_settings()
+    if s.settings.popover is .Some(p) { update_popover_load(mut s, p.role, p.well) }
+}
+
+priv fn update_animate(mut s: State, act: Act) {
+    s.settings.anim = .Some(act)
+    s.settings.anim_ns = s.shared.now_ns
+}
+
+priv fn update_taste(mut s: State) {
+    let tone = s.shared.settings.skin_tone
+    let recent = s.shared.settings.recent_emoji.clone()
+    s.shared.ask(Ask.Taste { tone, recent })
+}
+
+priv fn update_tone_pictures(mut s: State) {
+    let pixels = std.f64.round(48.0 * s.shared.settings_scale()).to_u64().to_u32()
+    for tone in 0..6u64 {
+        let emoji = search_tone_emoji(tone)
+        if s.settings.pictures.holds(search_tone_picture(emoji)) { continue }
+        let entry = Entry { kind: .Emoji, id: emoji.clone(), name: "", detail: "", path: "", icon: "", words: "" }
+        s.shared.ask(Ask.Icon { entry, pixels })
+    }
+}
+
+priv fn update_enter(mut s: State, page: SettingsPage) {
+    match page {
+        .Search => update_tone_pictures(mut s),
+        .Index => s.shared.ask(Ask.Report),
+        .Shortcut => {
+            let want = s.shared.settings.shortcut.clone()
+            s.shared.ask(Ask.KeyRival { want })
+        },
+        .Updates | .Report => s.shared.ask(.Describe),
+        .Appearance | .About => {},
+    }
+}
+
+priv fn update_load_rules(mut s: State) {
+    if !s.settings.rules_dirty { return }
+    s.settings.rules_dirty = false
+    let rules = s.shared.settings.rules.clone()
+    let drives = s.shared.drives.clone()
+    s.shared.ask(Ask.Load { rules, drives })
+}
+
+priv fn update_reset_view(mut s: State) {
+    s.settings.scroll = 0.0
+    s.settings.confirm = .None
+    s.settings.popover = .None
+    s.settings.rename = .None
+    s.settings.own_edit = .None
+    s.settings.tip = .None
+    s.settings.recording = false
+    s.settings.record_refused = false
+    s.settings.size_drag = .None
+    s.settings.changes_open = false
+}
+
+pub fn settings_open(mut s: blood_type.State, page: blood_type.SettingsPage) {
+    if !s.settings.shown {
+        s.settings.history = []
+        s.settings.focus = .None
+        s.settings.ring = false
+    } else if s.settings.page == .Index && page != .Index {
+        update_load_rules(mut s)
+    }
+    s.settings.shown = true
+    if s.settings.page != page { update_reset_view(mut s) }
+    s.settings.page = page
+    update_enter(mut s, page)
+}
+
+pub fn settings_close(mut s: blood_type.State) {
+    if s.settings.index_flow == .Counting {
+        s.shared.wish(.StopCount)
+        s.settings.index_flow = .Stopped
+    }
+    update_load_rules(mut s)
+    update_reset_view(mut s)
+    release_hide(mut s)
+    s.settings.history = []
+    s.settings.shown = false
+}
+
+pub fn settings_wants_frames(s: blood_type.State) -> bool {
+    if !s.settings.shown || s.shared.reduced { return false }
+    if s.settings.anim is .Some(_) && s.shared.now_ns < s.settings.anim_ns + UPDATE_KNOB_NS { return true }
+    if s.settings.page != .Index { return false }
+    let flow = s.settings.index_flow
+    if flow == .Counting || flow == .Applying || flow == .Restoring { return true }
+    match s.shared.index {
+        .Some(report) => report.state == .Working,
+        .None => false,
+    }
+}
+
+priv fn update_rules_soon(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.shared.keep_settings()
+    s.settings.rules_dirty = true
+    s.settings.rules_stamp = update_stamp(mut s)
+    cmds.after(std.time.millis(UPDATE_RULES_MS.to_i64()), settings_msg(SettingsMsg.RulesSettled { stamp: s.settings.rules_stamp }))
+}
+
+priv fn update_rules_changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    update_rules_soon(mut s, mut cmds)
+    if s.settings.index_flow == .Applied {
+        s.settings.index_flow = .Changed
+    } else if s.settings.index_flow == .Counting || s.settings.index_flow == .Counted {
+        if s.settings.index_flow == .Counting { s.shared.wish(.StopCount) }
+        s.settings.index_flow = .Idle
+    }
+}
+
+priv fn update_flip(mut list: Vec<str>, value: str) {
+    if !list.contains(value) {
+        list.push(value.clone())
+        return
+    }
+    let kept: Vec<str> = []
+    for one in list {
+        if one != value { kept.push(one.clone()) }
+    }
+    list = kept
+}
+
+priv fn update_group_switch(mut s: State, g: u64, mut cmds: ui.Cmds<Msg>) {
+    let groups = catalog()
+    if g >= groups.len() { return }
+    if groups[g].on {
+        update_flip(mut s.shared.settings.rules.groups_off, groups[g].id)
+    } else {
+        update_flip(mut s.shared.settings.rules.groups_on, groups[g].id)
+    }
+    update_animate(mut s, .GroupSwitch { group: g })
+    update_rules_changed(mut s, mut cmds)
+}
+
+priv fn update_drive_switch(mut s: State, ix: u64, mut cmds: ui.Cmds<Msg>) {
+    if ix >= s.shared.drives.len() { return }
+    let drive = s.shared.drives[ix].drive.clone()
+    match drive.kind {
+        .Cloud | .Folder => update_flip(mut s.shared.settings.rules.drives_off, drive.path),
+        .Network => update_flip(mut s.shared.settings.rules.drives_on, drive.path),
+    }
+    update_animate(mut s, .DriveSwitch { ix })
+    update_rules_soon(mut s, mut cmds)
+}
+
+priv fn update_own_typed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.settings.glob_stamp = update_stamp(mut s)
+    s.settings.glob_files = .None
+    s.settings.glob_slow = false
+    s.settings.glob_of = ""
+    s.settings.removed = .None
+    let text = s.settings.own_field.value.trim().clone()
+    if text.is_empty() || text.starts_with("!") || index_own_problem(s, text) is .Some(_) { return }
+    cmds.after(std.time.millis(UPDATE_GLOB_MS.to_i64()), settings_msg(SettingsMsg.GlobDue { stamp: s.settings.glob_stamp }))
+}
+
+priv fn update_own_add(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let text = s.settings.own_field.value.trim().clone()
+    if text.is_empty() || index_own_problem(s, text) is .Some(_) { return }
+    if s.settings.glob_of == text && s.settings.glob_files is .Some(files) {
+        s.settings.rule_counts.push(SettingsRuleCount { glob: text.clone(), files })
+    }
+    s.shared.settings.rules.own.push(OwnGlob { glob: text })
+    s.settings.own_field.set("")
+    s.settings.glob_files = .None
+    s.settings.glob_of = ""
+    s.settings.removed = .None
+    update_rules_changed(mut s, mut cmds)
+}
+
+priv fn update_own_remove(mut s: State, ix: u64, mut cmds: ui.Cmds<Msg>) {
+    let own = s.shared.settings.rules.own.clone()
+    if ix >= own.len() { return }
+    let kept: Vec<OwnGlob> = []
+    for i in 0..own.len() {
+        if i != ix { kept.push(own[i].clone()) }
+    }
+    s.shared.settings.rules.own = kept
+    s.settings.removed = .Some(own[ix].clone())
+    s.settings.removed_at = ix
+    s.settings.removed_stamp = update_stamp(mut s)
+    s.settings.own_edit = .None
+    cmds.after(std.time.millis(UPDATE_CONFIRM_MS.to_i64()), settings_msg(SettingsMsg.Expire { stamp: s.settings.removed_stamp }))
+    update_rules_changed(mut s, mut cmds)
+}
+
+priv fn update_own_back(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(gone) = s.settings.removed.clone() else { return }
+    let own = s.shared.settings.rules.own.clone()
+    let next: Vec<OwnGlob> = []
+    for i in 0..own.len() {
+        if i == s.settings.removed_at { next.push(gone.clone()) }
+        next.push(own[i].clone())
+    }
+    if s.settings.removed_at >= own.len() { next.push(gone.clone()) }
+    s.shared.settings.rules.own = next
+    s.settings.removed = .None
+    update_rules_changed(mut s, mut cmds)
+}
+
+priv fn update_own_commit(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(ix) = s.settings.own_edit else { return }
+    let text = s.settings.edit_field.value.trim().clone()
+    if ix >= s.shared.settings.rules.own.len() {
+        s.settings.own_edit = .None
+        return
+    }
+    if text != s.shared.settings.rules.own[ix].glob {
+        if text.is_empty() || index_own_problem(s, text) is .Some(_) { return }
+        s.shared.settings.rules.own[ix].glob = text
+        update_rules_changed(mut s, mut cmds)
+    }
+    s.settings.own_edit = .None
+    s.settings.focus = .Some(Act.OwnRow { ix })
+    cmds.focus(ui.Id.none())
+}
+
+priv fn update_apply(mut s: State) {
+    match s.settings.index_flow {
+        .Counting => {
+            s.shared.wish(.StopCount)
+            s.settings.index_flow = .Stopped
+        },
+        .Counted => {
+            s.settings.index_flow = .Applying
+            let rules = s.shared.settings.rules.clone()
+            s.shared.ask(Ask.ApplyIndex { rules })
+        },
+        .Applying | .Restoring | .Applied => {},
+        .Idle | .Stopped | .Changed | .Failed | .Partly | .Restored => {
+            s.settings.count_serial += 1
+            s.settings.count_files = 0
+            s.settings.count_kept = 0
+            s.settings.count_complete = true
+            s.settings.index_flow = .Counting
+            let rules = s.shared.settings.rules.clone()
+            let serial = s.settings.count_serial
+            s.shared.ask(Ask.CountFiles { rules, serial })
+        },
+    }
+}
+
+priv fn update_second(mut s: State) {
+    let buttons = index_buttons(s)
+    if !buttons.second_on { return }
+    if s.settings.index_flow == .Counted {
+        s.settings.index_flow = .Idle
+    } else {
+        s.settings.index_flow = .Restoring
+        s.shared.ask(Ask.RestoreIndex)
+    }
+}
+
+priv fn update_confirm(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
+    s.settings.confirm = .Some(act)
+    let stamp = update_stamp(mut s)
+    cmds.after(std.time.millis(UPDATE_CONFIRM_MS.to_i64()), settings_msg(SettingsMsg.Expire { stamp }))
+}
+
+priv fn update_save_preset(mut s: State) {
+    let name = s.settings.preset_name.value.trim().clone()
+    if name.is_empty() { return }
+    update_remember(mut s)
+    if save_preset(mut s.shared.settings.look, name, s.shared.system_dark) {
+        s.settings.preset_name.set("")
+        s.shared.keep_settings()
+    } else {
+        update_drop_last(mut s)
+    }
+}
+
+priv fn update_preset_press(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let name = s.settings.preset_name.value.trim().clone()
+    if name.is_empty() { return }
+    for preset in s.shared.settings.look.presets {
+        if preset.name == name {
+            update_confirm(mut s, .PresetSave, mut cmds)
+            return
+        }
+    }
+    update_save_preset(mut s)
+}
+
+priv fn update_yes(mut s: State) {
+    let .Some(act) = s.settings.confirm else { return }
+    s.settings.confirm = .None
+    match act {
+        .Forget => s.shared.ask(Ask.ForgetChoices),
+        .ClearRecents => {
+            s.shared.settings.recent_emoji = []
+            s.shared.keep_settings()
+            update_taste(mut s)
+        },
+        .PresetSave => update_save_preset(mut s),
+        .PresetDelete { ix } => {
+            let name = appearance_preset_name(s, ix)
+            update_remember(mut s)
+            if delete_preset(mut s.shared.settings.look, name) {
+                s.shared.keep_settings()
+                s.settings.focus = .Some(Act.Preset { ix: ix - 1 })
+            } else {
+                update_drop_last(mut s)
+            }
+        },
+        .ResetAll => {
+            update_remember(mut s)
+            reset_look(mut s.shared.settings.look)
+            s.shared.keep_settings()
+        },
+        _ => {},
+    }
+}
+
+priv fn update_rename_start(mut s: State, ix: u64, mut cmds: ui.Cmds<Msg>) {
+    if ix < 2 || ix >= s.shared.settings.look.presets.len() + 2 { return }
+    s.settings.rename = .Some(ix)
+    s.settings.rename_field.set(appearance_preset_name(s, ix))
+    s.settings.rename_field.select_all()
+    s.settings.focus = .Some(Act.PresetRename { ix })
+    cmds.focus(update_field_id(.PresetRename { ix }))
+}
+
+priv fn update_rename_commit(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(ix) = s.settings.rename else { return }
+    let from = appearance_preset_name(s, ix)
+    let to = s.settings.rename_field.value.trim().clone()
+    if to != from {
+        update_remember(mut s)
+        if !rename_preset(mut s.shared.settings.look, from, to) {
+            update_drop_last(mut s)
+            return
+        }
+        s.shared.keep_settings()
+    }
+    s.settings.rename = .None
+    s.settings.focus = .Some(Act.Preset { ix })
+    cmds.focus(ui.Id.none())
+}
+
+priv fn update_field_id(act: Act) -> ui.Id {
+    match act {
+        .PresetName => settings_content_path(["preset name"]).child("input"),
+        .PresetRename { ix } => settings_content_path(["preset $ix", "rename"]).child("input"),
+        .OwnInput => settings_content_path(["own rule"]).child("input"),
+        .OwnEdit => settings_content_path(["own edit"]).child("input"),
+        .PopHex => ui.key("settings").child("color cover").child("color box").child("at").child("hex").child("at").child("input"),
+        .ReportTitle => settings_content_path(["report title"]).child("input"),
+        .ReportWords => settings_content_path(["report words"]).child("input"),
+        .Recorder => settings_content_path(["recorder"]).child("sense"),
+        _ => ui.Id.none(),
+    }
+}
+
+priv fn update_popover_pictures(mut s: State, h: f64) {
+    s.settings.field_side = !s.settings.field_side
+    s.settings.pictures.offer(popover_field_name(s.settings.field_side), popover_field_picture(h))
+}
+
+priv fn update_popover_load(mut s: State, role: u64, well: bool) {
+    let color = appearance_rgba(s, role)
+    let hsv = to_hsv(color)
+    let before = appearance_chosen(appearance_paint(s), role)
+    let opacity = s.shared.settings.look.opacity
+    s.settings.popover = .Some(SettingsPopover { role, h: hsv.h, s: hsv.s, v: hsv.v, a: color.a, before, before_opacity: opacity, well })
+    s.settings.hex.set(hex(color))
+    update_popover_pictures(mut s, hsv.h)
+    s.settings.hue_side = !s.settings.hue_side
+    s.settings.pictures.offer(popover_hue_name(s.settings.hue_side), popover_hue_picture())
+}
+
+priv fn update_popover_open(mut s: State, role: u64, well: bool) {
+    update_popover_load(mut s, role, well)
+    s.settings.focus = .Some(.PopField)
+}
+
+priv fn update_popover_close(mut s: State) {
+    let .Some(p) = s.settings.popover.clone() else { return }
+    s.settings.popover = .None
+    s.settings.focus = .Some(if p.well { Act.Well { second: p.role == 8 } } else { Act.ColorButton { role: p.role } })
+}
+
+priv fn update_popover_paint(mut s: State, p: SettingsPopover, write_hex: bool) {
+    let alpha = if p.role == 4 || p.role == 6 { p.a } else { 1.0 }
+    let color = from_hsv(Hsv { h: p.h, s: p.s, v: p.v, a: alpha })
+    appearance_set(mut s.shared.settings.look, appearance_dark(s), p.role, .Some(hex(color)))
+    let next = p.clone()
+    if write_hex {
+        s.settings.hex.set(hex(color))
+        next.bad_hex = false
+    }
+    s.settings.popover = .Some(next)
+    s.shared.repaint()
+}
+
+priv fn update_popover_take(mut s: State, color: Rgba, write_hex: bool) {
+    let .Some(p) = s.settings.popover.clone() else { return }
+    let hsv = to_hsv(color)
+    let turned = hsv.h != p.h
+    p.h = hsv.h
+    p.s = hsv.s
+    p.v = hsv.v
+    p.a = color.a
+    p.bad_hex = false
+    update_popover_paint(mut s, p, write_hex)
+    if turned { update_popover_pictures(mut s, hsv.h) }
+}
+
+priv fn update_popover_drag(mut s: State, act: Act, rx: f64, ry: f64, phase: SettingsDrag) {
+    let .Some(p) = s.settings.popover.clone() else { return }
+    if phase == .Start {
+        update_remember(mut s)
+        s.settings.focus = .Some(act)
+        s.settings.ring = false
+    }
+    match act {
+        .PopField => {
+            p.s = rx
+            p.v = 1.0 - ry
+            update_popover_paint(mut s, p, true)
+        },
+        .PopHue => {
+            p.h = std.f64.min(rx * 360.0, 359.9)
+            let h = p.h
+            update_popover_paint(mut s, p, true)
+            update_popover_pictures(mut s, h)
+        },
+        .PopAlpha => {
+            if popover_alpha_is_opacity(p.role) {
+                s.shared.settings.look.opacity = std.f64.round(theme_opacity_from(rx) * 100.0) / 100.0
+                s.shared.repaint()
+            } else {
+                p.a = std.f64.round(rx * 100.0) / 100.0
+                update_popover_paint(mut s, p, true)
+            }
+        },
+        _ => {},
+    }
+    if phase == .End { s.shared.keep_settings() }
+}
+
+priv fn update_size_value(rx: f64) -> f64 { std.f64.round(theme_scale_from(rx) * 20.0) / 20.0 }
+
+priv fn update_slider_drag(mut s: State, which: SettingsSlider, rx: f64, phase: SettingsDrag) {
+    if phase == .Start {
+        update_remember(mut s)
+        s.settings.focus = .Some(Act.Slide { which })
+        s.settings.ring = false
+    }
+    match which {
+        .Size => {
+            s.settings.size_drag = .Some(update_size_value(rx))
+            if phase == .End {
+                s.shared.settings.look.scale = update_size_value(rx)
+                s.settings.size_drag = .None
+            }
+        },
+        .Opacity => {
+            s.shared.settings.look.opacity = std.f64.round(theme_opacity_from(rx) * 100.0) / 100.0
+            s.shared.repaint()
+        },
+        .Radius => {
+            s.shared.settings.look.radius = std.f64.round(theme_radius_from(rx))
+            s.shared.repaint()
+        },
+    }
+    if phase == .End { s.shared.keep_settings() }
+}
+
+priv fn update_slider_step(mut s: State, which: SettingsSlider, steps: i64, big: bool) {
+    let by = steps.to_f64()
+    update_remember(mut s)
+    match which {
+        .Size => {
+            let step: f64 = if big { 0.1 } else { 0.05 }
+            let next = std.f64.clamp(s.shared.settings.look.scale + by * step, THEME_SCALE_MIN, THEME_SCALE_MAX)
+            s.shared.settings.look.scale = std.f64.round(next * 100.0) / 100.0
+        },
+        .Opacity => {
+            let step: f64 = if big { 0.05 } else { 0.01 }
+            let next = std.f64.clamp(s.shared.settings.look.opacity + by * step, THEME_OPACITY_MIN, 1.0)
+            s.shared.settings.look.opacity = std.f64.round(next * 100.0) / 100.0
+        },
+        .Radius => {
+            let step: f64 = if big { 5.0 } else { 1.0 }
+            s.shared.settings.look.radius = std.f64.clamp(s.shared.settings.look.radius + by * step, 0.0, THEME_RADIUS_MAX)
+        },
+    }
+    s.shared.keep_settings()
+}
+
+priv fn update_segment(mut s: State, which: SettingsSeg, ix: u64) {
+    match which {
+        .Theme => {
+            update_remember(mut s)
+            s.shared.settings.look.theme = match ix {
+                0 => .Auto,
+                1 => .Dark,
+                _ => .Light,
+            }
+            s.settings.edit_dark = .None
+            s.shared.keep_settings()
+        },
+        .EditTheme => s.settings.edit_dark = .Some(ix == 0),
+        .Direction => {
+            update_remember(mut s)
+            let vertical = ix == 0
+            if appearance_dark(s) { s.shared.settings.look.dark.gradient_vertical = vertical } else { s.shared.settings.look.light.gradient_vertical = vertical }
+            s.shared.keep_settings()
+        },
+    }
+}
+
+priv fn update_gradient(mut s: State) {
+    update_remember(mut s)
+    let on = !appearance_paint(s).gradient
+    if appearance_dark(s) { s.shared.settings.look.dark.gradient = on } else { s.shared.settings.look.light.gradient = on }
+    update_animate(mut s, .Gradient)
+    s.shared.keep_settings()
+}
+
+priv fn update_swap(mut s: State) {
+    update_remember(mut s)
+    let first = hex(appearance_rgba(s, 0))
+    let second = hex(appearance_rgba(s, 8))
+    let dark = appearance_dark(s)
+    appearance_set(mut s.shared.settings.look, dark, 0, .Some(second))
+    appearance_set(mut s.shared.settings.look, dark, 8, .Some(first))
+    s.shared.keep_settings()
+}
+
+priv fn update_fix(mut s: State) {
+    let note = appearance_contrast(s)
+    let dark = appearance_dark(s)
+    update_remember(mut s)
+    match note.remedy {
+        .Nothing => {},
+        .Opacity { percent } => s.shared.settings.look.opacity = percent.to_f64() / 100.0,
+        .Shade => {
+            for pair in weak_pairs(appearance_roles(s)) {
+                for role in 0..8u64 {
+                    if appearance_role_key(role) == pair.role {
+                        appearance_set(mut s.shared.settings.look, dark, role, .Some(hex(pair.nearest)))
+                    }
+                }
+            }
+        },
+        .SecondColor => {
+            let first = appearance_rgba(s, 0)
+            let second = appearance_rgba(s, 8)
+            for step in 1..11u64 {
+                let part = step.to_f64() / 10.0
+                let mixed = Rgba { r: second.r + (first.r - second.r) * part, g: second.g + (first.g - second.g) * part, b: second.b + (first.b - second.b) * part, a: second.a }
+                appearance_set(mut s.shared.settings.look, dark, 8, .Some(hex(mixed)))
+                let still = false
+                for pair in weak_pairs(appearance_roles(s)) {
+                    if !pair.readable && pair.role.starts_with("text") { still = true }
+                }
+                if !still { break }
+            }
+        },
+    }
+    s.shared.keep_settings()
+}
+
+priv fn update_pop_swatch(mut s: State, ix: u64) {
+    let .Some(text) = popover_swatch(s, ix) else { return }
+    let .Some(color) = parse_hex(text) else { return }
+    update_remember(mut s)
+    update_popover_take(mut s, color, true)
+    s.shared.keep_settings()
+}
+
+priv fn update_pop_save(mut s: State) {
+    let .Some(p) = s.settings.popover else { return }
+    let color = hex(appearance_rgba(s, p.role))
+    let swatches = s.shared.settings.look.swatches.clone()
+    if swatches.contains(color) || swatches.len() >= POPOVER_SWATCHES_MAX { return }
+    s.shared.settings.look.swatches.push(color)
+    s.shared.keep_settings()
+}
+
+priv fn update_pop_remove(mut s: State, ix: u64) {
+    let swatches = s.shared.settings.look.swatches.clone()
+    if ix >= swatches.len() { return }
+    let drop = swatches.len() - 1 - ix
+    let kept: Vec<str> = []
+    for i in 0..swatches.len() {
+        if i != drop { kept.push(swatches[i].clone()) }
+    }
+    s.shared.settings.look.swatches = kept
+    s.shared.keep_settings()
+}
+
+priv fn update_pop_before(mut s: State) {
+    let .Some(p) = s.settings.popover.clone() else { return }
+    update_remember(mut s)
+    s.shared.settings.look.opacity = p.before_opacity
+    appearance_set(mut s.shared.settings.look, appearance_dark(s), p.role, p.before.clone())
+    s.shared.keep_settings()
+    let color = appearance_rgba(s, p.role)
+    let hsv = to_hsv(color)
+    p.h = hsv.h
+    p.s = hsv.s
+    p.v = hsv.v
+    p.a = color.a
+    p.bad_hex = false
+    s.settings.hex.set(hex(color))
+    s.settings.popover = .Some(p)
+    update_popover_pictures(mut s, hsv.h)
+}
+
+priv fn update_hex_typed(mut s: State) {
+    let .Some(p) = s.settings.popover.clone() else { return }
+    let text = s.settings.hex.value.trim().clone()
+    match parse_hex(text) {
+        .Some(color) => {
+            if hex(color) != hex(appearance_rgba(s, p.role)) {
+                update_remember(mut s)
+                update_popover_take(mut s, color, false)
+                s.shared.keep_settings()
+            } else {
+                p.bad_hex = false
+                s.settings.popover = .Some(p)
+            }
+        },
+        .None => {
+            p.bad_hex = true
+            s.settings.popover = .Some(p)
+        },
+    }
+}
+
+priv fn update_go(mut s: State, page: SettingsPage, mut cmds: ui.Cmds<Msg>) {
+    if s.settings.page == page { return }
+    if s.settings.page == .Index { update_load_rules(mut s) }
+    update_reset_view(mut s)
+    s.settings.page = page
+    s.settings.focus = .Some(Act.Nav { page })
+    cmds.focus(ui.Id.none())
+    update_enter(mut s, page)
+}
+
+priv fn update_change_shortcut(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.settings.recording = true
+    s.settings.record_refused = false
+    s.settings.record_mods = ui.Mods {}
+    s.settings.focus = .Some(.Recorder)
+    cmds.focus(update_field_id(.Recorder))
+}
+
+priv fn update_recorded(mut s: State, key: str, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    if !s.settings.recording || key.is_empty() { return }
+    let mac = s.shared.platform is .MacOs
+    let want = Shortcut {
+        alt: mods.opt,
+        ctrl: if mac { mods.ctrl } else { mods.cmd },
+        shift: mods.shift,
+        cmd: if mac { mods.cmd } else { mods.ctrl },
+        key: key.clone(),
+    }
+    if !(want.alt || want.ctrl || want.cmd) {
+        s.settings.record_refused = true
+        return
+    }
+    let previous = s.shared.settings.shortcut.clone()
+    s.settings.recording = false
+    s.settings.record_refused = false
+    s.settings.key_failed = ""
+    s.settings.focus = .Some(.ShortcutChange)
+    cmds.focus(ui.Id.none())
+    s.shared.settings.shortcut = want.clone()
+    s.shared.keep_settings()
+    if s.shared.platform is .Linux && shortcut_is_alt_space(previous) && !shortcut_is_alt_space(want) && s.settings.took_key {
+        s.settings.took_key = false
+        s.shared.ask(Ask.GiveKeyBack)
+    }
+    s.shared.wish(Wish.Bind { want })
+}
+
+priv fn update_login(mut s: State) {
+    let on = !s.shared.settings.start_at_login
+    update_animate(mut s, .Login)
+    s.settings.login_failed = ""
+    s.shared.ask(Ask.Login { on })
+}
+
+priv fn update_licenses(mut s: State) {
+    let path = about_licenses_folder(s.shared.places)
+    let entry = Entry { kind: .Folder, id: path.clone(), name: "blood-type", detail: "", path: path.clone(), icon: "", words: "" }
+    s.shared.ask(Ask.Open { entry, verb: .Open, startup: .None, query: "" })
+}
+
+priv fn update_reveal(mut s: State, path: str) {
+    let entry = Entry { kind: .File, id: path.clone(), name: "", detail: "", path: path.clone(), icon: "", words: "" }
+    s.shared.ask(Ask.Alternate { entry, act: .Reveal })
+}
+
+priv fn update_toggle_group_open(mut s: State, g: u64) {
+    if !s.settings.open_groups.contains(g) {
+        s.settings.open_groups.push(g)
+        return
+    }
+    let kept: Vec<u64> = []
+    for one in s.settings.open_groups {
+        if one != g { kept.push(one) }
+    }
+    s.settings.open_groups = kept
+}
+
+priv fn update_act(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
+    if act != .ConfirmYes && act != .ConfirmNo { s.settings.confirm = .None }
+    match act {
+        .Nothing | .PopBody | .PopField | .PopHue | .PopAlpha | .Slide { .. } => {},
+        .Nav { page } => update_go(mut s, page, mut cmds),
+        .OpenPanel => panel_open(mut s),
+        .ContrastFix => update_fix(mut s),
+        .Segment { which, ix } => update_segment(mut s, which, ix),
+        .Tile { ix } => {
+            update_remember(mut s)
+            s.shared.settings.look.opening = appearance_opening_of(ix)
+            s.shared.keep_settings()
+        },
+        .ColorButton { role } => update_popover_open(mut s, role, false),
+        .ColorReset { role } => {
+            update_remember(mut s)
+            let _ = reset_role(mut s.shared.settings.look, appearance_dark(s), appearance_role_key(role))
+            s.shared.keep_settings()
+            s.settings.focus = .Some(Act.ColorButton { role })
+        },
+        .ResetColors => {
+            update_remember(mut s)
+            reset_colors(mut s.shared.settings.look, appearance_dark(s))
+            s.shared.keep_settings()
+        },
+        .Gradient => update_gradient(mut s),
+        .Well { second } => update_popover_open(mut s, if second { 8 } else { 0 }, true),
+        .Swap => update_swap(mut s),
+        .Preset { ix } => {
+            if s.settings.rename != .Some(ix) {
+                update_remember(mut s)
+                if use_preset(mut s.shared.settings.look, appearance_preset_name(s, ix), s.shared.system_dark) {
+                    s.settings.edit_dark = .None
+                    s.shared.keep_settings()
+                } else {
+                    update_drop_last(mut s)
+                }
+            }
+        },
+        .PresetDelete { ix } => update_confirm(mut s, .PresetDelete { ix }, mut cmds),
+        .PresetRename { ix } => update_rename_start(mut s, ix, mut cmds),
+        .PresetName => cmds.focus(update_field_id(.PresetName)),
+        .PresetSave => update_preset_press(mut s, mut cmds),
+        .Undo => update_undo(mut s),
+        .ResetAll => update_confirm(mut s, .ResetAll, mut cmds),
+        .ConfirmYes => update_yes(mut s),
+        .ConfirmNo => s.settings.confirm = .None,
+        .Preview => {
+            s.shared.settings.show_preview = !s.shared.settings.show_preview
+            update_animate(mut s, .Preview)
+            s.shared.keep_settings()
+        },
+        .Learn => {
+            s.shared.settings.learn = !s.shared.settings.learn
+            update_animate(mut s, .Learn)
+            s.shared.keep_settings()
+        },
+        .Forget => if s.shared.learned > 0 { update_confirm(mut s, .Forget, mut cmds) },
+        .Pointer => {
+            s.shared.settings.pointer_follows = !s.shared.settings.pointer_follows
+            update_animate(mut s, .Pointer)
+            s.shared.keep_settings()
+        },
+        .Tone { tone } => {
+            s.shared.settings.skin_tone = tone.to_u8()
+            s.shared.keep_settings()
+            update_taste(mut s)
+        },
+        .ClearRecents => if !s.shared.settings.recent_emoji.is_empty() { update_confirm(mut s, .ClearRecents, mut cmds) },
+        .GroupOpen { group } => update_toggle_group_open(mut s, group),
+        .GroupSwitch { group } => update_group_switch(mut s, group, mut cmds),
+        .DriveSwitch { ix } => update_drive_switch(mut s, ix, mut cmds),
+        .GlobSwitch { group, ix } => {
+            let groups = catalog()
+            if group < groups.len() && ix < groups[group].globs.len() {
+                update_flip(mut s.shared.settings.rules.globs_off, groups[group].globs[ix].glob)
+                update_animate(mut s, act)
+                update_rules_changed(mut s, mut cmds)
+            }
+        },
+        .OwnInput => cmds.focus(update_field_id(.OwnInput)),
+        .OwnAdd => update_own_add(mut s, mut cmds),
+        .OwnRow { ix } => {
+            if ix < s.shared.settings.rules.own.len() {
+                s.settings.own_edit = .Some(ix)
+                s.settings.edit_field.set(s.shared.settings.rules.own[ix].glob)
+                s.settings.focus = .Some(.OwnEdit)
+                cmds.focus(update_field_id(.OwnEdit))
+            }
+        },
+        .OwnEdit => {},
+        .OwnSwitch { ix } => {
+            if ix < s.shared.settings.rules.own.len() {
+                s.shared.settings.rules.own[ix].on = !s.shared.settings.rules.own[ix].on
+                update_animate(mut s, act)
+                update_rules_changed(mut s, mut cmds)
+            }
+        },
+        .OwnRemove { ix } => update_own_remove(mut s, ix, mut cmds),
+        .OwnUndo => update_own_back(mut s, mut cmds),
+        .Apply => update_apply(mut s),
+        .Second => update_second(mut s),
+        .Changes => s.settings.changes_open = !s.settings.changes_open,
+        .ShortcutChange => update_change_shortcut(mut s, mut cmds),
+        .TakeOver => {
+            s.settings.key_failed = ""
+            let want = s.shared.settings.shortcut.clone()
+            s.shared.ask(Ask.TakeKey { want })
+        },
+        .Recorder => cmds.focus(update_field_id(.Recorder)),
+        .Login => update_login(mut s),
+        .ShowSettings => update_reveal(mut s, about_settings_file(s.shared.places)),
+        .ShowChoices => update_reveal(mut s, about_choices_file(s.shared.places)),
+        .Licenses => update_licenses(mut s),
+        .PopBefore => update_pop_before(mut s),
+        .PopHex => cmds.focus(update_field_id(.PopHex)),
+        .PopSave => update_pop_save(mut s),
+        .PopSwatch { ix } => update_pop_swatch(mut s, ix),
+        .PopClose => update_popover_close(mut s),
+        .UpdateCheck => release_check(mut s, true),
+        .UpdateAuto => if s.release.allowed {
+            s.shared.settings.check_updates = !s.shared.settings.check_updates
+            update_animate(mut s, .UpdateAuto)
+            s.shared.keep_settings()
+        },
+        .UpdateShow => release_show(mut s),
+        .UpdatePage => release_open_page(mut s),
+        .UpdateInstall => release_begin(mut s),
+        .UpdateLater => release_later(mut s, s.wall_s),
+        .UpdateSkip => release_skip(mut s),
+        .UpdateStop => s.shared.wish(.StopRelease),
+        .ReportKind { ix } => s.settings.report_kind = ix,
+        .ReportTitle => cmds.focus(update_field_id(.ReportTitle)),
+        .ReportWords => cmds.focus(update_field_id(.ReportWords)),
+        .ReportAttach => {
+            s.settings.report_attach = !s.settings.report_attach
+            update_animate(mut s, .ReportAttach)
+        },
+        .ReportSend => update_report(mut s),
+    }
+}
+
+priv fn update_report(mut s: State) {
+    if s.settings.report_sending { return }
+    let why = report_problem(s.settings.report_title.value, s.settings.report_words.value)
+    s.settings.report_note = why.clone()
+    s.settings.report_failed = !why.is_empty()
+    if s.settings.report_failed { return }
+    s.settings.report_sending = true
+    let report = report_made(s)
+    s.shared.ask(Ask.SendReport { report })
+}
+
+priv fn update_stop_of(act: Act) -> Act {
+    match act {
+        .ReportKind { .. } => Act.ReportKind { ix: 0 },
+        .Segment { which, .. } => Act.Segment { which, ix: 0 },
+        _ => act,
+    }
+}
+
+priv fn update_is_field(act: Act) -> bool {
+    match act {
+        .PresetName | .PresetRename { .. } | .OwnInput | .OwnEdit | .PopHex | .ReportTitle | .ReportWords => true,
+        _ => false,
+    }
+}
+
+priv fn update_reveal_focus(mut s: State, act: Act) {
+    let span = match s.settings.page {
+        .Appearance => appearance_span(s, act),
+        .Index => index_span(s, act),
+        _ => Option<(f32, f32)>.None,
+    }
+    let .Some(range) = span else { return }
+    let height = SETTINGS_VIEW_TALL - settings_view_top(s.settings.page)
+    let scroll = s.settings.scroll
+    if range.0 - 8.0 < scroll {
+        scroll = range.0 - 8.0
+    } else if range.1 + 8.0 > scroll + height {
+        scroll = range.1 + 8.0 - height
+    }
+    s.settings.scroll = std.f32.clamp(scroll, 0.0, settings_scroll_most(s))
+}
+
+priv fn update_focus_on(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
+    s.settings.focus = .Some(act)
+    s.settings.ring = true
+    if s.settings.popover is .None { update_reveal_focus(mut s, act) }
+    if update_is_field(act) { cmds.focus(update_field_id(act)) } else { cmds.focus(ui.Id.none()) }
+}
+
+priv fn update_focus(mut s: State, back: bool, mut cmds: ui.Cmds<Msg>) {
+    let stops = settings_stops(s)
+    if stops.is_empty() { return }
+    let at: Option<u64> = .None
+    if s.settings.focus is .Some(focus) {
+        let wanted = update_stop_of(focus)
+        for i in 0..stops.len() {
+            if stops[i] == wanted { at = .Some(i) }
+        }
+    }
+    let count = stops.len()
+    let next = match at {
+        .Some(i) => {
+            if s.settings.popover is .Some(_) && ((back && i == 0) || (!back && i + 1 == count)) {
+                update_popover_close(mut s)
+                s.settings.ring = true
+                cmds.focus(ui.Id.none())
+                return
+            }
+            if back { (i + count - 1) % count } else { (i + 1) % count }
+        },
+        .None => if back { count - 1 } else { 0 },
+    }
+    update_focus_on(mut s, stops[next], mut cmds)
+}
+
+priv fn update_bounded(ix: u64, by: i64, count: u64) -> u64 {
+    std.num.clamp(ix.to_i64() + by, 0, count.to_i64() - 1).to_u64()
+}
+
+priv fn update_arrow(mut s: State, dx: i64, dy: i64, big: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(focus) = s.settings.focus else { return }
+    s.settings.ring = true
+    match focus {
+        .Nav { page } => {
+            if dy != 0 {
+                let at: u64 = 0
+                for ix in 0..SETTINGS_PAGES {
+                    if settings_page_of(ix) == page { at = ix }
+                }
+                update_go(mut s, settings_page_of(update_bounded(at, dy, SETTINGS_PAGES)), mut cmds)
+            }
+        },
+        .Segment { which, .. } => {
+            if dx != 0 {
+                let count: u64 = if which == .Theme { 3 } else { 2 }
+                let now: u64 = match which {
+                    .Theme => match s.shared.settings.look.theme {
+                        .Auto => 0,
+                        .Dark => 1,
+                        .Light => 2,
+                    },
+                    .EditTheme => if appearance_dark(s) { 0 } else { 1 },
+                    .Direction => if appearance_paint(s).gradient_vertical { 0 } else { 1 },
+                }
+                let next = update_bounded(now, dx, count)
+                if next != now { update_segment(mut s, which, next) }
+            }
+        },
+        .Slide { which } => update_slider_step(mut s, which, if dx != 0 { dx } else { -dy }, big),
+        .Tile { ix } => {
+            let next = update_bounded(ix, dx + dy * 4, 8)
+            update_focus_on(mut s, .Tile { ix: next }, mut cmds)
+            update_act(mut s, .Tile { ix: next }, mut cmds)
+        },
+        .ReportKind { .. } => {
+            let next = update_bounded(s.settings.report_kind, dx, 3)
+            update_act(mut s, .ReportKind { ix: next }, mut cmds)
+        },
+        .Tone { tone } => {
+            let next = update_bounded(tone, dx, 6)
+            update_focus_on(mut s, .Tone { tone: next }, mut cmds)
+            update_act(mut s, .Tone { tone: next }, mut cmds)
+        },
+        .ColorButton { role } => update_focus_on(mut s, .ColorButton { role: update_bounded(role, dx + dy * 2, 8) }, mut cmds),
+        .Preset { ix } => update_focus_on(mut s, .Preset { ix: update_bounded(ix, dx + dy * 4, s.shared.settings.look.presets.len() + 2) }, mut cmds),
+        .PopSwatch { ix } => {
+            let saved = std.num.min(s.shared.settings.look.swatches.len(), POPOVER_SWATCHES_MAX)
+            if saved > 0 { update_focus_on(mut s, .PopSwatch { ix: update_bounded(ix, dx + dy * 8, saved) }, mut cmds) }
+        },
+        .PopField | .PopHue | .PopAlpha => {
+            let .Some(p) = s.settings.popover.clone() else { return }
+            let step: f64 = if big { 0.1 } else { 0.01 }
+            update_remember(mut s)
+            if focus == .PopField {
+                p.s = std.f64.clamp(p.s + dx.to_f64() * step, 0.0, 1.0)
+                p.v = std.f64.clamp(p.v - dy.to_f64() * step, 0.0, 1.0)
+                update_popover_paint(mut s, p, true)
+            } else if focus == .PopHue {
+                let turn: f64 = if big { 10.0 } else { 1.0 }
+                p.h = std.f64.clamp(p.h + (dx - dy).to_f64() * turn, 0.0, 359.9)
+                let h = p.h
+                update_popover_paint(mut s, p, true)
+                update_popover_pictures(mut s, h)
+            } else if popover_alpha_is_opacity(p.role) {
+                let next = std.f64.clamp(s.shared.settings.look.opacity + (dx - dy).to_f64() * step, THEME_OPACITY_MIN, 1.0)
+                s.shared.settings.look.opacity = std.f64.round(next * 100.0) / 100.0
+            } else {
+                p.a = std.f64.round(std.f64.clamp(p.a + (dx - dy).to_f64() * step, 0.0, 1.0) * 100.0) / 100.0
+                update_popover_paint(mut s, p, true)
+            }
+            s.shared.keep_settings()
+        },
+        _ => {},
+    }
+}
+
+priv fn update_edge(mut s: State, last: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(focus) = s.settings.focus else { return }
+    match focus {
+        .Nav { .. } => update_go(mut s, if last { SettingsPage.About } else { SettingsPage.Appearance }, mut cmds),
+        .Slide { which } => update_slider_step(mut s, which, if last { 100 } else { -100 }, false),
+        _ => {},
+    }
+}
+
+priv fn update_activate(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(focus) = s.settings.focus else { return }
+    match focus {
+        .PresetName => update_preset_press(mut s, mut cmds),
+        .PresetRename { .. } => update_rename_commit(mut s, mut cmds),
+        .OwnInput => update_own_add(mut s, mut cmds),
+        .OwnEdit => update_own_commit(mut s, mut cmds),
+        .PopHex => update_hex_typed(mut s),
+        .ReportTitle => update_focus_on(mut s, .ReportWords, mut cmds),
+        .ReportWords => update_focus_on(mut s, .ReportSend, mut cmds),
+        .ReportKind { .. } => {},
+        .Segment { .. } => {},
+        _ => {
+            update_act(mut s, focus, mut cmds)
+            if s.settings.ring && s.settings.popover is .Some(_) && focus is .ColorButton { .. } { cmds.focus(ui.Id.none()) }
+        },
+    }
+}
+
+priv fn update_escape(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.settings.tip = .None
+    if s.release.dialog {
+        if !release_is_working(s) { release_later(mut s, s.wall_s) }
+    } else if s.settings.popover is .Some(_) {
+        update_popover_close(mut s)
+        cmds.focus(ui.Id.none())
+    } else if s.settings.rename is .Some(ix) {
+        s.settings.rename = .None
+        s.settings.focus = .Some(Act.Preset { ix })
+        cmds.focus(ui.Id.none())
+    } else if s.settings.own_edit is .Some(ix) {
+        s.settings.own_edit = .None
+        s.settings.focus = .Some(Act.OwnRow { ix })
+        cmds.focus(ui.Id.none())
+    } else if s.settings.confirm is .Some(_) {
+        s.settings.confirm = .None
+    } else if s.settings.recording {
+        s.settings.recording = false
+        s.settings.focus = .Some(.ShortcutChange)
+        cmds.focus(ui.Id.none())
+    } else {
+        settings_close(mut s)
+    }
+}
+
+priv fn update_delete(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(focus) = s.settings.focus else { return }
+    match focus {
+        .Preset { ix } => if ix >= 2 { update_confirm(mut s, .PresetDelete { ix }, mut cmds) },
+        .OwnRow { ix } | .OwnSwitch { ix } | .OwnRemove { ix } => update_own_remove(mut s, ix, mut cmds),
+        .PopSwatch { ix } => update_pop_remove(mut s, ix),
+        _ => {},
+    }
+}
+
+priv fn update_typed(mut s: State, act: Act, change: ui.FieldChange, mut cmds: ui.Cmds<Msg>) {
+    match act {
+        .PresetName => {
+            let _ = s.settings.preset_name.apply_change(change)
+            s.settings.confirm = .None
+        },
+        .PresetRename { .. } => {
+            let _ = s.settings.rename_field.apply_change(change)
+        },
+        .OwnInput => {
+            let before = s.settings.own_field.value.clone()
+            let _ = s.settings.own_field.apply_change(change)
+            if s.settings.own_field.value != before { update_own_typed(mut s, mut cmds) }
+        },
+        .OwnEdit => {
+            let _ = s.settings.edit_field.apply_change(change)
+        },
+        .ReportTitle => {
+            let _ = s.settings.report_title.apply_change(change)
+            s.settings.report_note = ""
+        },
+        .ReportWords => {
+            let _ = s.settings.report_words.apply_change(change)
+            s.settings.report_note = ""
+        },
+        .PopHex => {
+            let before = s.settings.hex.value.clone()
+            let _ = s.settings.hex.apply_change(change)
+            if s.settings.hex.value != before { update_hex_typed(mut s) }
+        },
+        _ => {},
+    }
+}
+
+pub fn settings_update(mut s: blood_type.State, move msg: blood_type.SettingsMsg, mut cmds: ui.Cmds<blood_type.Msg>) {
+    match move msg {
+        .Go { page } => if !s.release.dialog { update_go(mut s, page, mut cmds) },
+        .Press { act } => {
+            s.settings.ring = false
+            s.settings.tip = .None
+            if act != .PopClose && act != .PopBody && act != .ConfirmYes && act != .ConfirmNo { s.settings.focus = .Some(update_stop_of(act)) }
+            update_act(mut s, act, mut cmds)
+        },
+        .Drag { act, rx, ry, phase } => {
+            match act {
+                .Slide { which } => update_slider_drag(mut s, which, rx.to_f64(), phase),
+                .PopField | .PopHue | .PopAlpha => update_popover_drag(mut s, act, rx.to_f64(), ry.to_f64(), phase),
+                _ => {},
+            }
+        },
+        .Focus { back } => update_focus(mut s, back, mut cmds),
+        .Activate => update_activate(mut s, mut cmds),
+        .Arrow { dx, dy, big } => update_arrow(mut s, dx, dy, big, mut cmds),
+        .Edge { last } => update_edge(mut s, last, mut cmds),
+        .Escape => update_escape(mut s, mut cmds),
+        .CloseWindow => settings_close(mut s),
+        .UndoKey => update_undo(mut s),
+        .Delete => update_delete(mut s, mut cmds),
+        .Rename => {
+            if s.settings.focus is .Some(focus) && focus is .Preset { .. } {
+                match focus {
+                    .Preset { ix } => update_rename_start(mut s, ix, mut cmds),
+                    _ => {},
+                }
+            }
+        },
+        .Hex { ch } => {
+            if s.settings.focus is .Some(focus) {
+                match focus {
+                    .ColorButton { role } => {
+                        update_popover_open(mut s, role, false)
+                        s.settings.hex.set(if ch == "#" { "#" } else { "#$ch" })
+                        s.settings.focus = .Some(.PopHex)
+                        cmds.focus(update_field_id(.PopHex))
+                    },
+                    _ => {},
+                }
+            }
+        },
+        .Typed { act, change } => update_typed(mut s, act, change, mut cmds),
+        .FieldFocus { act, on } => {
+            if on {
+                s.settings.focus = .Some(act)
+            } else if act == .OwnEdit {
+                update_own_commit(mut s, mut cmds)
+            }
+        },
+        .Wheel { dy } => {
+            let next = s.settings.scroll + dy / s.shared.settings_scale().to_f32()
+            s.settings.scroll = std.f32.clamp(next, 0.0, settings_scroll_most(s))
+            s.settings.tip = .None
+        },
+        .Expire { stamp } => {
+            if stamp == s.settings.stamp || stamp == s.settings.removed_stamp {
+                if stamp == s.settings.removed_stamp { s.settings.removed = .None }
+                if stamp == s.settings.stamp { s.settings.confirm = .None }
+            }
+        },
+        .RulesSettled { stamp } => if stamp == s.settings.rules_stamp { update_load_rules(mut s) },
+        .GlobDue { stamp } => {
+            if stamp == s.settings.glob_stamp {
+                s.settings.glob_serial += 1
+                let glob = s.settings.own_field.value.trim().clone()
+                s.settings.glob_of = glob.clone()
+                let serial = s.settings.glob_serial
+                s.shared.ask(Ask.TryGlob { glob, serial })
+                cmds.after(std.time.millis(UPDATE_SLOW_MS.to_i64()), settings_msg(SettingsMsg.GlobSlow { stamp }))
+            }
+        },
+        .GlobSlow { stamp } => if stamp == s.settings.glob_stamp { s.settings.glob_slow = true },
+        .Hover { tip, at } => {
+            let same = match s.settings.tip {
+                .Some(current) => current.text == tip,
+                .None => false,
+            }
+            if !same {
+                let stamp = update_stamp(mut s)
+                s.settings.tip = .Some(SettingsTip { text: tip.clone(), at, stamp })
+                cmds.after(std.time.millis(UPDATE_TIP_MS.to_i64()), settings_msg(SettingsMsg.TipDue { stamp }))
+            }
+        },
+        .Leave { tip } => {
+            if s.settings.tip is .Some(current) && current.text == tip { s.settings.tip = .None }
+        },
+        .TipDue { stamp } => {
+            if s.settings.tip is .Some(current) && current.stamp == stamp {
+                let next = current.clone()
+                next.shown = true
+                s.settings.tip = .Some(next)
+            }
+        },
+        .Recorded { key, mods } => update_recorded(mut s, key, mods, mut cmds),
+        .RecordHeld { mods } => s.settings.record_mods = mods,
+        .RecordCancel => {
+            s.settings.recording = false
+            s.settings.record_refused = false
+            s.settings.focus = .Some(.ShortcutChange)
+            cmds.focus(ui.Id.none())
+        },
+    }
+}
+
+pub fn settings_hear(mut s: blood_type.State, answer: blood_type.Answer) {
+    release_hear(mut s, answer)
+    match answer {
+        .ReportOpened { paste } => {
+            s.settings.report_sending = false
+            s.settings.report_failed = false
+            s.settings.report_title.set("")
+            s.settings.report_words.set("")
+            s.settings.report_note = if paste is .Some(_) { "Saved on this computer and opened in your browser. The text was too long for the link, so it was copied: paste it into the page." } else { "Saved on this computer and opened in your browser. Send it there." }
+        },
+        .ReportFailed { why } => {
+            s.settings.report_sending = false
+            s.settings.report_failed = true
+            s.settings.report_note = trouble_sentence(why)
+        },
+        .Iconed { id, picture, .. } => {
+            for tone in 0..6u64 {
+                let emoji = search_tone_emoji(tone)
+                if emoji == id {
+                    s.settings.pictures.offer(search_tone_picture(emoji), picture.clone())
+                    break
+                }
+            }
+        },
+        .Counted { serial, census, done } => {
+            if serial == s.settings.count_serial && s.settings.index_flow == .Counting {
+                s.settings.count_files = census.files
+                s.settings.count_kept = census.kept
+                s.settings.count_complete = census.complete
+                if done { s.settings.index_flow = .Counted }
+            }
+        },
+        .CountFailed { serial, why } => {
+            if serial == s.settings.count_serial && s.settings.index_flow == .Counting {
+                s.settings.index_reason = trouble_sentence(why)
+                s.settings.index_flow = .Failed
+            }
+        },
+        .IndexChanged { report } => {
+            if s.settings.index_flow == .Restoring {
+                s.settings.index_flow = .Restored
+            } else if s.settings.index_flow == .Applying {
+                s.settings.index_flow = if report.whole_home && !report.skips_git { .Applied } else { .Partly }
+            }
+        },
+        .IndexChangeFailed { why } => {
+            s.settings.index_reason = trouble_sentence(why)
+            s.settings.index_flow = .Failed
+        },
+        .NamesFailed { why } => s.settings.names_failed = trouble_sentence(why),
+        .NamesLoaded { .. } => s.settings.names_failed = "",
+        .GlobCounted { serial, files } => {
+            if serial == s.settings.glob_serial && s.settings.glob_of == s.settings.own_field.value.trim() { s.settings.glob_files = .Some(files) }
+        },
+        .LoginChanged { on } => {
+            s.settings.login_failed = ""
+            if s.shared.settings.start_at_login != on {
+                s.shared.settings.start_at_login = on
+                s.shared.keep_settings()
+            }
+        },
+        .LoginFailed { why, .. } => s.settings.login_failed = trouble_sentence(why),
+        .KeyMoved { taken } => {
+            s.settings.took_key = taken
+            s.settings.key_failed = ""
+        },
+        .KeyMoveFailed { why } => s.settings.key_failed = trouble_sentence(why),
+        .Saved => s.shared.unsaved = "",
+        .SaveFailed { why } => s.shared.unsaved = trouble_sentence(why),
+        _ => {},
+    }
+}

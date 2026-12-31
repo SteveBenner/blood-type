@@ -1,0 +1,148 @@
+namespace blood_type
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Glyph {
+    Search, Sliders, Folder, File, Text, Code, Picture, Page, App, Action, Emoji, Clipboard,
+    Enter, Close, ChevronDown, ChevronRight, Check, Plus, Reset, Warn, Swap, Working, TypeMark, Update, Flag,
+}
+
+priv fn icons_at(x: f32, y: f32, s: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * s, y * s) }
+
+priv fn icons_line(mut c: ui.canvas.Ctx, s: f32, pen: ui.canvas.StrokeStyle, x1: f32, y1: f32, x2: f32, y2: f32) {
+    c.line(icons_at(x1, y1, s), icons_at(x2, y2, s), pen)
+}
+
+priv fn icons_poly(mut c: ui.canvas.Ctx, s: f32, pen: ui.canvas.StrokeStyle, points: [f32]) {
+    let at: u64 = 0u64
+    while at + 3u64 < points.len {
+        icons_line(mut c, s, pen, points[at], points[at + 1u64], points[at + 2u64], points[at + 3u64])
+        at += 2u64
+    }
+}
+
+priv fn icons_arc(mut c: ui.canvas.Ctx, s: f32, pen: ui.canvas.StrokeStyle, x: f32, y: f32, r: f32, from: f32, to: f32) {
+    let turn = std.f32.PI / 180.0
+    c.arc(icons_at(x, y, s), r * s, from * turn, to * turn, pen)
+}
+
+priv fn icons_ring(mut c: ui.canvas.Ctx, s: f32, pen: ui.canvas.StrokeStyle, x: f32, y: f32, r: f32) {
+    icons_arc(mut c, s, pen, x, y, r, 0.0, 360.0)
+}
+
+priv fn icons_sheet(mut c: ui.canvas.Ctx, s: f32, pen: ui.canvas.StrokeStyle) {
+    icons_poly(mut c, s, pen, [3.5, 14.0, 3.5, 2.0, 9.5, 2.0, 12.5, 5.0, 12.5, 14.0, 3.5, 14.0])
+    icons_poly(mut c, s, pen, [9.5, 2.0, 9.5, 5.0, 12.5, 5.0])
+}
+
+priv fn icons_paint(mut c: ui.canvas.Ctx, glyph: Glyph, s: f32, pen: ui.canvas.StrokeStyle, turn: f32) {
+    match glyph {
+        .Update => {
+            icons_line(mut c, s, pen, 8.0, 2.5, 8.0, 10.0)
+            icons_poly(mut c, s, pen, [4.8, 6.8, 8.0, 10.0, 11.2, 6.8])
+            icons_line(mut c, s, pen, 3.0, 13.5, 13.0, 13.5)
+        },
+        .Flag => {
+            icons_line(mut c, s, pen, 3.5, 2.5, 3.5, 14.0)
+            icons_poly(mut c, s, pen, [3.5, 3.0, 12.5, 3.0, 10.5, 6.0, 12.5, 9.0, 3.5, 9.0])
+        },
+        .Search => {
+            icons_ring(mut c, s, pen, 7.0, 7.0, 4.5)
+            icons_line(mut c, s, pen, 10.3, 10.3, 13.5, 13.5)
+        },
+        .Sliders => {
+            icons_line(mut c, s, pen, 2.5, 5.0, 7.5, 5.0)
+            icons_line(mut c, s, pen, 11.5, 5.0, 13.5, 5.0)
+            icons_line(mut c, s, pen, 2.5, 11.0, 4.5, 11.0)
+            icons_line(mut c, s, pen, 8.5, 11.0, 13.5, 11.0)
+            icons_ring(mut c, s, pen, 9.5, 5.0, 2.0)
+            icons_ring(mut c, s, pen, 6.5, 11.0, 2.0)
+        },
+        .Folder => icons_poly(mut c, s, pen, [2.0, 12.5, 2.0, 3.5, 6.0, 3.5, 7.5, 5.5, 14.0, 5.5, 14.0, 12.5, 2.0, 12.5]),
+        .File => icons_sheet(mut c, s, pen),
+        .Text => {
+            icons_sheet(mut c, s, pen)
+            icons_line(mut c, s, pen, 6.0, 8.5, 10.0, 8.5)
+            icons_line(mut c, s, pen, 6.0, 11.0, 10.0, 11.0)
+        },
+        .Code => {
+            icons_poly(mut c, s, pen, [5.0, 4.5, 1.5, 8.0, 5.0, 11.5])
+            icons_poly(mut c, s, pen, [11.0, 4.5, 14.5, 8.0, 11.0, 11.5])
+            icons_line(mut c, s, pen, 9.0, 3.5, 7.0, 12.5)
+        },
+        .Picture => {
+            icons_poly(mut c, s, pen, [2.0, 3.0, 14.0, 3.0, 14.0, 13.0, 2.0, 13.0, 2.0, 3.0])
+            icons_poly(mut c, s, pen, [2.5, 12.0, 6.5, 8.5, 9.0, 10.5, 11.0, 8.5, 13.5, 11.0])
+            icons_ring(mut c, s, pen, 5.5, 6.0, 1.0)
+        },
+        .Page => {
+            icons_sheet(mut c, s, pen)
+            icons_poly(mut c, s, pen, [6.0, 8.0, 10.0, 8.0, 10.0, 11.5, 6.0, 11.5, 6.0, 8.0])
+        },
+        .App => {
+            icons_poly(mut c, s, pen, [2.5, 2.5, 13.5, 2.5, 13.5, 13.5, 2.5, 13.5, 2.5, 2.5])
+            icons_line(mut c, s, pen, 2.5, 5.5, 13.5, 5.5)
+        },
+        .Action => {
+            icons_poly(mut c, s, pen, [3.5, 4.0, 7.5, 8.0, 3.5, 12.0])
+            icons_line(mut c, s, pen, 8.5, 12.0, 13.0, 12.0)
+        },
+        .Emoji => {
+            icons_ring(mut c, s, pen, 8.0, 8.0, 6.0)
+            icons_arc(mut c, s, pen, 8.0, 8.0, 3.2, 25.0, 155.0)
+            icons_line(mut c, s, pen, 5.9, 6.0, 5.9, 6.4)
+            icons_line(mut c, s, pen, 10.1, 6.0, 10.1, 6.4)
+        },
+        .Clipboard => {
+            icons_poly(mut c, s, pen, [5.5, 3.5, 3.5, 3.5, 3.5, 14.0, 12.5, 14.0, 12.5, 3.5, 10.5, 3.5])
+            icons_poly(mut c, s, pen, [5.5, 2.0, 10.5, 2.0, 10.5, 5.0, 5.5, 5.0, 5.5, 2.0])
+        },
+        .Enter => {
+            icons_poly(mut c, s, pen, [13.0, 3.5, 13.0, 9.0, 3.5, 9.0])
+            icons_poly(mut c, s, pen, [6.5, 6.0, 3.5, 9.0, 6.5, 12.0])
+        },
+        .Close => {
+            icons_line(mut c, s, pen, 4.5, 4.5, 11.5, 11.5)
+            icons_line(mut c, s, pen, 11.5, 4.5, 4.5, 11.5)
+        },
+        .ChevronDown => icons_poly(mut c, s, pen, [4.5, 6.5, 8.0, 10.0, 11.5, 6.5]),
+        .ChevronRight => icons_poly(mut c, s, pen, [6.5, 4.5, 10.0, 8.0, 6.5, 11.5]),
+        .Check => icons_poly(mut c, s, pen, [3.5, 8.5, 6.5, 11.5, 12.5, 4.5]),
+        .Plus => {
+            icons_line(mut c, s, pen, 8.0, 3.5, 8.0, 12.5)
+            icons_line(mut c, s, pen, 3.5, 8.0, 12.5, 8.0)
+        },
+        .Reset => {
+            icons_poly(mut c, s, pen, [2.8, 2.6, 2.8, 5.8, 6.0, 5.8])
+            icons_arc(mut c, s, pen, 8.0, 8.0, 5.5, -156.0, 165.0)
+        },
+        .Warn => {
+            icons_poly(mut c, s, pen, [8.0, 2.5, 14.5, 13.5, 1.5, 13.5, 8.0, 2.5])
+            icons_line(mut c, s, pen, 8.0, 6.5, 8.0, 9.3)
+            icons_line(mut c, s, pen, 8.0, 11.4, 8.0, 11.5)
+        },
+        .Swap => {
+            icons_poly(mut c, s, pen, [10.5, 2.5, 13.5, 5.5, 10.5, 8.5])
+            icons_poly(mut c, s, pen, [5.5, 7.5, 2.5, 10.5, 5.5, 13.5])
+            icons_line(mut c, s, pen, 4.0, 5.5, 13.5, 5.5)
+            icons_line(mut c, s, pen, 2.5, 10.5, 12.0, 10.5)
+        },
+        .Working => icons_arc(mut c, s, pen, 8.0, 8.0, 5.5, turn - 90.0, turn + 180.0),
+        .TypeMark => {
+            icons_poly(mut c, s, pen, [2.22, 8.85, 4.9, 2.5, 7.58, 8.85])
+            icons_arc(mut c, s, pen, 4.9, 10.4, 3.1, -30.0, 210.0)
+            icons_line(mut c, s, pen, 10.0, 13.5, 14.5, 13.5)
+        },
+    }
+}
+
+pub fn Kit.glyph_turned(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, glyph: Glyph, size: f32, color: ui.Color, turn: f32) {
+    let design = size / k.scale
+    let stroke = if design <= 16.0 { 1.5 } else { std.f32.min(design * 1.5 / 16.0, 2.0) }
+    let pen = ui.canvas.StrokeStyle { width: k.u(stroke), ink: color, caps: ui.CAP_ROUND }
+    let s = size / 16.0
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c => icons_paint(mut c, glyph, s, pen, turn) }
+}
+
+pub fn Kit.glyph(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, glyph: Glyph, size: f32, color: ui.Color) {
+    k.glyph_turned(mut v, key, glyph, size, color, 0.0)
+}

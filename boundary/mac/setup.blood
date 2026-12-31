@@ -1,0 +1,60 @@
+namespace blood_type.mac
+
+const SETUP_TOOL_MS: u64 = 120_000
+const BUNDLE_ID: str = "io.github.SteveBenner.BloodType"
+
+pub layer blood_type.Setup.Mac(move env: std.sys.EnvMap): blood_type.Setup needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn allowed() -> bool { blood_type.setup_allowed(env) }
+
+    fn system() -> str { "macos-arm64" }
+
+    fn describe() -> Vec<blood_type.Fact> {
+        let said: Result<str, blood_type.Trouble> = try blood_type.setup_run(["/usr/bin/sw_vers", "-productVersion"], 5_000, "")
+        let version = match said {
+            .Ok(text) => text.trim().clone()
+            .Err(_) => ""
+        }
+        [blood_type.Fact { label: "System", value: "macOS $version" }]
+    }
+
+    fn stands() -> Option<str> {
+        let program: Result<str, blood_type.Trouble> = try blood_type.setup_program()
+        let .Ok(path) = program else { return .Some("BloodType cannot find its own program.") }
+        if path.contains("/AppTranslocation/") { return .Some("Move BloodType to another folder, such as Applications, and open it from there. Then it can update itself.") }
+        if blood_type.app_bundle_of(path) is .None { return .Some("This copy is not an app, so it does not replace itself.") }
+        .None
+    }
+
+    fn unpack(package: str, folder: str, version: str) -> str fails { blood_type.Trouble } {
+        let tree = "$folder/new"
+        blood_type.setup_clear(tree)?
+        let _ = blood_type.setup_run(["/usr/bin/ditto", "-x", "-k", package.clone(), tree.clone()], SETUP_TOOL_MS, "the download cannot be unpacked")?
+        let staged = "$tree/BloodType.app"
+        let _ = blood_type.setup_run(["/usr/bin/codesign", "--verify", "--strict", "--deep", staged.clone()], SETUP_TOOL_MS, "macOS found the new version damaged")?
+        let id = blood_type.setup_run([PLUTIL, "-extract", "CFBundleIdentifier", "raw", "-o", "-", "$staged/Contents/Info.plist"], SETUP_TOOL_MS, "the new version cannot be read")?
+        if id.trim() != BUNDLE_ID { fail .Refused { why: "the download is not BloodType" } }
+        blood_type.setup_answers("$staged/Contents/MacOS/blood-type", version)?
+        staged
+    }
+
+    fn install(staged: str, kept: str) fails { blood_type.Trouble } {
+        let .Some(own) = blood_type.app_bundle_of(blood_type.setup_program()?) else { fail .Unsupported { what: "replacing a copy that is not an app" } }
+        blood_type.setup_clear(kept)?
+        blood_type.setup_move(own, kept, "macOS did not let BloodType replace itself")?
+        let placed: Result<(), blood_type.Trouble> = try blood_type.setup_move(staged, own, "the new version could not be put in place")
+        if placed is .Err(why) {
+            blood_type.setup_move(kept, own, "the present version is now in $kept, because it could not be moved back")?
+            fail why.clone()
+        }
+    }
+
+    fn begin_again() fails { blood_type.Trouble } {
+        let said = blood_type.setup_program()?
+        let .Some(own) = blood_type.app_bundle_of(said) else { fail .Unsupported { what: "starting a copy that is not an app" } }
+        blood_type.setup_start(["$own/Contents/MacOS/blood-type", blood_type.TAKE_OVER_COMMAND], blood_type.setup_env(env))?
+    }
+
+    fn open_page(address: str) fails { blood_type.Trouble } {
+        let _ = blood_type.setup_run([OPEN, address.clone()], TOOL_TIMEOUT_MS, "no browser opened the page")?
+    }
+}

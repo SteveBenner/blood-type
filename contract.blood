@@ -1,0 +1,378 @@
+namespace blood_type
+
+pub const VERSION: str = "0.2.1"
+pub const PAGE_ROWS: u64 = 60
+pub const CHOICE_TERMINAL: str = "blood-type:terminal"
+pub const NAMES_CAP: u64 = 250_000
+pub const DRIVE_NAMES_CAP: u64 = 400_000
+pub const CHOICES_CAP: u64 = 2_000
+pub const PREVIEW_MEMORY_BYTES: u64 = 100_663_296
+pub const PREVIEW_DISK_BYTES: u64 = 268_435_456
+pub const PREVIEW_DECODE_MAX_BYTES: u64 = 67_108_864
+pub const PREVIEW_TEXT_MAX_BYTES: u64 = 262_144
+pub const PREVIEW_DRIVE_MAX_BYTES: u64 = 8_388_608
+
+@derive(std.Eq, std.Show)
+pub enum Trouble {
+    Missing { what: str }
+    Refused { why: str }
+    Broken { why: str }
+    TooLarge { bytes: u64 }
+    TimedOut { what: str }
+    Unsupported { what: str }
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Platform { Linux, MacOs, Windows }
+
+@derive(std.Eq, Copy, std.Show, std.Hash)
+pub enum Kind { App, Folder, File, Emoji, Action, Clip }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Verb { Open, Switch, Insert, Copy, Run }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Alternate { Reveal, CopyPath, CopyName, Trash }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Mode { All, Emoji, Path, Clip }
+
+@derive(std.Eq, std.Show)
+pub struct Entry {
+    kind: Kind
+    id: str
+    name: str
+    detail: str
+    path: str
+    icon: str
+    words: str
+    modified: i64 = 0
+    bytes: u64 = 0
+    running: bool = false
+    verb: Verb = Verb.Open
+}
+
+@derive(std.Eq, std.Show)
+pub struct Hit {
+    entry: Entry
+    score: i64
+    marks: Vec<u32>
+}
+
+@derive(std.Eq, std.Show)
+pub struct Query {
+    text: str
+    mode: Mode
+    serial: u64
+}
+
+@derive(std.Eq, std.Show)
+pub struct Page {
+    serial: u64
+    hits: Vec<Hit>
+    from: u64
+    more: bool
+    note: Option<str>
+    trouble: Option<Trouble> = .None
+}
+
+@derive(std.Json, std.Eq, Copy, std.Show)
+pub enum ThemeChoice { Auto, Dark, Light }
+
+@derive(std.Json, std.Eq, Copy, std.Show)
+pub enum Opening { None, Fade, Rise, Focus, Unfold, Settle, Sweep, Spring }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Paint {
+    background: Option<str> = .None
+    background_to: Option<str> = .None
+    gradient: bool = false
+    gradient_vertical: bool = true
+    raised: Option<str> = .None
+    border: Option<str> = .None
+    text: Option<str> = .None
+    text_quiet: Option<str> = .None
+    accent: Option<str> = .None
+    selected: Option<str> = .None
+    match_mark: Option<str> = .None
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Preset {
+    name: str
+    base: ThemeChoice
+    paint: Paint
+    opacity: f64
+    radius: f64
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Look {
+    theme: ThemeChoice = ThemeChoice.Auto
+    scale: f64 = 1.0
+    opacity: f64 = 1.0
+    radius: f64 = 12.0
+    dark: Paint = Paint {}
+    light: Paint = Paint {}
+    opening: Opening = Opening.Rise
+    presets: Vec<Preset> = []
+    swatches: Vec<str> = []
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct OwnGlob {
+    glob: str
+    on: bool = true
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Rules {
+    groups_off: Vec<str> = []
+    groups_on: Vec<str> = []
+    globs_off: Vec<str> = []
+    drives_off: Vec<str> = []
+    drives_on: Vec<str> = []
+    own: Vec<OwnGlob> = []
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Shortcut {
+    alt: bool = true
+    ctrl: bool = false
+    shift: bool = false
+    cmd: bool = false
+    key: str = "Space"
+}
+
+@derive(std.Json, std.Eq, Copy, std.Show)
+pub struct Place {
+    across: f64
+    down: f64
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Settings {
+    schema: u32 = 1
+    look: Look = Look {}
+    place: Option<Place> = .None
+    rules: Rules = Rules {}
+    shortcut: Shortcut = Shortcut {}
+    shortcut_declined: bool = false
+    learn: bool = true
+    pointer_follows: bool = true
+    show_preview: bool = true
+    start_at_login: bool = false
+    skin_tone: u8 = 0
+    recent_emoji: Vec<str> = []
+    clip_command: Vec<str> = []
+    check_updates: bool = true
+    skipped_release: str = ""
+    later_until: i64 = 0
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Choice {
+    query: str
+    id: str
+    times: u32
+    last: i64
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum GlobShape { FolderName, FileName, AnyName, PathUnderHome }
+
+@derive(std.Eq, std.Show)
+pub struct CatalogGlob {
+    glob: str
+    shape: GlobShape
+    reason: str
+}
+
+@derive(std.Eq, std.Show)
+pub struct CatalogGroup {
+    id: str
+    title: str
+    on: bool
+    globs: Vec<CatalogGlob>
+    drives_only: bool = false
+}
+
+@derive(std.Json, std.Eq, Copy, std.Show)
+pub enum DriveKind { Cloud, Folder, Network }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Drive {
+    path: str
+    name: str
+    kind: DriveKind
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum DriveState { Waiting, Listing, Ready, Cut, Silent }
+
+@derive(std.Eq, std.Show)
+pub struct DriveReport {
+    drive: Drive
+    state: DriveState = DriveState.Waiting
+    names: u64 = 0
+    listed_at: i64 = 0
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum PreviewKind { Picture, Text, Markdown, Folder, App, Facts }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Shade { Plain, Keyword, Text, Number, Comment, Name, Type, Mark }
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Run {
+    from: u32
+    to: u32
+    shade: Shade
+}
+
+@derive(std.Eq, std.Show)
+pub struct Line {
+    text: str
+    runs: Vec<Run>
+    heading: u8 = 0
+    code: bool = false
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Fact {
+    label: str
+    value: str
+}
+
+@derive(std.Eq)
+pub struct Picture {
+    width: u32
+    height: u32
+    bgra: Vec<u8>
+}
+
+@derive(std.Eq)
+pub struct Preview {
+    path: str
+    kind: PreviewKind
+    picture: Option<Picture>
+    lines: Vec<Line>
+    facts: Vec<Fact>
+    cut: bool
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum IndexState { Ready, Working, Empty, Off, Missing }
+
+@derive(std.Eq, std.Show)
+pub struct IndexReport {
+    state: IndexState
+    files: u64
+    whole_home: bool
+    skips_git: bool
+    can_restore: bool
+    note: str
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Census {
+    files: u64
+    kept: u64
+    folders: u64
+    complete: bool
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum ShortcutState { Active, Waiting, Refused, Taken, Unsupported }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Signal { Open, Toggle, KeyPressed, KeyReleased, OpenSettings, Quit, AppearanceDark, AppearanceLight, AppearanceNone, MotionFull, MotionReduced, ShortcutChanged, IndexChanged }
+
+pub struct AppList {
+    entries: Vec<Entry>
+    unreadable: u64 = 0
+}
+
+pub shareable service Desk {
+    fn platform() -> Platform
+    fn apps() -> AppList fails { Trouble }
+    fn running(apps: [Entry]) -> Vec<str>
+    fn icon(app: Entry, pixels: u32) -> Picture fails { Trouble }
+    fn emoji(text: str, pixels: u32) -> Picture fails { Trouble }
+    fn open(entry: Entry, verb: Verb, startup: Option<str>) fails { Trouble }
+    fn alternate(entry: Entry, act: Alternate) fails { Trouble }
+    fn choices(entry: Entry) -> Vec<Entry>
+    fn choose(entry: Entry, choice: Entry, startup: Option<str>) fails { Trouble }
+    fn pointer_to_front() fails { Trouble }
+    fn can_insert() -> bool
+    fn insert(text: str) fails { Trouble }
+    fn start_at_login(on: bool) fails { Trouble }
+    fn key_rival(want: Shortcut) -> Option<str>
+    fn take_key(want: Shortcut) fails { Trouble }
+    fn give_key_back() fails { Trouble }
+}
+
+pub shareable service FileIndex {
+    fn report() -> IndexReport
+    fn recent(limit: u64) -> Vec<Entry> fails { Trouble }
+    fn names(limit: u64, skip: [str], take: (move Entry) -> bool) -> u64 fails { Trouble }
+    fn find(text: str, from: u64, limit: u64, stop: () -> bool) -> Vec<Entry> fails { Trouble }
+    fn apply(folders: [str], skip_folders: [str], skip_files: [str]) fails { Trouble }
+    fn restore() fails { Trouble }
+}
+
+pub shareable service Drives {
+    fn list() -> Vec<Drive> fails { Trouble }
+}
+
+pub shareable service Thumbs {
+    fn covers(path: str) -> bool
+    fn draw(path: str, pixels: u32) -> Picture fails { Trouble }
+}
+
+pub shareable service Setup {
+    fn allowed() -> bool
+    fn system() -> str
+    fn describe() -> Vec<Fact>
+    fn stands() -> Option<str>
+    fn unpack(package: str, folder: str, version: str) -> str fails { Trouble }
+    fn install(staged: str, kept: str) fails { Trouble }
+    fn begin_again() fails { Trouble }
+    fn open_page(address: str) fails { Trouble }
+}
+
+pub shareable service ClipSource {
+    fn present() -> bool
+    fn find(text: str, from: u64, limit: u64) -> Vec<Entry> fails { Trouble }
+    fn read(id: str) -> Preview fails { Trouble }
+    fn put(id: str) fails { Trouble }
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Strip {
+    x: u32 = 0
+    wide: u32 = 0
+    tall: u32 = 0
+}
+
+pub service Bell {
+    fn begin_start(name: str) -> Option<str>
+    fn end_start(id: str) -> bool
+    fn raise(entry: Entry) -> bool
+    fn shortcut(want: Shortcut) -> ShortcutState
+    fn state() -> ShortcutState
+    fn drain() -> Vec<Signal>
+    fn wake_fd() -> i32
+    fn shown_windows() -> Vec<str>
+    fn dress(title: str) -> bool
+    fn take_keyboard() -> bool
+    fn catch_clicks(strip: Strip) -> bool
+}
+
+pub layer ClipSource.None: ClipSource {
+    fn present() -> bool { false }
+    fn find(_text: str, _from: u64, _limit: u64) -> Vec<Entry> fails { Trouble } { [] }
+    fn read(_id: str) -> Preview fails { Trouble } { fail .Unsupported { what: "clipboard history" } }
+    fn put(_id: str) fails { Trouble } { fail .Unsupported { what: "clipboard history" } }
+}

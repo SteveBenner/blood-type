@@ -1,0 +1,113 @@
+namespace blood_type.mac
+
+pub const PLIST_BYTES: u64 = 4_194_304
+const PLIST_TOKENS: u64 = 200_000
+const PLIST_KEYS: u64 = 2_000
+
+pub struct Plist {
+    keys: Vec<str>
+    values: Vec<str>
+}
+
+pub fn Plist.get(p: Plist, key: str) -> Option<str> {
+    for i in 0..p.keys.len() {
+        if p.keys[i] == key { return .Some(p.values[i].clone()) }
+    }
+    .None
+}
+
+pub fn is_binary_plist(bytes: [u8]) -> bool {
+    bytes.len >= 6 && std.bytes.eq(bytes[0..6], "bplist")
+}
+
+fn unreadable(why: str) -> blood_type.Trouble { blood_type.Trouble.Broken { why: "property list: $why" } }
+
+fn scalar_element(name: str) -> bool {
+    name == "string" || name == "integer" || name == "real" || name == "date"
+}
+
+pub fn parse_plist(bytes: [u8]) -> Plist fails { blood_type.Trouble } {
+    if bytes.len > PLIST_BYTES { fail .TooLarge { bytes: bytes.len } }
+    let found = Plist { keys: [], values: [] }
+    let scanner = xml.Scanner.new()
+    scanner.push(bytes)
+    scanner.finish()
+    let depth: u64 = 0
+    let element = ""
+    let text = std.bytes.Bytes.new()
+    let key = ""
+    let rooted = false
+    let tokens: u64 = 0
+    let closed = false
+    while !closed {
+        tokens += 1
+        if tokens > PLIST_TOKENS { fail unreadable("too many elements") }
+        let step: xml.Step = try {
+            scanner.next()?
+        } catch {
+            xml.Error.Malformed { .. } | xml.Error.Truncated { .. } | xml.Error.TooLarge { .. } | xml.Error.TooManyAttributes { .. } | xml.Error.WrongState { .. } => fail unreadable("not well formed")
+        }
+        match step {
+            .Token { token } => {
+                let buffer = scanner.buffer()
+                let name = std.text.from_utf8_lossy(buffer[token.name_start..token.name_end])
+                match token.kind {
+                    .StartTag => {
+                        depth += 1
+                        if depth == 2 {
+                            if name != "dict" { fail unreadable("the root is not a dictionary") }
+                            rooted = true
+                        }
+                        if depth == 3 {
+                            element = name
+                            text.clear()
+                        }
+                    }
+                    .EmptyTag => {
+                        if depth == 1 && name == "dict" { rooted = true }
+                        if depth == 2 && key.len > 0 {
+                            if name == "true" || name == "false" {
+                                keep_pair(mut found, key, name)
+                            }
+                            if name == "string" { keep_pair(mut found, key, "") }
+                            key = ""
+                        }
+                    }
+                    .Text => {
+                        if depth == 3 { xml.decode_into(buffer[token.body_start..token.body_end], mut text) }
+                    }
+                    .Cdata => {
+                        if depth == 3 { text.push_bytes(buffer[token.body_start..token.body_end]) }
+                    }
+                    .EndTag => {
+                        if depth == 0 { fail unreadable("an element closes twice") }
+                        if depth == 3 {
+                            let value = std.text.from_utf8_lossy(text.view_of())
+                            if element == "key" {
+                                key = value
+                            } else {
+                                if key.len > 0 && scalar_element(element) { keep_pair(mut found, key, value) }
+                                key = ""
+                            }
+                        }
+                        depth -= 1
+                    }
+                    .Comment => {}
+                    .Pi => {}
+                    .Declaration => {}
+                }
+            }
+            .NeedMore => { fail unreadable("it ends early") }
+            .Eof => { closed = true }
+        }
+    }
+    if !rooted || depth != 0 { fail unreadable("no complete dictionary") }
+    found
+}
+
+fn keep_pair(mut p: Plist, key: str, value: str) {
+    if p.keys.len() < PLIST_KEYS {
+        p.keys.push(key.clone())
+        p.values.push(value.clone())
+    }
+}

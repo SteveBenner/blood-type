@@ -1,0 +1,341 @@
+namespace blood_type
+
+priv const FILES_SCHEMA: u32 = 1
+priv const FILES_SETTINGS_MAX_BYTES: u64 = 1_048_576
+priv const FILES_CHOICES_MAX_BYTES: u64 = 33_554_432
+priv const FILES_SWATCHES_MAX: u64 = 16
+priv const FILES_RECENTS_MAX: u64 = 30
+priv const FILES_PRESETS_MAX: u64 = 24
+priv const FILES_SETTINGS_DAMAGED: str = "Your settings were damaged. BloodType uses its defaults."
+priv const FILES_SETTINGS_NEWER: str = "Your settings come from a newer BloodType."
+priv const FILES_SETTINGS_UNREAD: str = "Your settings could not be read. BloodType uses its defaults."
+
+pub struct Places {
+    home: str
+    settings: str
+    data: str
+    cache: str
+    state: str
+    runtime: str
+}
+
+pub struct Loaded {
+    settings: blood_type.Settings
+    note: Option<str>
+}
+
+@derive(std.Json)
+priv struct FilesChoices {
+    schema: u32 = 1
+    choices: Vec<blood_type.Choice> = []
+}
+
+priv enum FilesFound {
+    Absent,
+    Unread,
+    Damaged,
+    Newer,
+    Good { bytes: std.bytes.Bytes },
+}
+
+priv fn files_env(name: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? ""
+}
+
+priv fn files_under(base: str, rest: str) -> str {
+    if base.is_empty() { "" } else { "$base/$rest" }
+}
+
+priv fn files_xdg(name: str, home: str, fallback: str) -> str needs { std.sys.Env } {
+    let set = files_env(name)
+    let base = if set.starts_with("/") { set } else { files_under(home, fallback) }
+    files_under(base, "blood-type")
+}
+
+priv fn files_linux() -> Places needs { std.sys.Env } {
+    let home = files_env("HOME")
+    let state = files_xdg("XDG_STATE_HOME", home, ".local/state")
+    let run = files_env("XDG_RUNTIME_DIR")
+    Places {
+        settings: files_xdg("XDG_CONFIG_HOME", home, ".config"),
+        data: files_xdg("XDG_DATA_HOME", home, ".local/share"),
+        cache: files_xdg("XDG_CACHE_HOME", home, ".cache"),
+        runtime: if run.starts_with("/") { "$run/blood-type" } else { files_under(state, "run") },
+        state,
+        home,
+    }
+}
+
+priv fn files_mac() -> Places needs { std.sys.Env } {
+    let home = files_env("HOME")
+    let support = files_under(home, "Library/Application Support/blood-type")
+    let cache = files_under(home, "Library/Caches/blood-type")
+    let temp = files_env("TMPDIR")
+    Places {
+        settings: support.clone(),
+        data: support.clone(),
+        runtime: if temp.starts_with("/") { "$temp/blood-type" } else { files_under(cache, "run") },
+        cache,
+        state: files_under(home, "Library/Logs/blood-type"),
+        home,
+    }
+}
+
+priv fn files_windows() -> Places needs { std.sys.Env } {
+    let home = files_env("USERPROFILE")
+    let roaming = files_env("APPDATA")
+    let local = files_under(files_env("LOCALAPPDATA"), "blood-type")
+    Places {
+        settings: files_under(roaming, "blood-type"),
+        data: files_under(local, "data"),
+        cache: files_under(local, "cache"),
+        state: files_under(local, "state"),
+        runtime: files_under(local, "run"),
+        home,
+    }
+}
+
+priv fn files_make(folder: str) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    try {
+        if std.path.parent_view(folder) is .Some(parent) { std.sys.Fs.make_dir_all(parent)? }
+        std.sys.Fs.create_dir_mode(folder, 0o700)?
+    } catch {
+        std.sys.IoError { .. } => return,
+    }
+}
+
+pub fn places() -> Places needs { std.sys.Env, std.sys.Fs } {
+    let found = match std.os.target() {
+        .MacOs => files_mac(),
+        .Windows => files_windows(),
+        .Linux | .Wasm => files_linux(),
+    }
+    files_make(found.settings)
+    files_make(found.data)
+    files_make(found.cache)
+    files_make(found.state)
+    files_make(found.runtime)
+    found
+}
+
+priv fn files_read(path: str, limit: u64) -> FilesFound needs { std.sys.Fs } {
+    try {
+        let seen = std.sys.Fs.stat(path)?
+        if !(seen.kind is .File) { return .Unread }
+        if seen.len > limit { return .Damaged }
+        let bytes = std.sys.Fs.read_regular_bounded(path, limit)?
+        files_judge(move bytes)
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Absent } else { .Unread },
+    }
+}
+
+priv fn files_judge(move bytes: std.bytes.Bytes) -> FilesFound {
+    try {
+        let value = std.json.Value.parse_bytes(bytes.view_of())?
+        if !value.is_object() { return .Damaged }
+        if value.get_view("schema") is .Some(schema) {
+            let .Some(number) = schema.as_u64() else { return .Damaged }
+            if number > FILES_SCHEMA.to_u64() { return .Newer }
+        }
+        .Good { bytes }
+    } catch {
+        std.json.Bad { .. } => .Damaged,
+    }
+}
+
+priv fn files_set_aside(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.rename(path, "$path.bad")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn files_held(value: f64, low: f64, high: f64, fallback: f64) -> f64 {
+    if std.f64.is_nan(value) { fallback } else { std.f64.clamp(value, low, high) }
+}
+
+priv fn files_bounded(mut s: blood_type.Settings) {
+    s.schema = FILES_SCHEMA
+    s.look.scale = files_held(s.look.scale, THEME_SCALE_MIN, THEME_SCALE_MAX, 1.0)
+    s.look.opacity = files_held(s.look.opacity, THEME_OPACITY_MIN, 1.0, 1.0)
+    s.look.radius = files_held(s.look.radius, 0.0, THEME_RADIUS_MAX, 12.0)
+    s.look.swatches.truncate(FILES_SWATCHES_MAX)
+    s.look.presets.truncate(FILES_PRESETS_MAX)
+    for preset in mut s.look.presets {
+        preset.opacity = files_held(preset.opacity, THEME_OPACITY_MIN, 1.0, 1.0)
+        preset.radius = files_held(preset.radius, 0.0, THEME_RADIUS_MAX, 12.0)
+    }
+    if s.place is .Some(at) { s.place = .Some(Place { across: files_held(at.across, 0.0, 1.0, 0.5), down: files_held(at.down, 0.0, 1.0, 0.2) }) }
+    s.recent_emoji.truncate(FILES_RECENTS_MAX)
+    s.skin_tone = std.num.min(s.skin_tone, 5u8)
+}
+
+priv fn files_defaults(move note: Option<str>) -> Loaded {
+    Loaded { settings: blood_type.Settings {}, note }
+}
+
+priv fn files_settings_path(at: Places) -> str {
+    files_under(at.settings, "settings.json")
+}
+
+priv fn files_choices_path(at: Places) -> str {
+    files_under(at.data, "choices.json")
+}
+
+pub fn load_settings(at: Places) -> Loaded needs { std.sys.Fs } {
+    let path = files_settings_path(at)
+    if path.is_empty() { return files_defaults(.Some(FILES_SETTINGS_UNREAD)) }
+    match files_read(path, FILES_SETTINGS_MAX_BYTES) {
+        .Absent => files_defaults(.None),
+        .Unread => files_defaults(.Some(FILES_SETTINGS_UNREAD)),
+        .Newer => files_defaults(.Some(FILES_SETTINGS_NEWER)),
+        .Damaged => {
+            let _ = files_set_aside(path)
+            files_defaults(.Some(FILES_SETTINGS_DAMAGED))
+        },
+        .Good { bytes } => {
+            try {
+                let settings: blood_type.Settings = std.json.decode_bytes(bytes.view_of())?
+                files_bounded(mut settings)
+                Loaded { settings, note: .None }
+            } catch {
+                std.json.Bad { .. } => {
+                    let _ = files_set_aside(path)
+                    files_defaults(.Some(FILES_SETTINGS_DAMAGED))
+                },
+            }
+        },
+    }
+}
+
+priv fn files_trouble(what: str, kind: std.sys.IoKind) -> blood_type.Trouble {
+    if kind is .Denied || kind is .NotPermitted {
+        .Refused { why: "no permission to write $what" }
+    } else if kind is .NotFound {
+        .Missing { what: "the folder for $what" }
+    } else {
+        .Broken { why: "$what cannot be written" }
+    }
+}
+
+priv fn files_spill(aside: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(aside), std.sys.OpenHow.CreateNew, 0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, data)?
+    std.sys.Fs.sync(fd, std.os.SyncMode.Stable)?
+}
+
+priv fn files_clear(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        std.sys.Fs.remove(path)?
+    } catch {
+        std.sys.IoError { path: at, kind } => {
+            if !(kind is .NotFound) { fail std.sys.IoError { path: at, kind } }
+        },
+    }
+}
+
+priv fn files_replace(folder: str, path: str, data: [u8], what: str) needs { std.sys.Fs } fails { blood_type.Trouble } {
+    files_make(folder)
+    let aside = "$path.part"
+    try {
+        files_clear(aside)?
+        files_spill(aside, data)?
+        std.sys.Fs.rename(aside, path)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail files_trouble(what, kind),
+    }
+}
+
+pub fn save_settings(at: Places, s: blood_type.Settings) needs { std.sys.Fs } fails { blood_type.Trouble } {
+    let path = files_settings_path(at)
+    if path.is_empty() { fail .Missing { what: "a settings folder" } }
+    match files_read(path, FILES_SETTINGS_MAX_BYTES) {
+        .Newer => fail .Refused { why: FILES_SETTINGS_NEWER },
+        .Unread => fail .Refused { why: "the settings file cannot be read, so it is not replaced" },
+        .Damaged => {
+            if !files_set_aside(path) { fail .Refused { why: "the damaged settings file cannot be set aside" } }
+        },
+        .Good { bytes } => {
+            let readable = try {
+                let _: blood_type.Settings = std.json.decode_bytes(bytes.view_of())?
+                true
+            } catch {
+                std.json.Bad { .. } => false,
+            }
+            if !readable && !files_set_aside(path) { fail .Refused { why: "the damaged settings file cannot be set aside" } }
+        },
+        .Absent => (),
+    }
+    let kept = s.clone()
+    files_bounded(mut kept)
+    let text = std.json.encode_pretty(kept)
+    if text.len() > FILES_SETTINGS_MAX_BYTES { fail .TooLarge { bytes: text.len() } }
+    files_replace(at.settings, path, std.bytes.of_str(text).view_of(), "the settings")?
+}
+
+priv fn files_newest(move choices: Vec<blood_type.Choice>) -> Vec<blood_type.Choice> {
+    if choices.len() <= blood_type.CHOICES_CAP { return choices }
+    choices.sort_by { (a: blood_type.Choice, b: blood_type.Choice) -> std.Ordering => b.last.cmp(a.last) }
+    choices.truncate(blood_type.CHOICES_CAP)
+    choices
+}
+
+priv fn files_choices_of(bytes: [u8]) -> Option<Vec<blood_type.Choice>> {
+    try {
+        let held: FilesChoices = std.json.decode_bytes(bytes)?
+        .Some(held.choices.clone())
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+pub struct LoadedChoices {
+    choices: Vec<blood_type.Choice> = []
+    trouble: str = ""
+}
+
+priv fn files_choices_damaged(path: str) -> LoadedChoices needs { std.sys.Fs } {
+    LoadedChoices { trouble: if files_set_aside(path) { "damaged, set aside" } else { "damaged, not set aside" } }
+}
+
+pub fn load_choices(at: Places) -> LoadedChoices needs { std.sys.Fs } {
+    let path = files_choices_path(at)
+    if path.is_empty() { return LoadedChoices { trouble: "no data folder" } }
+    match files_read(path, FILES_CHOICES_MAX_BYTES) {
+        .Absent => LoadedChoices {},
+        .Unread => LoadedChoices { trouble: "unreadable" },
+        .Newer => LoadedChoices { trouble: "from a newer version" },
+        .Damaged => files_choices_damaged(path),
+        .Good { bytes } => match files_choices_of(bytes.view_of()) {
+            .Some(choices) => LoadedChoices { choices: files_newest(choices.clone()) },
+            .None => files_choices_damaged(path),
+        },
+    }
+}
+
+pub fn save_choices(at: Places, choices: [blood_type.Choice]) needs { std.sys.Fs } fails { blood_type.Trouble } {
+    let path = files_choices_path(at)
+    if path.is_empty() { fail .Missing { what: "a data folder" } }
+    match files_read(path, FILES_CHOICES_MAX_BYTES) {
+        .Newer => fail .Refused { why: "the learned choices come from a newer BloodType" },
+        .Unread => fail .Refused { why: "the learned choices cannot be read, so they are not replaced" },
+        .Damaged => {
+            if !files_set_aside(path) { fail .Refused { why: "the damaged learned choices cannot be set aside" } }
+        },
+        .Good { bytes } => {
+            if files_choices_of(bytes.view_of()) is .None && !files_set_aside(path) {
+                fail .Refused { why: "the damaged learned choices cannot be set aside" }
+            }
+        },
+        .Absent => (),
+    }
+    let held: Vec<blood_type.Choice> = [choice.clone() for choice in choices]
+    let text = std.json.encode(FilesChoices { schema: FILES_SCHEMA, choices: files_newest(move held) })
+    if text.len() > FILES_CHOICES_MAX_BYTES { fail .TooLarge { bytes: text.len() } }
+    files_replace(at.data, path, std.bytes.of_str(text).view_of(), "the learned choices")?
+}

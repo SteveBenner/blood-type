@@ -1,0 +1,102 @@
+namespace blood_type
+
+const NAMES_SEEN_MAX: u64 = 2_000_000
+const COUNT_ENTRIES_MAX: u64 = 10_000_000
+const COUNT_BUDGET_MS: u64 = 180_000
+
+fn path_mark(path: str) -> u64 {
+    let hash = std.hash.Xxh64.new(0)
+    hash.update(path)
+    hash.finish()
+}
+
+fn index_drive_entry(drive: Drive, home: str) -> Entry {
+    let cut = drive.path.rfind("/") ?? 0
+    Entry { kind: .Folder, id: drive.path.clone(), name: drive.name.clone(), detail: shown_folder(drive.path[0..std.num.max(cut, 1)].clone(), home), path: drive.path.clone(), icon: "folder", words: "", modified: 0, bytes: 0 }
+}
+
+fn index_drives(mail: Mail, at: Places, rules: Rules, drives: [Drive], filter: Filter, known: Map<u64, bool>, mut names: Names) needs { std.sys.Fs } fails { Trouble } {
+    let most = names.len() + DRIVE_NAMES_CAP
+    for drive in drives {
+        if !drive_is_on(rules, drive) { continue }
+        if !known.contains(path_mark(drive.path)) { let _ = names.add(index_drive_entry(drive, at.home)) }
+        list_read(at, drive, { move entry =>
+            if filter.keeps_entry(entry) && !known.contains(path_mark(entry.path)) { let _ = names.add(entry) }
+            !mail.is_closing() && names.len() < most
+        })?
+    }
+}
+
+fn index_load(mail: Mail, at: Places, rules: Rules, drives: [Drive]) needs { FileIndex, std.sys.Fs, std.sys.Net } {
+    let filter = Filter.compile(rules, at.home, drives)
+    let skip = [drive.path.clone() for drive in drives if drive_is_far(drive)]
+    let names = Names.new(NAMES_CAP + DRIVE_NAMES_CAP)
+    let known: Map<u64, bool> = Map.new()
+    let read = try FileIndex.names(NAMES_SEEN_MAX, skip, { move entry =>
+        if filter.keeps_entry(entry) && names.add(entry) {
+            for drive in drives {
+                if entry.path == drive.path || path_under(entry.path, drive.path) { let _ = known.insert(path_mark(entry.path), true) }
+            }
+        }
+        !mail.is_closing() && names.len() < NAMES_CAP
+    })
+    if mail.is_closing() { return }
+    let added: Result<(), Trouble> = try index_drives(mail, at, rules, drives, filter, known, mut names)
+    if read is .Ok(_) || names.len() > 0 {
+        let count = names.len()
+        let refused = names.refused
+        if mail.hand_names(move names) { mail.answer(.NamesLoaded { count, refused }) }
+    }
+    if read is .Err(why) { mail.answer(.NamesFailed { why: why.clone() }) }
+    if added is .Err(why) { mail.answer(.NamesFailed { why: why.clone() }) }
+}
+
+fn index_count(mail: Mail, home: str, rules: Rules, serial: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    if mail.count_is_old(serial) { return }
+    let filter = Filter.compile(rules, home, [])
+    let counted = try count(
+        home,
+        { path => filter.keeps_folder(path) },
+        { path => filter.keeps_file(path) },
+        COUNT_ENTRIES_MAX,
+        COUNT_BUDGET_MS,
+        { => mail.count_is_old(serial) },
+        { census => mail.answer(.Counted { serial, census, done: false }) }
+    )
+    match counted {
+        .Ok(census) => mail.answer(.Counted { serial, census, done: true })
+        .Err(why) => mail.answer(.CountFailed { serial, why })
+    }
+}
+
+fn index_apply(mail: Mail, home: str, rules: Rules) needs { FileIndex, std.sys.Net } {
+    let filter = Filter.compile(rules, home, [])
+    let applied = try FileIndex.apply([], filter.index_folders(), filter.index_files())
+    match applied {
+        .Ok(_) => mail.answer(.IndexChanged { report: FileIndex.report() })
+        .Err(why) => mail.answer(.IndexChangeFailed { why })
+    }
+}
+
+fn index_restore(mail: Mail) needs { FileIndex, std.sys.Net } {
+    let restored = try FileIndex.restore()
+    match restored {
+        .Ok(_) => mail.answer(.IndexChanged { report: FileIndex.report() })
+        .Err(why) => mail.answer(.IndexChangeFailed { why })
+    }
+}
+
+pub fn index_lane(mail: Mail, at: Places) needs { FileIndex, std.sys.Fs, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.index.recv()
+        let .Ok(ask) = move came else { return }
+        match ask {
+            .Load { rules, drives } => index_load(mail, at, rules, [report.drive.clone() for report in drives])
+            .Report => mail.answer(.Indexed { report: FileIndex.report() })
+            .CountFiles { rules, serial } => index_count(mail, at.home, rules, serial)
+            .ApplyIndex { rules } => index_apply(mail, at.home, rules)
+            .RestoreIndex => index_restore(mail)
+            _ => {}
+        }
+    }
+}

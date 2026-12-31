@@ -1,0 +1,92 @@
+namespace blood_type.mac
+
+const DEFAULTS: str = "/usr/bin/defaults"
+const THEME_TIMEOUT_MS: u64 = 3_000
+const THEME_FRESH_NS: u64 = 1_000_000_000
+const RINGS_READ: u64 = 64
+
+@derive(Copy)
+struct Heard {
+    asked: u64
+    looked: bool
+    last: Option<blood_type.Signal>
+    listens: bool
+}
+
+fn system_theme() -> blood_type.Signal needs { std.sys.Process, std.sys.Clock } {
+    try {
+        let out = blood_type.run([DEFAULTS, "read", "-g", "AppleInterfaceStyle"], TOOL_BYTES, THEME_TIMEOUT_MS, { => false })?
+        if out.ok() && std.text.trim(out.text()) == "Dark" { blood_type.Signal.AppearanceDark } else { blood_type.Signal.AppearanceLight }
+    } catch {
+        blood_type.Trouble.Missing { .. } | blood_type.Trouble.Refused { .. } | blood_type.Trouble.Broken { .. } | blood_type.Trouble.TooLarge { .. } | blood_type.Trouble.TimedOut { .. } | blood_type.Trouble.Unsupported { .. } => blood_type.Signal.AppearanceNone
+    }
+}
+
+fn theme_news(held: std.sync.Mutex<Heard>) -> Vec<blood_type.Signal> needs { std.sys.Process, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let due: bool = std.sync.Mutex.with(held, |mut h: Heard| -> bool {
+        let due = !h.looked || now - h.asked >= THEME_FRESH_NS
+        if due {
+            h.looked = true
+            h.asked = now
+        }
+        due
+    })
+    if !due { return [] }
+    let theme = system_theme()
+    let changed: bool = std.sync.Mutex.with(held, |mut h: Heard| -> bool {
+        let same = match h.last {
+            .Some(before) => before == theme
+            .None => false
+        }
+        h.last = .Some(theme)
+        !same
+    })
+    let news: Vec<blood_type.Signal> = []
+    if changed { news.push(theme) }
+    news
+}
+
+fn reopen_news(line: std.os.Fd) -> bool needs { std.sys.Net } {
+    let rings = std.bytes.Bytes.new()
+    let _ = try std.sys.Net.recv_upto(line, mut rings, RINGS_READ)
+    !rings.is_empty()
+}
+
+pub layer blood_type.Bell.Mac(move heard_end: std.os.Fd, move ring_end: std.os.Fd): blood_type.Bell needs { std.sys.Process, std.sys.Clock, std.sys.Net, Door } {
+    let heard_line: std.os.Fd = move heard_end
+    defer std.sys.Net.close_quiet(move heard_line)
+    let ring_line: std.os.Fd = move ring_end
+    defer std.sys.Net.close_quiet(move ring_line)
+    let heard: std.sync.Mutex<Heard> = std.sync.Mutex.new(Heard { asked: 0, looked: false, last: .None, listens: false })
+
+    fn begin_start(_name: str) -> Option<str> { .None }
+
+    fn end_start(_id: str) -> bool { true }
+
+    fn raise(_entry: blood_type.Entry) -> bool { false }
+
+    fn shortcut(_want: blood_type.Shortcut) -> blood_type.ShortcutState { blood_type.ShortcutState.Waiting }
+
+    fn state() -> blood_type.ShortcutState { blood_type.ShortcutState.Waiting }
+
+    fn drain() -> Vec<blood_type.Signal> {
+        let news = theme_news(heard)
+        if reopen_news(heard_line) { news.push(blood_type.Signal.Open) }
+        news
+    }
+
+    fn wake_fd() -> i32 { heard_line.borrow().raw_fd() }
+
+    fn shown_windows() -> Vec<str> { [] }
+
+    fn dress(_title: str) -> bool {
+        let listens = std.sync.Mutex.with(heard, { h => h.listens }) || listen_for_reopen(ring_line.borrow().raw_fd())
+        std.sync.Mutex.with(heard, { h => h.listens = listens })
+        clear_panels() && listens
+    }
+
+    fn take_keyboard() -> bool { true }
+
+    fn catch_clicks(_strip: blood_type.Strip) -> bool { true }
+}

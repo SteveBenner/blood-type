@@ -1,0 +1,86 @@
+namespace blood_type.win
+
+const THEME_KEY: str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+const THEME_VALUE: str = "AppsUseLightTheme"
+const THEME_TIMEOUT_MS: u64 = 3_000
+const THEME_FRESH_NS: u64 = 1_000_000_000
+
+@derive(Copy)
+struct Heard {
+    asked: u64
+    looked: bool
+    last: Option<blood_type.Signal>
+}
+
+pub fn theme_of(output: str) -> blood_type.Signal {
+    let lines = std.text.split(output, "\n")
+    for i in 0..lines.len() {
+        let words = std.text.split_whitespace(lines[i])
+        if words.len() == 3 && words[0] == THEME_VALUE && words[1] == "REG_DWORD" {
+            if words[2] == "0x0" { return blood_type.Signal.AppearanceDark }
+            if words[2] == "0x1" { return blood_type.Signal.AppearanceLight }
+        }
+    }
+    blood_type.Signal.AppearanceNone
+}
+
+fn system_theme(reg: str) -> blood_type.Signal needs { std.sys.Process, std.sys.Clock } {
+    try {
+        let out = blood_type.run([reg.clone(), "query", THEME_KEY, "/v", THEME_VALUE], TOOL_BYTES, THEME_TIMEOUT_MS, { => false })?
+        if out.ok() { theme_of(out.text()) } else { blood_type.Signal.AppearanceNone }
+    } catch {
+        blood_type.Trouble.Missing { .. } | blood_type.Trouble.Refused { .. } | blood_type.Trouble.Broken { .. } | blood_type.Trouble.TooLarge { .. } | blood_type.Trouble.TimedOut { .. } | blood_type.Trouble.Unsupported { .. } => blood_type.Signal.AppearanceNone
+    }
+}
+
+fn theme_news(held: std.sync.Mutex<Heard>, reg: str) -> Vec<blood_type.Signal> needs { std.sys.Process, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let due: bool = std.sync.Mutex.with(held, |mut h: Heard| -> bool {
+        let due = !h.looked || now - h.asked >= THEME_FRESH_NS
+        if due {
+            h.looked = true
+            h.asked = now
+        }
+        due
+    })
+    if !due { return [] }
+    let theme = system_theme(reg)
+    let changed: bool = std.sync.Mutex.with(held, |mut h: Heard| -> bool {
+        let same = match h.last {
+            .Some(before) => before == theme
+            .None => false
+        }
+        h.last = .Some(theme)
+        !same
+    })
+    let news: Vec<blood_type.Signal> = []
+    if changed { news.push(theme) }
+    news
+}
+
+pub layer blood_type.Bell.Win(move env: std.sys.EnvMap): blood_type.Bell needs { std.sys.Process, std.sys.Clock } {
+    let reg: str = system_file(env, REG)
+    let heard: std.sync.Mutex<Heard> = std.sync.Mutex.new(Heard { asked: 0, looked: false, last: .None })
+
+    fn begin_start(_name: str) -> Option<str> { .None }
+
+    fn end_start(_id: str) -> bool { true }
+
+    fn raise(_entry: blood_type.Entry) -> bool { false }
+
+    fn shortcut(_want: blood_type.Shortcut) -> blood_type.ShortcutState { blood_type.ShortcutState.Waiting }
+
+    fn state() -> blood_type.ShortcutState { blood_type.ShortcutState.Waiting }
+
+    fn drain() -> Vec<blood_type.Signal> { theme_news(heard, reg) }
+
+    fn wake_fd() -> i32 { -1 }
+
+    fn shown_windows() -> Vec<str> { [] }
+
+    fn dress(_title: str) -> bool { true }
+
+    fn take_keyboard() -> bool { true }
+
+    fn catch_clicks(_strip: blood_type.Strip) -> bool { true }
+}

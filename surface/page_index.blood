@@ -1,0 +1,401 @@
+namespace blood_type
+
+pub struct IndexLayout {
+    drives: f32
+    rules: f32
+    groups: Vec<f32>
+    own: f32
+    own_rows: f32
+    system: f32
+    height: f32
+}
+
+pub struct IndexButtons {
+    primary: str
+    primary_quiet: bool
+    primary_on: bool
+    second: str
+    second_on: bool
+}
+
+pub fn index_is_open(s: State, group: u64) -> bool { s.settings.open_groups.contains(group) }
+
+pub fn index_group_on(rules: Rules, group: CatalogGroup) -> bool {
+    (group.on && !rules.groups_off.contains(group.id)) || rules.groups_on.contains(group.id)
+}
+
+pub fn index_system_name(platform: Platform) -> str {
+    match platform {
+        .Linux => "Ubuntu's index",
+        .MacOs => "Spotlight",
+        .Windows => "Windows Search",
+    }
+}
+
+pub fn index_own_problem(s: State, text: str) -> Option<str> {
+    if glob_problem(text) is .Some(problem) { return .Some("$problem.") }
+    for own in s.shared.settings.rules.own {
+        if own.glob == text { return .Some("This rule is already in the list.") }
+    }
+    .None
+}
+
+pub fn index_layout(s: State) -> IndexLayout {
+    let groups = catalog()
+    let drives: f32 = 100.0
+    let rules = drives + 76.0 + std.num.max(s.shared.drives.len(), 1).to_f32() * 36.0
+    let at = rules + 76.0
+    let tops: Vec<f32> = []
+    for g in 0..groups.len() {
+        tops.push(at)
+        at += 36.0
+        if index_is_open(s, g) { at += groups[g].globs.len().to_f32() * 28.0 }
+    }
+    let own = at
+    let own_rows = own + 122.0
+    let count = s.shared.settings.rules.own.len()
+    let system = own_rows + (if count == 0 { 28.0 } else { count.to_f32() * 28.0 })
+    let height = if s.shared.platform is .Linux {
+        system + 204.0 + (if s.settings.changes_open { 84.0 } else { 0.0 }) + 24.0
+    } else {
+        system + 92.0
+    }
+    IndexLayout { drives, rules, groups: tops, own, own_rows, system, height }
+}
+
+pub fn index_buttons(s: State) -> IndexButtons {
+    let can = match s.shared.index {
+        .Some(report) => report.can_restore,
+        .None => false,
+    }
+    let apply = "Apply to Ubuntu's index"
+    let restore = "Restore earlier settings"
+    match s.settings.index_flow {
+        .Idle | .Stopped => IndexButtons { primary: apply, primary_quiet: false, primary_on: true, second: restore, second_on: can },
+        .Counting => IndexButtons { primary: "Stop counting", primary_quiet: true, primary_on: true, second: restore, second_on: false },
+        .Counted => IndexButtons { primary: "Apply now", primary_quiet: false, primary_on: true, second: "Cancel", second_on: true },
+        .Applying | .Restoring => IndexButtons { primary: apply, primary_quiet: false, primary_on: false, second: restore, second_on: false },
+        .Applied => IndexButtons { primary: apply, primary_quiet: false, primary_on: false, second: restore, second_on: true },
+        .Changed => IndexButtons { primary: "Apply again", primary_quiet: false, primary_on: true, second: restore, second_on: true },
+        .Failed => IndexButtons { primary: "Try again", primary_quiet: false, primary_on: true, second: restore, second_on: can },
+        .Partly => IndexButtons { primary: "Try again", primary_quiet: false, primary_on: true, second: restore, second_on: true },
+        .Restored => IndexButtons { primary: apply, primary_quiet: false, primary_on: true, second: restore, second_on: false },
+    }
+}
+
+pub fn index_stops(s: State) -> Vec<Act> {
+    let groups = catalog()
+    let out: Vec<Act> = []
+    for ix in 0..s.shared.drives.len() { out.push(Act.DriveSwitch { ix }) }
+    for g in 0..groups.len() {
+        out.push(Act.GroupOpen { group: g })
+        out.push(Act.GroupSwitch { group: g })
+        if index_is_open(s, g) {
+            for ix in 0..groups[g].globs.len() { out.push(Act.GlobSwitch { group: g, ix }) }
+        }
+    }
+    out.push(.OwnInput)
+    let text = s.settings.own_field.value.trim().clone()
+    if !text.is_empty() && index_own_problem(s, text) is .None { out.push(.OwnAdd) }
+    if s.settings.removed is .Some(_) { out.push(.OwnUndo) }
+    for ix in 0..s.shared.settings.rules.own.len() {
+        out.push(if s.settings.own_edit == .Some(ix) { Act.OwnEdit } else { Act.OwnRow { ix } })
+        out.push(Act.OwnSwitch { ix })
+        out.push(Act.OwnRemove { ix })
+    }
+    if s.shared.platform is .Linux {
+        let buttons = index_buttons(s)
+        if buttons.primary_on { out.push(.Apply) }
+        if buttons.second_on { out.push(.Second) }
+        out.push(.Changes)
+    }
+    out
+}
+
+pub fn index_span(s: State, act: Act) -> Option<(f32, f32)> {
+    let layout = index_layout(s)
+    match act {
+        .DriveSwitch { ix } => {
+            let y = layout.drives + 76.0 + ix.to_f32() * 36.0
+            .Some((y, y + 36.0))
+        },
+        .GroupOpen { group } | .GroupSwitch { group } => match layout.groups.get_view(group) {
+            .Some(top) => .Some((top, top + 36.0)),
+            .None => .None,
+        },
+        .GlobSwitch { group, ix } => match layout.groups.get_view(group) {
+            .Some(top) => {
+                let y = top + 36.0 + ix.to_f32() * 28.0
+                .Some((y, y + 28.0))
+            },
+            .None => .None,
+        },
+        .OwnInput | .OwnAdd | .OwnUndo => .Some((layout.own + 24.0, layout.own + 124.0)),
+        .OwnRow { ix } | .OwnSwitch { ix } | .OwnRemove { ix } => {
+            let y = layout.own_rows + ix.to_f32() * 28.0
+            .Some((y, y + 28.0))
+        },
+        .OwnEdit => {
+            let y = layout.own_rows + (s.settings.own_edit ?? 0).to_f32() * 28.0
+            .Some((y, y + 28.0))
+        },
+        .Apply | .Second => .Some((layout.system + 96.0, layout.system + 164.0)),
+        .Changes => .Some((layout.system + 172.0, layout.system + 200.0 + (if s.settings.changes_open { 84.0 } else { 0.0 }))),
+        _ => .None,
+    }
+}
+
+priv fn index_status(s: State) -> (str, u64) {
+    let system = index_system_name(s.shared.platform)
+    if !s.settings.names_failed.is_empty() { return ("The index does not answer. ${s.settings.names_failed}", 3) }
+    let .Some(report) = s.shared.index else { return ("", 9) }
+    let words: (str, u64) = match report.state {
+        .Ready => ("Ubuntu's index holds ${settings_number(report.files)} files.", 0),
+        .Working => ("Ubuntu is reading your files. ${settings_number(report.files)} files so far.", 1),
+        .Empty => ("Ubuntu's index holds none of your files.", 2),
+        .Off => ("Ubuntu's file index is turned off.", 2),
+        .Missing => ("Ubuntu's file index is not installed. Install the package localsearch.", 3),
+    }
+    if s.shared.platform is .Linux { return words }
+    (settings_fill_in(settings_fill_in(words.0, "Ubuntu's file index", system), "Ubuntu's index", system), words.1)
+}
+
+priv fn index_mark(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, key: str, kind: u64, x: f32, y: f32) {
+    match kind {
+        0 => settings_icon(k, mut v, key, .Check, x, y, 16.0, k.ok),
+        1 => settings_working(s, k, mut v, key, x, y),
+        2 => settings_icon(k, mut v, key, .Warn, x, y, 16.0, k.warn),
+        3 => settings_icon(k, mut v, key, .Warn, x, y, 16.0, k.danger),
+        _ => {},
+    }
+}
+
+priv fn index_disclosure(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, x: f32, y: f32, w: f32, h: f32, open: bool) {
+    settings_ring(s, k, mut v, act, x, y, w, h, 6.0)
+    settings_place(k, mut v, "$act", x, y, w, h, ui.Style {}) { mut v =>
+        let hovered = settings_hit(mut v, act)
+        if hovered { settings_fill(k, mut v, 0.0, 0.0, w, h, settings_hovered_ground(k, k.canvas), 6.0) }
+        let glyph = if open { Glyph.ChevronDown } else { Glyph.ChevronRight }
+        settings_icon(k, mut v, "chevron", glyph, 0.0, (h - 16.0) / 2.0, 16.0, k.text_quiet)
+    }
+}
+
+priv fn index_drive_words(report: DriveReport, on: bool) -> str {
+    if !on { return "Off" }
+    match report.state {
+        .Waiting => "Waiting",
+        .Listing => "Reading names",
+        .Silent => "No answer",
+        .Cut => "${settings_number(report.names)}+ names",
+        .Ready => if report.names == 1 { "1 name" } else { "${settings_number(report.names)} names" },
+    }
+}
+
+priv fn index_drives_drawn(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, layout: IndexLayout) {
+    let _ = settings_group(k, mut v, layout.drives, "Cloud and network drives")
+    settings_text(k, mut v, "BloodType reads names, sizes, and dates from these drives. It downloads no file to do that.", .Meta, k.text_quiet, 0.0, layout.drives + 52.0, 672.0, .Left)
+    let top = layout.drives + 76.0
+    if s.shared.drives.is_empty() {
+        let words = if s.shared.drives_note.is_empty() { "No cloud or network drive is connected." } else { "BloodType cannot look for drives. ${s.shared.drives_note}" }
+        settings_text(k, mut v, words, .Meta, k.text_quiet, 0.0, top + 10.0, 672.0, .Left)
+        return
+    }
+    for ix in 0..s.shared.drives.len() {
+        let report = s.shared.drives[ix].clone()
+        let on = drive_is_on(s.shared.settings.rules, report.drive)
+        let y = top + ix.to_f32() * 36.0
+        let ink = if on && report.state is .Silent { k.warn } else { k.text_quiet }
+        settings_text(k, mut v, report.drive.name, .Body, k.text, 0.0, y + 8.0, 192.0, .Left)
+        settings_text(k, mut v, shown_folder(report.drive.path, s.shared.places.home), .Meta, k.text_quiet, 200.0, y + 10.0, 292.0, .Left)
+        settings_text(k, mut v, index_drive_words(report, on), .Meta, ink, 500.0, y + 10.0, 120.0, .Right)
+        settings_switch(s, k, mut v, .DriveSwitch { ix }, on, 636.0, y + 8.0, false, k.canvas)
+        settings_fill(k, mut v, 0.0, y + 35.0, 672.0, 1.0, settings_line_color(k), 0.0)
+    }
+}
+
+priv fn index_examples(group: CatalogGroup) -> str {
+    let seen: Vec<str> = []
+    for entry in group.globs {
+        if !seen.contains(entry.glob) { seen.push(entry.glob.clone()) }
+    }
+    let words = ""
+    for i in 0..std.num.min(seen.len(), 3) {
+        if i > 0 { words.push(", ") }
+        words.push(seen[i])
+    }
+    if seen.len() > 3 { words.push(", and ${seen.len() - 3} more") }
+    words
+}
+
+priv fn index_group(s: State, k: Kit,mut v: ui.View<blood_type.Msg>, rules: Rules, group: CatalogGroup, g: u64, top: f32, from: f32, to: f32) {
+    let open = index_is_open(s, g)
+    let on = index_group_on(rules, group)
+    let total = group.globs.len()
+    let held: u64 = 0
+    for entry in group.globs {
+        if !rules.globs_off.contains(entry.glob) { held += 1 }
+    }
+    if top + 36.0 >= from && top <= to {
+        index_disclosure(s, k, mut v, .GroupOpen { group: g }, 0.0, top, 620.0, 36.0, open)
+        settings_text(k, mut v, group.title, .Body, k.text, 24.0, top + 8.0, 170.0, .Left)
+        let examples = index_examples(group)
+        settings_text(k, mut v, examples, .Meta, k.text_quiet, 200.0, top + 10.0, 328.0, .Left)
+        let count = if !on {
+            "Off"
+        } else if held < total {
+            "$held of $total on"
+        } else if total == 1 {
+            "1 rule"
+        } else {
+            "$total rules"
+        }
+        settings_text(k, mut v, count, .Meta, k.text_quiet, 532.0, top + 10.0, 88.0, .Right)
+        settings_switch(s, k, mut v, .GroupSwitch { group: g }, on, 636.0, top + 8.0, false, k.canvas)
+        settings_fill(k, mut v, 0.0, top + 35.0, 672.0, 1.0, settings_line_color(k), 0.0)
+    }
+    if !open { return }
+    for ix in 0..total {
+        let y = top + 36.0 + ix.to_f32() * 28.0
+        if y + 28.0 < from || y > to { continue }
+        let act = Act.GlobSwitch { group: g, ix }
+        settings_text(k, mut v, group.globs[ix].glob, .Code, k.text, 24.0, y + 4.0, 228.0, .Left)
+        settings_text(k, mut v, group.globs[ix].reason, .Meta, k.text_quiet, 260.0, y + 6.0, 360.0, .Left)
+        settings_switch(s, k, mut v, act, !rules.globs_off.contains(group.globs[ix].glob), 636.0, y + 4.0, false, k.canvas)
+    }
+}
+
+priv fn index_feedback(s: State) -> (str, bool) {
+    if s.settings.removed is .Some(gone) { return ("Removed ${gone.glob}.", false) }
+    let text = s.settings.own_field.value.trim().clone()
+    if text.is_empty() { return ("A name matches at any depth. * is any part of a name, ** is any folders, and a leading ! keeps a match.", false) }
+    if index_own_problem(s, text) is .Some(problem) { return (problem, true) }
+    if text.starts_with("!") || s.settings.glob_of != text { return ("", false) }
+    if s.settings.glob_files is .Some(files) {
+        if files == 0 { return ("No known file matches. The rule still counts for new files.", false) }
+        if files == 1 { return ("Leaves out 1 more file.", false) }
+        return ("Leaves out ${settings_number(files)} more files.", false)
+    }
+    (if s.settings.glob_slow { "Counting" } else { "" }, false)
+}
+
+priv fn index_own_row(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, own: OwnGlob, ix: u64, y: f32) {
+    if s.settings.own_edit == .Some(ix) {
+        let invalid = glob_problem(s.settings.edit_field.value.trim()) is .Some(_)
+        settings_input(s, k, mut v, .OwnEdit, s.settings.edit_field, "Backups", 0.0, y, 500.0, .Code, invalid, "own edit")
+    } else {
+        let act = Act.OwnRow { ix }
+        settings_ring(s, k, mut v, act, 0.0, y + 2.0, 500.0, 24.0, 6.0)
+        settings_place(k, mut v, "$act", 0.0, y + 2.0, 500.0, 24.0, ui.Style {}) { mut v =>
+            let hovered = settings_hit(mut v, act)
+            if hovered { settings_fill(k, mut v, 0.0, 0.0, 500.0, 24.0, settings_hovered_ground(k, k.canvas), 6.0) }
+            settings_text(k, mut v, own.glob, .Code, k.text, 0.0, 2.0, 496.0, .Left)
+        }
+    }
+    for known in s.settings.rule_counts {
+        if known.glob == own.glob { settings_text(k, mut v, settings_number(known.files), .Meta, k.text_quiet, 508.0, y + 6.0, 80.0, .Right) }
+    }
+    settings_switch(s, k, mut v, .OwnSwitch { ix }, own.on, 604.0, y + 4.0, false, k.canvas)
+    let act = Act.OwnRemove { ix }
+    settings_ring(s, k, mut v, act, 648.0, y + 2.0, 24.0, 24.0, 6.0)
+    settings_place(k, mut v, "$act", 648.0, y + 2.0, 24.0, 24.0, ui.Style {}) { mut v =>
+        let hovered = settings_hit(mut v, act)
+        if hovered { settings_fill(k, mut v, 0.0, 0.0, 24.0, 24.0, settings_hovered_ground(k, k.canvas), 6.0) }
+        settings_icon(k, mut v, "glyph", .Close, 4.0, 4.0, 16.0, k.text_quiet)
+        settings_tooltip(k, mut v, "Remove", 24.0, 24.0, act)
+    }
+}
+
+priv fn index_own(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, layout: IndexLayout) {
+    let y = layout.own
+    let _ = settings_group(k, mut v, y, "Your own rules")
+    let text = s.settings.own_field.value.trim().clone()
+    let problem = if text.is_empty() { false } else { index_own_problem(s, text) is .Some(_) }
+    settings_input(s, k, mut v, .OwnInput, s.settings.own_field, "*.log or Backups", 0.0, y + 52.0, 584.0, .Code, problem, "own rule")
+    settings_button(s, k, mut v, .OwnAdd, "Add rule", 592.0, y + 52.0, 80.0, .Quiet, text.is_empty() || problem, k.canvas, "")
+    let (words, bad) = index_feedback(s)
+    let ink = if bad { k.danger } else { k.text_quiet }
+    settings_text(k, mut v, words, .Meta, ink, 0.0, y + 90.0, 600.0, .Left)
+    if s.settings.removed is .Some(_) { let _ = settings_quiet_right(s, k, mut v, .OwnUndo, "Undo", 672.0, y + 84.0, .Quiet, false, k.canvas, "") }
+    let own = s.shared.settings.rules.own.clone()
+    if own.is_empty() { settings_text(k, mut v, "You have no rules of your own yet.", .Meta, k.text_quiet, 0.0, layout.own_rows + 6.0, 672.0, .Left) }
+    for ix in 0..own.len() {
+        index_own_row(s, k, mut v, own[ix], ix, layout.own_rows + ix.to_f32() * 28.0)
+    }
+}
+
+priv fn index_progress(s: State) -> (str, u64) {
+    let files = settings_number(s.settings.count_files)
+    let kept = settings_number(s.settings.count_kept)
+    match s.settings.index_flow {
+        .Idle => ("", 9),
+        .Counting => ("Counting your files. $files so far.", 1),
+        .Counted => {
+            if s.settings.count_complete {
+                ("Ubuntu will index $kept of $files files. This can take a while, and you can keep working.", 9)
+            } else {
+                ("Ubuntu will index at least $kept files. Counting stopped after $files.", 9)
+            }
+        },
+        .Stopped => ("Counting stopped at $files files. Nothing was changed.", 9),
+        .Applying => ("Changing Ubuntu's settings.", 1),
+        .Applied => ("Done. Ubuntu is reading your files now.", 0),
+        .Changed => ("Your rules changed. Ubuntu still uses the earlier ones.", 2),
+        .Failed => ("Ubuntu's settings were not changed. ${s.settings.index_reason}", 3),
+        .Partly => ("Only some settings were changed. Restore brings all of them back.", 2),
+        .Restoring => ("Bringing your earlier settings back.", 1),
+        .Restored => ("Your earlier settings are back.", 0),
+    }
+}
+
+priv fn index_system(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, layout: IndexLayout) {
+    let y = layout.system
+    let _ = settings_group(k, mut v, y, index_system_name(s.shared.platform))
+    if !(s.shared.platform is .Linux) {
+        let system = index_system_name(s.shared.platform)
+        settings_text(k, mut v, "$system keeps its own list. These rules filter what BloodType shows.", .Meta, k.text_quiet, 0.0, y + 52.0, 672.0, .Left)
+        return
+    }
+    settings_text(k, mut v, "Ubuntu skips every folder that holds a .git folder, with everything in it.", .Meta, k.text_quiet, 0.0, y + 52.0, 672.0, .Left)
+    settings_text(k, mut v, "Apply tells Ubuntu to index your whole home folder, except what these rules leave out.", .Meta, k.text_quiet, 0.0, y + 68.0, 672.0, .Left)
+    let buttons = index_buttons(s)
+    let row = y + 96.0
+    let kind = if buttons.primary_quiet { ButtonKind.Quiet } else { ButtonKind.Primary }
+    let top = row + (32.0 - settings_button_height(kind)) / 2.0
+    settings_button(s, k, mut v, .Apply, buttons.primary, 0.0, top, 192.0, kind, !buttons.primary_on, k.canvas, "")
+    let why = if buttons.second_on { "" } else { "There is nothing to restore yet." }
+    settings_button(s, k, mut v, .Second, buttons.second, 200.0, row + 2.0, 184.0, .Quiet, !buttons.second_on, k.canvas, why)
+    let (words, mark) = index_progress(s)
+    index_mark(s, k, mut v, "progress mark", mark, 0.0, row + 46.0)
+    settings_text(k, mut v, words, .Meta, k.text_quiet, if mark == 9 { 0.0 } else { 24.0 }, row + 46.0, 648.0, .Left)
+    let open = s.settings.changes_open
+    index_disclosure(s, k, mut v, .Changes, 0.0, y + 172.0, 672.0, 28.0, open)
+    settings_text(k, mut v, "What Apply changes", .Body, k.text, 24.0, y + 176.0, 400.0, .Left)
+    if !open { return }
+    let filter = Filter.compile(s.shared.settings.rules, s.shared.places.home, [])
+    let names = filter.index_folders().len() + filter.index_files().len()
+    let labels: [str; 3] = ["Folders to index", "Folders that hold .git", "Names to skip"]
+    let values: [str; 3] = ["Your whole home folder", "No longer skipped. The .git folder itself still is", "${settings_number(names)} names from your rules are added"]
+    for i in 0..3u64 {
+        let line = y + 204.0 + i.to_f32() * 28.0
+        settings_text(k, mut v, labels[i], .Meta, k.text, 24.0, line + 6.0, 228.0, .Left)
+        settings_text(k, mut v, values[i], .Meta, k.text_quiet, 260.0, line + 6.0, 412.0, .Left)
+    }
+}
+
+pub fn draw_index(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, from: f32, to: f32) {
+    settings_text(k, mut v, "Index", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    let (status, mark) = index_status(s)
+    settings_strip(k, mut v, 64.0, status, 624.0)
+    index_mark(s, k, mut v, "status mark", mark, 12.0, 74.0)
+    let layout = index_layout(s)
+    index_drives_drawn(s, k, mut v, layout)
+    let _ = settings_group(k, mut v, layout.rules, "Exclusion rules")
+    settings_text(k, mut v, "BloodType leaves out every file and folder that matches a rule. Turn off what you want to find.", .Meta, k.text_quiet, 0.0, layout.rules + 52.0, 672.0, .Left)
+    let groups = catalog()
+    let rules = s.shared.settings.rules.clone()
+    for g in 0..groups.len() {
+        index_group(s, k, mut v, rules, groups[g], g, layout.groups[g], from, to)
+    }
+    index_own(s, k, mut v, layout)
+    index_system(s, k, mut v, layout)
+}

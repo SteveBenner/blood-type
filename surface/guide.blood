@@ -1,0 +1,91 @@
+namespace blood_type
+
+priv const GRAB_POINTS: f32 = 4.0
+
+pub fn grab_moves(s: blood_type.State) -> bool {
+    match s.panel.grab {
+        .Some(grab) => grab.moves,
+        .None => false,
+    }
+}
+
+priv fn grab_land(mut s: blood_type.State, bar: Bar, place: Option<Place>) {
+    s.panel.grab = .None
+    s.shared.spot = s.shared.room().spot(bar)
+    s.shared.settings.place = place
+    s.shared.keep_settings()
+}
+
+pub fn grab_start(mut s: blood_type.State, x: f32, y: f32, clicks: u32) {
+    let room = s.shared.room()
+    if clicks >= 2u32 {
+        grab_land(mut s, room.first(), .None)
+        return
+    }
+    s.panel.grab = .Some(PanelGrab { from_x: x, from_y: y, start: room.bar_of(s.shared.spot) })
+}
+
+pub fn grab_drag(mut s: blood_type.State, x: f32, y: f32) {
+    let .Some(grab) = s.panel.grab else { return }
+    let dx = x - grab.from_x
+    let dy = y - grab.from_y
+    let least = GRAB_POINTS * s.shared.panel_scale().to_f32()
+    if !grab.moves && dx * dx + dy * dy < least * least { return }
+    let room = s.shared.room()
+    let caught = room.snapped(Bar { x: grab.start.x + dx.to_f64(), y: grab.start.y + dy.to_f64() })
+    s.shared.spot = room.spot(caught.bar)
+    s.panel.grab = .Some(PanelGrab { across: caught.across, down: caught.down, moves: true, ..grab })
+}
+
+pub fn grab_drop(mut s: blood_type.State) {
+    if !grab_moves(s) {
+        s.panel.grab = .None
+        return
+    }
+    let room = s.shared.room()
+    let bar = room.settled(room.bar_of(s.shared.spot))
+    grab_land(mut s, bar, room.place(bar))
+}
+
+pub fn grab_listen(mut v: ui.View<blood_type.Msg>) {
+    let mask = ui.InputMask.of(.Move).with(.Leave).with(.Down).with(.Up).with(.Cancel)
+    v.on_input_masked(mask) { move e =>
+        match e.kind {
+            .Down { button, clicks } => if button is .Left { panel_send(.Grab { x: e.rect.x + e.x, y: e.rect.y + e.y, clicks: clicks }) } else { .Pass },
+            .Move => panel_send(.Drag { x: e.rect.x + e.x, y: e.rect.y + e.y }),
+            .Up { .. } | .Cancel => panel_send(.Drop),
+            .Leave => panel_send(.Out { id: "bar" }),
+            _ => .Pass,
+        }
+    }
+}
+
+priv fn guide_line(k: Kit, mut v: ui.View<blood_type.Msg>, at: f32, long: f32, down: bool, caught: bool) {
+    let thick: f32 = if caught { 2.0 } else { 1.0 }
+    let ink = if caught { k.match_mark } else { k.text_quiet.with_alpha(0.28) }
+    let ground = k.background.with_alpha(0.28)
+    let near = std.f32.max(1.0, at - thick / 2.0)
+    if down {
+        k.fill(mut v, ui.Rect.new(near - 1.0, 0.0, thick + 2.0, long), ground, 0.0)
+        k.fill(mut v, ui.Rect.new(near, 0.0, thick, long), ink, 0.0)
+    } else {
+        k.fill(mut v, ui.Rect.new(0.0, near - 1.0, long, thick + 2.0), ground, 0.0)
+        k.fill(mut v, ui.Rect.new(0.0, near, long, thick), ink, 0.0)
+    }
+}
+
+pub fn draw_guide(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
+    let .Some(grab) = s.panel.grab else { return }
+    if !grab.moves { return }
+    let room = s.shared.room()
+    let across = room.stops_across()
+    let down = room.stops_down()
+    for i in 0..3u64 {
+        let x = across[i] + room.bar_wide() * i.to_f64() / 2.0
+        guide_line(k, mut v, x.to_f32(), room.area.h.to_f32(), true, grab.across == .Some(i))
+    }
+    for i in 0..5u64 {
+        let y = down[i] + BAR_TALL * room.shown / 2.0
+        guide_line(k, mut v, y.to_f32(), room.area.w.to_f32(), false, grab.down == .Some(i))
+    }
+}

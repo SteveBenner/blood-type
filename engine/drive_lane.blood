@@ -1,0 +1,103 @@
+namespace blood_type
+
+const DRIVES_STALE_S: i64 = 1_800
+const DRIVES_AGAIN_S: i64 = 300
+const SECOND_NS: i64 = 1_000_000_000
+
+struct DriveMiss {
+    path: str
+    at: i64
+}
+
+struct DriveDesk {
+    at: Places
+    program: str
+    missed: Vec<DriveMiss>
+}
+
+fn DriveDesk.missed_lately(d: DriveDesk, path: str, now: i64) -> bool {
+    for miss in d.missed {
+        if miss.path == path && now - miss.at < DRIVES_AGAIN_S { return true }
+    }
+    false
+}
+
+fn DriveDesk.settle(mut d: DriveDesk, path: str, answered: bool, now: i64) {
+    d.missed = [miss.clone() for miss in d.missed if miss.path != path]
+    if !answered { d.missed.push(DriveMiss { path: path.clone(), at: now }) }
+}
+
+fn drive_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / SECOND_NS }
+
+fn drive_reported(d: DriveDesk, drive: Drive, now: i64) -> (DriveReport, str) needs { std.sys.Fs } {
+    let report = DriveReport { drive: drive.clone() }
+    let rules = ""
+    if list_head(d.at, drive) is .Some(head) {
+        report.state = if head.cut { DriveState.Cut } else { DriveState.Ready }
+        report.names = head.names
+        report.listed_at = head.listed_at
+        rules = head.rules.clone()
+    }
+    if d.missed_lately(drive.path, now) { report.state = .Silent }
+    (report, rules)
+}
+
+fn drive_list(mail: Mail, mut d: DriveDesk, rules: Rules, serial: u64, mut report: DriveReport) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let made: Result<Option<DriveHead>, Trouble> = try list_drive(d.at, d.program, report.drive, rules, { => mail.drives_are_old(serial) })
+    match made {
+        .Ok(.Some(head)) => {
+            report.state = if head.cut { DriveState.Cut } else { DriveState.Ready }
+            report.names = head.names
+            report.listed_at = head.listed_at
+            d.settle(report.drive.path, true, drive_seconds())
+        }
+        .Ok(.None) => {}
+        .Err(why) => {
+            report.state = .Silent
+            d.settle(report.drive.path, false, drive_seconds())
+            note(d.at, "drive_silent", [("why", trouble_name(why))])
+        }
+    }
+}
+
+fn drive_look(mail: Mail, mut d: DriveDesk, rules: Rules, serial: u64, refresh: bool) needs { Drives, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } fails { Trouble } {
+    let mark = rules_mark(rules)
+    let now = drive_seconds()
+    let reports: Vec<DriveReport> = []
+    let due: Vec<u64> = []
+    for drive in Drives.list()? {
+        let (report, made_for) = drive_reported(d, drive, now)
+        let stale = report.listed_at == 0 || made_for != mark || (refresh && now - report.listed_at > DRIVES_STALE_S)
+        if stale && drive_is_on(rules, drive) && !(report.state is .Silent) { due.push(reports.len()) }
+        reports.push(report)
+    }
+    mail.answer(.DrivesSeen { serial, drives: reports.clone(), done: due.is_empty() })
+    if due.is_empty() { return }
+    lists_open(d.at)?
+    for i in 0..due.len() {
+        if mail.drives_are_old(serial) { return }
+        let at = due[i]
+        reports[at].state = .Listing
+        mail.answer(.DrivesSeen { serial, drives: reports.clone(), done: false })
+        drive_list(mail, mut d, rules, serial, mut reports[at])
+        if mail.drives_are_old(serial) { return }
+        mail.answer(.DrivesSeen { serial, drives: reports.clone(), done: i + 1 == due.len() })
+    }
+    lists_clean(d.at, reports, std.sys.Clock.wall().ns)?
+}
+
+pub fn drive_lane(mail: Mail, at: Places, program: str) needs { Drives, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    let desk = DriveDesk { at: at.clone(), program: program.clone(), missed: [] }
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.drive.recv()
+        let .Ok(ask) = move came else { return }
+        match ask {
+            .FindDrives { rules, serial, refresh } => {
+                if mail.drives_are_old(serial) { continue }
+                let looked: Result<(), Trouble> = try drive_look(mail, mut desk, rules, serial, refresh)
+                if looked is .Err(why) { mail.answer(.DrivesFailed { serial, why: why.clone() }) }
+            }
+            _ => {}
+        }
+    }
+}

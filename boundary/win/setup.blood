@@ -1,0 +1,22 @@
+namespace blood_type.win
+
+pub layer blood_type.Setup.Windows(move env: std.sys.EnvMap): blood_type.Setup needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn allowed() -> bool { blood_type.setup_allowed(env) }
+
+    fn system() -> str { "windows-x64" }
+
+    fn describe() -> Vec<blood_type.Fact> { [blood_type.Fact { label: "System", value: "Windows" }] }
+
+    fn stands() -> Option<str> { .Some("BloodType does not replace itself on Windows yet.") }
+
+    fn unpack(_package: str, _folder: str, _version: str) -> str fails { blood_type.Trouble } { fail .Unsupported { what: "installing an update" } }
+
+    fn install(_staged: str, _kept: str) fails { blood_type.Trouble } { fail .Unsupported { what: "installing an update" } }
+
+    fn begin_again() fails { blood_type.Trouble } { fail .Unsupported { what: "installing an update" } }
+
+    fn open_page(address: str) fails { blood_type.Trouble } {
+        let root = windows_root(env)
+        blood_type.setup_start(["$root\\System32\\rundll32.exe", "url.dll,FileProtocolHandler", address.clone()], blood_type.setup_env(env))?
+    }
+}

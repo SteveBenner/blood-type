@@ -1,0 +1,97 @@
+namespace blood_type
+
+pub enum Ask {
+    Find { query: Query }
+    More { query: Query, from: u64 }
+    Take { names: Names }
+    TakeRecent { entries: Vec<Entry> }
+    Windows { classes: Vec<str> }
+    RefreshApps
+    Taste { tone: u8, recent: Vec<str> }
+    Learn { query: str, id: str }
+    ForgetChoices
+    Forget { path: str, hidden: bool }
+    TryGlob { glob: str, serial: u64 }
+    Dig { query: Query, from: u64, seen: Vec<str> }
+    Sift { rules: Rules, drives: Vec<DriveReport> }
+    RefreshRecent
+    Preview { entry: Entry, pixels: u32, serial: u64, far: bool }
+    Prepare { entries: Vec<Entry>, pixels: u32 }
+    Icon { entry: Entry, pixels: u32 }
+    Choices { entry: Entry, serial: u64 }
+    Open { entry: Entry, verb: Verb, startup: Option<str>, query: str }
+    Choose { entry: Entry, choice: Entry, startup: Option<str>, query: str }
+    Alternate { entry: Entry, act: Alternate }
+    Save { settings: Settings }
+    Login { on: bool }
+    FollowPointer
+    KeyRival { want: Shortcut }
+    TakeKey { want: Shortcut }
+    GiveKeyBack
+    Load { rules: Rules, drives: Vec<DriveReport> }
+    FindDrives { rules: Rules, serial: u64, refresh: bool }
+    Report
+    CountFiles { rules: Rules, serial: u64 }
+    ApplyIndex { rules: Rules }
+    RestoreIndex
+    CheckRelease
+    GetRelease { release: Release, serial: u64 }
+    Describe
+    SendReport { report: Report }
+    OpenPage { address: str }
+}
+
+pub enum Answer {
+    Found { page: Page }
+    Pictured { serial: u64, preview: Preview }
+    PreviewFailed { serial: u64, path: str, why: Trouble, facts: Vec<Fact> }
+    Iconed { id: str, pixels: u32, picture: Picture }
+    IconMissing { id: str, pixels: u32 }
+    Opened { entry: Entry, query: str, copied: bool }
+    OpenFailed { name: str, why: Trouble }
+    Alternated { act: Alternate, path: str }
+    TrashFailed { name: str, why: Trouble }
+    Choices { serial: u64, choices: Vec<Entry> }
+    Indexed { report: IndexReport }
+    Counted { serial: u64, census: Census, done: bool }
+    CountFailed { serial: u64, why: Trouble }
+    IndexChanged { report: IndexReport }
+    IndexChangeFailed { why: Trouble }
+    NamesLoaded { count: u64, refused: u64 }
+    NamesFailed { why: Trouble }
+    DrivesSeen { serial: u64, drives: Vec<DriveReport>, done: bool }
+    DrivesFailed { serial: u64, why: Trouble }
+    GlobCounted { serial: u64, files: u64 }
+    LearnedCount { count: u64 }
+    Saved
+    SaveFailed { why: Trouble }
+    LoginChanged { on: bool }
+    LoginFailed { on: bool, why: Trouble }
+    KeyRivalled { name: Option<str> }
+    KeyMoved { taken: bool }
+    KeyMoveFailed { why: Trouble }
+    ReleaseSeen { release: Release }
+    ReleaseMissed { why: Trouble }
+    ReleaseStep { serial: u64, stage: ReleaseStage, bytes: u64 }
+    ReleaseFailed { serial: u64, why: Trouble }
+    Described { facts: Vec<Fact>, system: str, stuck: Option<str>, allowed: bool }
+    ReportOpened { paste: Option<str> }
+    ReportFailed { why: Trouble }
+    PageFailed { why: Trouble }
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Lane { Search, Deep, Look, Icon, System, Index, Drive, Release }
+
+pub fn lane_of(ask: Ask) -> Lane {
+    match ask {
+        .Find { .. } | .More { .. } | .Take { .. } | .TakeRecent { .. } | .Windows { .. } | .RefreshApps | .Taste { .. } | .Learn { .. } | .ForgetChoices | .Forget { .. } | .TryGlob { .. } => .Search
+        .Dig { .. } | .Sift { .. } | .RefreshRecent => .Deep
+        .Preview { .. } | .Prepare { .. } => .Look
+        .Icon { .. } | .Choices { .. } => .Icon
+        .Open { .. } | .Choose { .. } | .Alternate { .. } | .Save { .. } | .Login { .. } | .FollowPointer | .KeyRival { .. } | .TakeKey { .. } | .GiveKeyBack => .System
+        .Load { .. } | .Report | .CountFiles { .. } | .ApplyIndex { .. } | .RestoreIndex => .Index
+        .FindDrives { .. } => .Drive
+        .CheckRelease | .GetRelease { .. } | .Describe | .SendReport { .. } | .OpenPage { .. } => .Release
+    }
+}

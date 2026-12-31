@@ -1,0 +1,31 @@
+namespace blood_type.mac
+
+const MOUNT: str = "/sbin/mount"
+const MOUNT_BYTES: u64 = 1_048_576
+const MOUNT_MS: u64 = 5_000
+
+fn mount_drive(line: str, home: str) -> Option<blood_type.Drive> {
+    let middle = line.find(" on /") ?? line.len()
+    let open = line.rfind(" (") ?? 0
+    if middle + 4 >= open { return .None }
+    let path = line[middle + 4..open].clone()
+    if !blood_type.drive_place_fits(path, home) { return .None }
+    let facts = std.text.split_views(line[open + 2..].clone(), ",")
+    if facts.len() == 0 { return .None }
+    let .Some(kind) = blood_type.drive_kind(facts[0].to_owned(), line[0..middle].clone()) else { return .None }
+    .Some(blood_type.drive_from(path, kind))
+}
+
+pub layer blood_type.Drives.Mac(move home: str): blood_type.Drives needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn list() -> Vec<blood_type.Drive> fails { blood_type.Trouble } {
+        let answer = blood_type.run([MOUNT], MOUNT_BYTES, MOUNT_MS, { => false })?
+        if !answer.ok() { fail .Broken { why: "the list of mounted drives cannot be read" } }
+        let drives: Vec<blood_type.Drive> = []
+        for line in std.text.split_views(answer.text(), "\n") {
+            if mount_drive(line.to_owned(), home) is .Some(drive) { blood_type.drive_add(mut drives, drive.clone()) }
+        }
+        blood_type.add_folders_of("$home/Library/CloudStorage", true, mut drives)?
+        blood_type.add_folders_of(home, false, mut drives)?
+        drives
+    }
+}

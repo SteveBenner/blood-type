@@ -1,0 +1,142 @@
+namespace blood_type
+
+const LISTS_SCHEMA: u32 = 1
+const LISTS_HEAD_BYTES: u64 = 8_192
+const LISTS_UNUSED_NS: i64 = 2_592_000_000_000_000
+pub const LISTS_MAX_BYTES: u64 = 67_108_864
+
+@derive(std.Json)
+pub struct DriveHead {
+    schema: u32
+    path: str
+    rules: str
+    names: u64
+    cut: bool
+    listed_at: i64
+}
+
+pub fn lists_folder(at: Places) -> str { "${at.cache}/drives" }
+
+fn lists_name(path: str) -> str {
+    let digest = std.hash.blake3(path)
+    let digits: [u8] = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(24)
+    for i in 0..12u64 {
+        out.push_byte(digits[(digest[i] >> 4u8).to_u64()])
+        out.push_byte(digits[(digest[i] & 15u8).to_u64()])
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn list_file(at: Places, drive: Drive) -> str { "${lists_folder(at)}/${lists_name(drive.path)}.list" }
+
+pub fn rules_mark(rules: Rules) -> str {
+    let plain = Rules { drives_off: [], drives_on: [], ..rules.clone() }
+    lists_name("$VERSION ${std.json.encode(plain)}")
+}
+
+pub fn lists_open(at: Places) needs { std.sys.Fs } fails { Trouble } {
+    let folder = lists_folder(at)
+    std.sys.Fs.create_dir_mode(folder, 0o700) catch { std.sys.IoError { kind, .. } => {
+        if !(kind is .Exists) { fail drives_trouble("the folder of the drive lists", kind) }
+    } }
+}
+
+pub fn list_head(at: Places, drive: Drive) -> Option<DriveHead> needs { std.sys.Fs } {
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open(list_file(at, drive), std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let held = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, 0, LISTS_HEAD_BYTES, mut held)?
+        let text = std.text.from_utf8_lossy(held.view_of())
+        let line = text[0..text.find("\n") ?? 0].clone()
+        let head = std.json.decode<DriveHead>(line)?
+        if head.schema == LISTS_SCHEMA && head.path == drive.path { .Some(head) } else { .None }
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.json.Bad { .. } => .None
+    }
+}
+
+pub fn list_write(at: str, head: DriveHead, body: [u8]) needs { std.sys.Fs } fails { Trouble } {
+    let out = std.bytes.Bytes.with_capacity(body.len + LISTS_HEAD_BYTES)
+    out.push_str(std.json.encode(head))
+    out.push_byte('\n')
+    out.push_bytes(body)
+    std.sys.Fs.write_atomic(at, out.view_of()) catch { std.sys.IoError { kind, .. } => fail drives_trouble("the list of the drive", kind) }
+}
+
+pub fn head_for(path: str, rules: str, names: u64, cut: bool, listed_at: i64) -> DriveHead {
+    DriveHead { schema: LISTS_SCHEMA, path: path.clone(), rules: rules.clone(), names, cut, listed_at }
+}
+
+pub fn list_folder_line(mut out: std.bytes.Bytes, folder: str) {
+    out.push_byte('/')
+    out.push_str(folder)
+    out.push_byte('\n')
+}
+
+pub fn list_entry_line(mut out: std.bytes.Bytes, name: str, is_folder: bool, modified: i64, bytes: u64) {
+    out.push_byte(if is_folder { 'd' } else { 'f' })
+    out.push_str("$modified\t$bytes\t")
+    out.push_str(name)
+    out.push_byte('\n')
+}
+
+fn list_entry(line: str, folder: str, shown: str) -> Option<Entry> {
+    let first = line.find("\t") ?? 0
+    if first == 0 { return .None }
+    let rest = line[first + 1..].clone()
+    let second = rest.find("\t") ?? 0
+    if second == 0 { return .None }
+    let name = rest[second + 1..].clone()
+    if name.is_empty() { return .None }
+    let is_folder = line.starts_with("d")
+    let path = "$folder/$name"
+    .Some(Entry {
+        kind: if is_folder { Kind.Folder } else { Kind.File }
+        id: path.clone()
+        name
+        detail: shown.clone()
+        path
+        icon: if is_folder { "folder" } else { "" }
+        words: ""
+        modified: std.num.parse_i64(line[1..first].clone()) ?? 0
+        bytes: std.num.parse_u64(rest[0..second].clone()) ?? 0
+    })
+}
+
+pub fn list_read(at: Places, drive: Drive, take: (move Entry) -> bool) needs { std.sys.Fs } fails { Trouble } {
+    let held = std.sys.Fs.read_regular_bounded(list_file(at, drive), LISTS_MAX_BYTES + LISTS_HEAD_BYTES) catch { std.sys.IoError { kind, .. } => {
+        if kind is .NotFound { return }
+        fail drives_trouble("the list of the drive", kind)
+    } }
+    let folder = drive.path.clone()
+    let shown = shown_folder(folder, at.home)
+    let first = true
+    for line in std.text.split_views(std.text.from_utf8_lossy(held.view_of()), "\n") {
+        if first {
+            first = false
+            continue
+        }
+        if line.starts_with("/") {
+            folder = if line.len() == 1 { drive.path.clone() } else { "${drive.path}$line" }
+            shown = shown_folder(folder, at.home)
+            continue
+        }
+        let .Some(entry) = list_entry(line.to_owned(), folder, shown) else { continue }
+        if !take(move entry) { return }
+    }
+}
+
+pub fn lists_clean(at: Places, drives: [DriveReport], now_ns: i64) needs { std.sys.Fs } fails { Trouble } {
+    let folder = lists_folder(at)
+    let kept = [list_file(at, report.drive) for report in drives]
+    try {
+        for entry in std.sys.Fs.list(folder)? {
+            let path = "$folder/${entry.name}"
+            if kept.contains(path) { continue }
+            if now_ns - std.sys.Fs.stat(path)?.modified.ns > LISTS_UNUSED_NS { std.sys.Fs.remove(path)? }
+        }
+    } catch { std.sys.IoError { kind, .. } => fail drives_trouble("the folder of the drive lists", kind) }
+}

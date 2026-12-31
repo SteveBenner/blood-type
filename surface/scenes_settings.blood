@@ -1,0 +1,235 @@
+namespace blood_type
+
+priv fn scenes_page(mut s: State, page: SettingsPage) {
+    s.settings.shown = true
+    s.settings.page = page
+    s.settings.history = []
+    s.settings.focus = .None
+    s.settings.ring = false
+    s.settings.scroll = 0.0
+    s.shared.index = .Some(IndexReport { state: .Ready, files: 48210, whole_home: false, skips_git: true, can_restore: false, note: "" })
+    s.shared.learned = 42
+    s.shared.shortcut = .Active
+    s.shared.places.home = "/demo/ada"
+    s.shared.places.settings = "/demo/ada/.config/blood-type"
+    s.shared.places.data = "/demo/ada/.local/share/blood-type"
+}
+
+priv fn scenes_release(mut s: State) {
+    s.release.system = "linux-x64"
+    s.release.stage = .Offered
+    s.release.checked_at = "Dec 30, 2026, 9:14 PM"
+    s.release.offer = .Some(Release {
+        schema: RELEASE_SCHEMA,
+        version: "9.8.7",
+        published_at: "2026-12-30T20:00:00Z",
+        notes: [
+            ReleaseNote { kind: "added", text: "Settings, Updates: BloodType looks for a new release when it starts and every hour, and offers it with its notes, date, and size." },
+            ReleaseNote { kind: "added", text: "Settings, Report an issue." },
+            ReleaseNote { kind: "fixed", text: "The Dock opens BloodType again after its window was closed." },
+        ],
+        files: [ReleaseFile { system: "linux-x64", name: "a", bytes: 4_812_345, sha256: "" }],
+    })
+}
+
+priv fn scenes_presets(mut s: State) {
+    let _ = save_preset(mut s.shared.settings.look, "Late evening", s.shared.system_dark)
+    let _ = save_preset(mut s.shared.settings.look, "Paper", s.shared.system_dark)
+}
+
+priv fn scenes_popover(mut s: State, role: u64, typed: str) {
+    let color = appearance_rgba(s, role)
+    let hsv = to_hsv(color)
+    let opacity = s.shared.settings.look.opacity
+    s.settings.popover = .Some(SettingsPopover { role, h: hsv.h, s: hsv.s, v: hsv.v, a: color.a, before_opacity: opacity, bad_hex: typed == "#12zz" })
+    s.settings.hex.set(if typed.is_empty() { hex(color) } else { typed })
+    s.settings.pictures.offer(popover_field_name(s.settings.field_side), popover_field_picture(hsv.h))
+    s.settings.pictures.offer(popover_hue_name(s.settings.hue_side), popover_hue_picture())
+    s.shared.settings.look.swatches = ["#7aa2f7", "#e0af68", "#9ece6a"]
+    s.settings.scroll = std.f32.min(appearance_layout(s).colors, settings_scroll_most(s))
+}
+
+priv fn scenes_weak(mut s: State, gradient: bool) {
+    let dark = appearance_dark(s)
+    if gradient {
+        appearance_set(mut s.shared.settings.look, dark, 0, .Some("#101216"))
+        appearance_set(mut s.shared.settings.look, dark, 8, .Some("#f2f3f5"))
+        if dark { s.shared.settings.look.dark.gradient = true } else { s.shared.settings.look.light.gradient = true }
+    } else {
+        appearance_set(mut s.shared.settings.look, dark, 3, .Some(if dark { "#4a4c52" } else { "#c4c6ca" }))
+    }
+    s.shared.repaint()
+}
+
+priv fn scenes_own(mut s: State) {
+    s.shared.settings.rules.own = [OwnGlob { glob: "*.log" }, OwnGlob { glob: "Backups", on: false }, OwnGlob { glob: "**/render-cache/**" }]
+    s.settings.rule_counts.push(SettingsRuleCount { glob: "*.log", files: 318 })
+}
+
+priv fn scenes_typed(mut s: State, text: str) {
+    scenes_page(mut s, .Index)
+    scenes_own(mut s)
+    s.settings.own_field.value = text.clone()
+    s.settings.glob_of = text.clone()
+    s.settings.glob_files = .Some(1204u64)
+    s.settings.scroll = settings_scroll_most(s)
+}
+
+priv fn scenes_drives(mut s: State) {
+    s.shared.settings.rules.drives_on = []
+    s.shared.drives = [
+        DriveReport { drive: drive_from("/demo/ada/pCloudDrive", .Cloud), state: .Ready, names: 48210, listed_at: 1 },
+        DriveReport { drive: drive_from("/demo/ada/Dropbox", .Folder), state: .Listing },
+        DriveReport { drive: drive_from("/demo/ada/Archive on the old server in the basement", .Cloud), state: .Silent },
+        DriveReport { drive: drive_from("/media/ada/studio", .Network) },
+    ]
+}
+
+priv fn scenes_index(mut s: State, flow: IndexFlow) {
+    scenes_page(mut s, .Index)
+    s.settings.index_flow = flow
+    s.settings.count_files = 61200
+    s.settings.count_kept = 48210
+    s.settings.index_reason = "Permission denied."
+    s.settings.scroll = settings_scroll_most(s)
+}
+
+pub fn settings_scene(name: str, mut s: blood_type.State) -> bool {
+    s.settings.popover = .None
+    s.settings.confirm = .None
+    s.settings.tip = .None
+    s.settings.recording = false
+    s.settings.changes_open = false
+    match name {
+        "settings-appearance" => scenes_page(mut s, .Appearance),
+        "settings-appearance-lower" => {
+            scenes_page(mut s, .Appearance)
+            scenes_presets(mut s)
+            s.settings.scroll = settings_scroll_most(s)
+        },
+        "settings-color-popover" => {
+            scenes_page(mut s, .Appearance)
+            scenes_popover(mut s, 4, "")
+        },
+        "settings-color-popover-text" => {
+            scenes_page(mut s, .Appearance)
+            scenes_popover(mut s, 1, "#12zz")
+        },
+        "settings-contrast-weak" => {
+            scenes_page(mut s, .Appearance)
+            scenes_weak(mut s, false)
+        },
+        "settings-contrast-gradient" => {
+            scenes_page(mut s, .Appearance)
+            scenes_weak(mut s, true)
+            s.settings.scroll = std.f32.min(appearance_layout(s).gradient, settings_scroll_most(s))
+        },
+        "settings-search" => {
+            scenes_page(mut s, .Search)
+            s.shared.clips = true
+            s.shared.settings.learn = false
+        },
+        "settings-index" => {
+            scenes_page(mut s, .Index)
+            scenes_drives(mut s)
+            s.settings.open_groups = [0]
+            s.shared.settings.rules.globs_off = [catalog()[1].globs[0].glob.clone()]
+        },
+        "settings-index-own" => scenes_typed(mut s, "*.tmp"),
+        "settings-index-own-invalid" => scenes_typed(mut s, "{a,b"),
+        "settings-index-own-duplicate" => scenes_typed(mut s, "*.log"),
+        "settings-index-apply" => {
+            scenes_index(mut s, .Counting)
+            s.settings.changes_open = true
+            s.settings.scroll = settings_scroll_most(s)
+        },
+        "settings-index-counted" => scenes_index(mut s, .Counted),
+        "settings-index-applied" => scenes_index(mut s, .Applied),
+        "settings-index-failed" => scenes_index(mut s, .Failed),
+        "settings-shortcut" => scenes_page(mut s, .Shortcut),
+        "settings-shortcut-recording" => {
+            scenes_page(mut s, .Shortcut)
+            s.settings.recording = true
+            s.settings.record_mods = ui.Mods { cmd: true }
+        },
+        "settings-shortcut-taken" => {
+            scenes_page(mut s, .Shortcut)
+            s.shared.shortcut = .Taken
+            s.settings.focus = .Some(.TakeOver)
+            s.settings.ring = true
+        },
+        "settings-shortcut-key-failed" => {
+            scenes_page(mut s, .Shortcut)
+            s.shared.shortcut = .Taken
+            s.settings.key_failed = "Ubuntu did not answer."
+        },
+        "settings-unsaved" => {
+            scenes_page(mut s, .Search)
+            s.shared.unsaved = "The disk is full."
+        },
+        "settings-damaged" => {
+            scenes_page(mut s, .Appearance)
+            s.shared.settings_note = "Your settings were damaged. BloodType uses its defaults."
+        },
+        "settings-shortcut-refused" => {
+            scenes_page(mut s, .Shortcut)
+            s.shared.shortcut = .Refused
+        },
+        "settings-updates" => {
+            scenes_page(mut s, .Updates)
+            scenes_release(mut s)
+        },
+        "settings-update-dialog" => {
+            scenes_page(mut s, .Updates)
+            scenes_release(mut s)
+            release_show(mut s)
+        },
+        "settings-update-progress" => {
+            scenes_page(mut s, .Updates)
+            scenes_release(mut s)
+            release_show(mut s)
+            s.release.stage = .Downloading
+            s.release.got = 2_100_000
+        },
+        "settings-update-failed" => {
+            scenes_page(mut s, .Updates)
+            scenes_release(mut s)
+            release_show(mut s)
+            s.release.stage = .Failed
+            s.release.why = "The download does not match the release, so it was not installed."
+        },
+        "settings-report" => {
+            scenes_page(mut s, .Report)
+            s.release.facts = [Fact { label: "System", value: "Ubuntu 26.04.1 LTS" }, Fact { label: "Desktop", value: "ubuntu:GNOME, wayland" }]
+        },
+        "settings-about" => scenes_page(mut s, .About),
+        "settings-focus" => {
+            scenes_page(mut s, .Appearance)
+            s.settings.focus = .Some(Act.Slide { which: .Opacity })
+            s.settings.ring = true
+        },
+        "settings-focus-search" => {
+            scenes_page(mut s, .Search)
+            s.settings.focus = .Some(.Learn)
+            s.settings.ring = true
+        },
+        "settings-focus-index" => {
+            scenes_page(mut s, .Index)
+            s.settings.focus = .Some(.OwnInput)
+            s.settings.ring = true
+            s.settings.scroll = std.f32.min(index_layout(s).own, settings_scroll_most(s))
+        },
+        "settings-focus-button" => {
+            scenes_page(mut s, .Appearance)
+            s.settings.focus = .Some(.OpenPanel)
+            s.settings.ring = true
+        },
+        "settings-focus-tile" => {
+            scenes_page(mut s, .Appearance)
+            s.settings.focus = .Some(Act.Tile { ix: 2 })
+            s.settings.ring = true
+        },
+        _ => return false,
+    }
+    true
+}

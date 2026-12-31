@@ -1,0 +1,296 @@
+namespace blood_type
+
+priv const MENU_WIDE: f32 = 256.0
+priv const MENU_ITEM: f32 = 28.0
+priv const MENU_LINE: f32 = 9.0
+priv const MENU_HEADING: f32 = 24.0
+priv const MENU_INSET: f32 = 6.0
+priv const MENU_WAIT_MS: u64 = 250
+priv const MENU_GLOB_BYTES: str = "*?[]{}\\!#\n\r"
+
+pub fn menu_open(s: blood_type.State) -> bool { s.panel.menu is .Some(_) }
+
+priv fn menu_ready(s: blood_type.State, menu: PanelMenu) -> bool { !menu.waiting || s.shared.now_ns >= menu.since + panel_ns(MENU_WAIT_MS) }
+
+pub fn menu_waits(s: blood_type.State) -> bool {
+    match s.panel.menu {
+        .Some(menu) => menu.waiting,
+        .None => false,
+    }
+}
+
+pub fn menu_tick(mut s: blood_type.State) {
+    let .Some(menu) = s.panel.menu.clone() else { return }
+    if !menu.waiting || !menu_ready(s, menu) { return }
+    menu.waiting = false
+    s.panel.menu = .Some(menu)
+}
+
+pub fn menu_glob(s: blood_type.State, entry: Entry) -> Option<str> {
+    if s.panel.mode is .Path || !(entry.kind is .File || entry.kind is .Folder) { return .None }
+    let home = s.shared.places.home.clone()
+    if home.is_empty() || !entry.path.starts_with("$home/") { return .None }
+    for i in 0..entry.path.len() {
+        if std.text.find_byte_in(MENU_GLOB_BYTES, 0u64, MENU_GLOB_BYTES.len(), entry.path.byte(i)) < MENU_GLOB_BYTES.len() { return .None }
+    }
+    if glob_problem(entry.path) is .Some(_) { return .None }
+    .Some(entry.path.clone())
+}
+
+priv fn menu_can_trash(s: blood_type.State, entry: Entry) -> bool {
+    if s.shared.platform is .Windows { return false }
+    let path = entry.path.clone()
+    path.starts_with("/") && path.len() > 1u64 && !s.shared.places.home.starts_with(path)
+}
+
+priv fn menu_keys(s: blood_type.State, alt: bool) -> str {
+    let mac = s.shared.platform is .MacOs
+    if alt { if mac { "Option+Enter" } else { "Alt+Enter" } } else if mac { "Cmd+Enter" } else { "Ctrl+Enter" }
+}
+
+priv fn menu_choices(mut items: Vec<MenuItem>, choices: [Entry], heading: str) {
+    let first = true
+    for choice in choices {
+        if choice.id == CHOICE_TERMINAL { continue }
+        items.push(MenuItem { act: MenuAct.With { choice: choice.clone() }, label: choice.name.clone(), heading: if first { heading.clone() } else { "" }, line: first })
+        first = false
+    }
+}
+
+priv fn menu_path_items(s: blood_type.State, entry: Entry, choices: [Entry]) -> Vec<MenuItem> {
+    let items: Vec<MenuItem> = []
+    let folder = entry.kind is .Folder
+    items.push(MenuItem { act: .Act, label: if folder { "Browse" } else { "Open" }, keys: "Enter" })
+    if folder { items.push(MenuItem { act: .Open, label: "Open folder", keys: menu_keys(s, false) }) }
+    items.push(MenuItem { act: .Reveal, label: "Show in folder", keys: if folder { "" } else { menu_keys(s, false) } })
+    menu_choices(mut items, choices, "Open with")
+    let line = true
+    for choice in choices {
+        if choice.id != CHOICE_TERMINAL { continue }
+        items.push(MenuItem { act: MenuAct.With { choice: choice.clone() }, label: choice.name.clone(), line: line })
+        line = false
+    }
+    items.push(MenuItem { act: .CopyPath, label: "Copy path", keys: menu_keys(s, true), line: line })
+    items.push(MenuItem { act: .CopyName, label: "Copy name" })
+    line = true
+    if menu_glob(s, entry) is .Some(_) {
+        items.push(MenuItem { act: .Hide, label: "Hide from results", line: line })
+        line = false
+    }
+    if menu_can_trash(s, entry) { items.push(MenuItem { act: .Trash, label: "Move to Trash", line: line }) }
+    items
+}
+
+priv fn menu_items(s: blood_type.State, entry: Entry, choices: [Entry]) -> Vec<MenuItem> {
+    match entry.kind {
+        .File | .Folder => menu_path_items(s, entry, choices),
+        .App => {
+            let items: Vec<MenuItem> = [MenuItem { act: .Act, label: panel_verb(entry.verb), keys: "Enter" }]
+            menu_choices(mut items, choices, "")
+            if !entry.path.is_empty() { items.push(MenuItem { act: .Reveal, label: "Show in folder", keys: menu_keys(s, false), line: true }) }
+            items.push(MenuItem { act: .CopyName, label: "Copy name", line: entry.path.is_empty() })
+            items
+        },
+        .Emoji => [MenuItem { act: .Act, label: panel_verb(entry.verb), keys: "Enter" }, MenuItem { act: .CopyName, label: "Copy name", line: true }],
+        .Action | .Clip => [],
+    }
+}
+
+pub fn menu_show(mut s: blood_type.State, x: f32, y: f32, by_key: bool) {
+    let .Some(entry) = panel_entry(s) else { return }
+    let items = menu_items(s, entry, [])
+    if items.is_empty() { return }
+    s.panel.menu_serial += 1u64
+    let serial = s.panel.menu_serial
+    let asks = !(entry.kind is .Emoji)
+    if asks { s.shared.ask(Ask.Choices { entry: entry.clone(), serial: serial }) }
+    s.panel.hover = .None
+    s.panel.over = ""
+    s.panel.menu = .Some(PanelMenu { entry: entry, items: items, chosen: if by_key { .Some(0u64) } else { .None }, x: x, y: y, since: std.num.max(s.shared.now_ns, 1u64), waiting: asks, serial: serial })
+}
+
+pub fn menu_hear(mut s: blood_type.State, serial: u64, choices: [Entry]) {
+    let .Some(menu) = s.panel.menu.clone() else { return }
+    if menu.serial != serial || menu_ready(s, menu) { return }
+    menu.items = menu_items(s, menu.entry, choices)
+    menu.waiting = false
+    s.panel.menu = .Some(menu)
+}
+
+priv fn menu_choose(mut s: blood_type.State, at: u64) {
+    let .Some(menu) = s.panel.menu.clone() else { return }
+    if at >= menu.items.len() || menu.chosen == .Some(at) { return }
+    menu.chosen = .Some(at)
+    menu.armed = false
+    s.panel.menu = .Some(menu)
+}
+
+priv fn menu_step(mut s: blood_type.State, by: i64) {
+    let .Some(menu) = s.panel.menu.clone() else { return }
+    let last = menu.items.len().to_i64() - 1
+    let next = if menu.chosen is .Some(at) { std.num.clamp(at.to_i64() + by, 0, last) } else if by > 0 { 0 } else { last }
+    menu_choose(mut s, next.to_u64())
+}
+
+priv fn menu_hide(mut s: blood_type.State, entry: Entry) {
+    let .Some(glob) = menu_glob(s, entry) else { return }
+    let known = false
+    for i in 0..s.shared.settings.rules.own.len() {
+        if s.shared.settings.rules.own[i].glob == glob {
+            s.shared.settings.rules.own[i].on = true
+            known = true
+        }
+    }
+    if !known { s.shared.settings.rules.own.push(OwnGlob { glob: glob }) }
+    s.shared.keep_settings()
+    let rules = s.shared.settings.rules.clone()
+    s.shared.ask(Ask.Load { rules: rules, drives: s.shared.drives.clone() })
+    s.shared.ask(.RefreshRecent)
+    s.shared.ask(Ask.Forget { path: entry.path.clone(), hidden: true })
+    panel_drop(mut s, entry.path)
+    panel_say(mut s, "Hidden. See Settings, Index")
+}
+
+priv fn menu_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, at: u64) {
+    let .Some(menu) = s.panel.menu.clone() else { return }
+    if at >= menu.items.len() || !menu_ready(s, menu) { return }
+    let entry = menu.entry.clone()
+    if menu.items[at].act is .Trash && !menu.armed {
+        menu.chosen = .Some(at)
+        menu.armed = true
+        menu.waiting = false
+        s.panel.menu = .Some(menu)
+        return
+    }
+    s.panel.menu = .None
+    match menu.items[at].act {
+        .Act => panel_do(mut s, mut cmds, entry),
+        .Open => panel_launch(mut s, entry, .Open),
+        .Reveal => panel_ask(mut s, entry, .Reveal),
+        .CopyPath => panel_ask(mut s, entry, .CopyPath),
+        .CopyName => panel_ask(mut s, entry, .CopyName),
+        .Trash => panel_ask(mut s, entry, .Trash),
+        .Hide => menu_hide(mut s, entry),
+        .With { choice } => {
+            let query = s.panel.field.value.clone()
+            s.shared.wish(Wish.Choose { entry: entry, choice: choice.clone(), query: query })
+            panel_close(mut s)
+        },
+    }
+}
+
+pub fn menu_takes(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, msg: PanelMsg) -> bool {
+    match msg {
+        .MenuOver { at } => menu_choose(mut s, at),
+        .MenuPick { at, inside } => if inside { menu_pick(mut s, mut cmds, at) },
+        .Line { by } => menu_step(mut s, by),
+        .Act => {
+            let .Some(menu) = s.panel.menu.clone() else { return true }
+            if menu.chosen is .Some(at) { menu_pick(mut s, mut cmds, at) }
+        },
+        .Edit { .. } => {
+            s.panel.menu = .None
+            return false
+        },
+        .Away | .Rest { .. } | .Backing { .. } | .Out { .. } | .Leave { .. } | .Release { .. } | .Pick { .. } | .Drop => return false,
+        .Move { .. } | .Over { .. } | .Drag { .. } => (),
+        _ => s.panel.menu = .None,
+    }
+    true
+}
+
+priv fn menu_tall(menu: PanelMenu) -> f32 {
+    let tall = MENU_INSET * 2.0
+    for item in menu.items {
+        tall += MENU_ITEM
+        if item.line { tall += MENU_LINE }
+        if !item.heading.is_empty() { tall += MENU_HEADING }
+    }
+    tall
+}
+
+priv fn menu_listen(mut v: ui.View<blood_type.Msg>, at: u64) {
+    let mask = ui.InputMask.of(.Move).with(.Down).with(.Up).with(.Cancel)
+    v.on_input_masked(mask) { move e =>
+        match e.kind {
+            .Move | .Down { .. } => panel_send(.MenuOver { at: at }),
+            .Up { .. } => panel_send(.MenuPick { at: at, inside: e.x >= 0.0 && e.y >= 0.0 && e.x < e.rect.w && e.y < e.rect.h }),
+            _ => .Pass,
+        }
+    }
+}
+
+priv fn menu_veil(mut v: ui.View<blood_type.Msg>) {
+    let mask = ui.InputMask.of(.Move).with(.Down).with(.Up).with(.Cancel).with(.Wheel)
+    v.on_input_masked(mask) { move e =>
+        match e.kind {
+            .Down { .. } => panel_send(.Keep),
+            _ => .Pass,
+        }
+    }
+}
+
+priv fn menu_still(mut v: ui.View<blood_type.Msg>) {
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Down).with(.Up)) { move e =>
+        match e.kind {
+            .Down { .. } => panel_send(.Over { id: "menu" }),
+            _ => .Pass,
+        }
+    }
+}
+
+priv fn menu_row(k: Kit, mut v: ui.View<blood_type.Msg>, menu: PanelMenu, at: u64, y: f32) {
+    let item = menu.items[at].clone()
+    let wide = MENU_WIDE - MENU_INSET * 2.0
+    let chosen = menu.chosen == .Some(at)
+    let armed = menu.armed && item.act is .Trash
+    let ground: Option<ui.Color> = if chosen { .Some(k.selected) } else { .None }
+    let radius = k.u(std.f32.max(0.0, std.f32.min(10.0, k.radius) - 6.0))
+    k.placed(mut v, "item$at", ui.Rect.new(k.u(MENU_INSET), k.u(y), k.u(wide), k.u(MENU_ITEM)), ui.Style { bg: ground, radius: radius }, { mut v =>
+        let keys = k.width(mut v, item.keys, .Meta)
+        let room = k.u(wide - 20.0) - keys - (if keys > 0.0 { k.u(12.0) } else { 0.0 })
+        let ink = if armed { k.danger } else { k.text }
+        let label = if armed { "Press again to move" } else { item.label.clone() }
+        k.ink(mut v, label, .Body, ink, ui.Rect.new(k.u(10.0), k.u(4.0), room, k.u(20.0)), .Left, .Right)
+        if keys > 0.0 { k.ink(mut v, item.keys, .Meta, k.text_quiet, ui.Rect.new(k.u(wide - 10.0) - keys, k.u(6.0), keys, k.u(16.0)), .Right, .Right) }
+    }, { mut v => menu_listen(mut v, at) })
+}
+
+pub fn draw_menu(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
+    let .Some(menu) = s.panel.menu.clone() else { return }
+    let window_wide = k.u(s.shared.spot.wide.to_f32())
+    let window_tall = k.u(s.shared.spot.tall.to_f32())
+    let near = k.u(s.shared.spot.strip.to_f32())
+    let far = near + k.u(panel_width(s.shared.settings.show_preview).to_f32())
+    k.placed(mut v, "veil", ui.Rect.new(0.0, 0.0, window_wide, window_tall), ui.Style {}, { mut _ => }, { mut v => menu_veil(mut v) })
+    if !menu_ready(s, menu) { return }
+    let tall = k.u(menu_tall(menu))
+    let wide = k.u(MENU_WIDE)
+    let edge = k.u(8.0)
+    let x = std.f32.max(near + edge, std.f32.min(menu.x, far - wide - edge))
+    let y = std.f32.max(edge, std.f32.min(menu.y, window_tall - tall - edge))
+    let face = ui.Style {
+        radius: k.u(std.f32.min(10.0, k.radius))
+        bg: .Some(k.popover)
+        border_w: k.u(1.0)
+        border: .Some(k.edge)
+        shadow_blur: k.u(24.0)
+        shadow_dy: k.u(8.0)
+        shadow_alpha: if k.dark { 0.40 } else { 0.16 }
+    }
+    k.placed(mut v, "menu", ui.Rect.new(x, y, wide, tall), face, { mut v =>
+        let at_y = MENU_INSET
+        for at in 0..menu.items.len() {
+            if menu.items[at].line {
+                k.fill(mut v, ui.Rect.new(k.u(MENU_INSET + 10.0), k.u(at_y + 4.0), k.u(MENU_WIDE - MENU_INSET * 2.0 - 20.0), k.u(1.0)), k.hairline, 0.0)
+                at_y += MENU_LINE
+            }
+            if !menu.items[at].heading.is_empty() {
+                k.ink(mut v, menu.items[at].heading, .Meta, k.text_quiet, ui.Rect.new(k.u(MENU_INSET + 10.0), k.u(at_y + 4.0), k.u(180.0), k.u(16.0)), .Left, .Right)
+                at_y += MENU_HEADING
+            }
+            menu_row(k, mut v, menu, at, at_y)
+            at_y += MENU_ITEM
+        }
+    }, { mut v => menu_still(mut v) })
+}

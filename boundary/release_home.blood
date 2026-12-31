@@ -1,0 +1,11 @@
+namespace blood_type
+
+pub const PROJECT_PAGE: str = "https://github.com/SteveBenner/blood-type"
+pub const RELEASE_MANIFEST: str = "$PROJECT_PAGE/releases/latest/download/release.json"
+pub const RELEASE_SIGNATURE: str = "$PROJECT_PAGE/releases/latest/download/release.json.sig"
+
+pub fn release_keys() -> Vec<str> { ["4f6c4b292e30c9eca5dda6b96c561f1848fa9a90da1a08b3deab68503dedadc3"] }
+
+pub fn release_address(version: str, name: str) -> str { "$PROJECT_PAGE/releases/download/v$version/$name" }
+
+pub fn release_page(version: str) -> str { "$PROJECT_PAGE/releases/tag/v$version" }

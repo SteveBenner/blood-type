@@ -1,0 +1,444 @@
+namespace blood_type
+
+priv const EMOJI_FONT_TABLE_MAX_BYTES: u64 = 4_194_304
+priv const EMOJI_FONT_TABLES_MAX: u64 = 256
+priv const EMOJI_FONT_GROUPS_MAX: u64 = 65_536
+priv const EMOJI_FONT_LOOKUPS_MAX: u64 = 512
+priv const EMOJI_FONT_SUBTABLES_MAX: u64 = 4_096
+priv const EMOJI_FONT_LIGATURES_MAX: u64 = 200_000
+priv const EMOJI_FONT_COMPONENTS_MAX: u64 = 32
+priv const EMOJI_FONT_GLYPHS_MAX: u64 = 65_536
+priv const EMOJI_FONT_PNG_MAX_BYTES: u64 = 1_048_576
+priv const EMOJI_FONT_PNG_MAX_PIXELS: u64 = 1_048_576
+priv const EMOJI_FONT_SIDE_MAX: u64 = 512
+priv const EMOJI_FONT_CODES_MAX: u64 = 32
+
+@derive(Copy)
+priv struct EmojiGroup {
+    first: u64
+    last: u64
+    glyph: u64
+}
+
+priv struct EmojiLigature {
+    rest: Vec<u64>
+    glyph: u64
+}
+
+priv struct EmojiLookup {
+    ligatures: Map<u64, Vec<EmojiLigature>>
+}
+
+@derive(Copy)
+priv struct EmojiPlace {
+    at: u64
+    bytes: u64
+    format: u64
+}
+
+@derive(Copy)
+priv struct EmojiSpan {
+    at: u64
+    bytes: u64
+}
+
+pub struct EmojiFont {
+    priv path: str
+    priv groups: Vec<EmojiGroup>
+    priv lookups: Vec<EmojiLookup>
+    priv places: Map<u64, EmojiPlace>
+    priv bitmaps: EmojiSpan
+}
+
+priv fn emoji_number(data: [u8], at: u64, width: u64) -> u64 fails { Trouble } {
+    if at > data.len || width > data.len - at { fail .Broken { why: "the emoji font points outside a table" } }
+    let value: u64 = 0u64
+    for i in 0..width { value = value * 256u64 + data[at + i].to_u64() }
+    value
+}
+
+priv fn emoji_u16(data: [u8], at: u64) -> u64 fails { Trouble } { emoji_number(data, at, 2u64)? }
+
+priv fn emoji_u32(data: [u8], at: u64) -> u64 fails { Trouble } { emoji_number(data, at, 4u64)? }
+
+priv fn emoji_capped(count: u64, most: u64) -> u64 fails { Trouble } {
+    if count > most { fail .Broken { why: "the emoji font counts more entries than are allowed" } }
+    count
+}
+
+priv fn emoji_io(kind: std.sys.IoKind) -> Trouble {
+    if kind is .NotFound {
+        .Missing { what: "the emoji font" }
+    } else if kind is .Denied || kind is .NotPermitted {
+        .Refused { why: "no permission to read the emoji font" }
+    } else {
+        .Broken { why: "the emoji font cannot be read" }
+    }
+}
+
+priv fn emoji_read(fd: std.os.Fd, size: u64, span: EmojiSpan) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
+    if span.at > size || span.bytes > size - span.at { fail .Broken { why: "the emoji font is cut short" } }
+    try {
+        std.sys.Fs.read_exact_at(fd, span.at, span.bytes)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail emoji_io(kind),
+    }
+}
+
+priv fn emoji_table(directory: [u8], tag: str) -> EmojiSpan fails { Trouble } {
+    let wanted: [u8] = tag
+    let at: u64 = 0u64
+    while at + 16u64 <= directory.len {
+        if directory[at] == wanted[0u64] && directory[at + 1u64] == wanted[1u64] && directory[at + 2u64] == wanted[2u64] && directory[at + 3u64] == wanted[3u64] {
+            return EmojiSpan { at: emoji_u32(directory, at + 8u64)?, bytes: emoji_u32(directory, at + 12u64)? }
+        }
+        at += 16u64
+    }
+    fail .Missing { what: "a table of the emoji font" }
+}
+
+priv fn emoji_small(fd: std.os.Fd, size: u64, directory: [u8], tag: str) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
+    let span = emoji_table(directory, tag)?
+    if span.bytes > EMOJI_FONT_TABLE_MAX_BYTES { fail .TooLarge { bytes: span.bytes } }
+    emoji_read(fd, size, span)?
+}
+
+priv fn emoji_groups(cmap: [u8]) -> Vec<EmojiGroup> fails { Trouble } {
+    let count = emoji_capped(emoji_u16(cmap, 2u64)?, EMOJI_FONT_TABLES_MAX)?
+    for i in 0..count {
+        let at = emoji_u32(cmap, 8u64 + i * 8u64)?
+        if emoji_u16(cmap, at)? != 12u64 { continue }
+        let groups = emoji_capped(emoji_u32(cmap, at + 12u64)?, EMOJI_FONT_GROUPS_MAX)?
+        let out: Vec<EmojiGroup> = Vec.with_capacity(groups)
+        for g in 0..groups {
+            let record = at + 16u64 + g * 12u64
+            out.push(EmojiGroup {
+                first: emoji_u32(cmap, record)?,
+                last: emoji_u32(cmap, record + 4u64)?,
+                glyph: emoji_u32(cmap, record + 8u64)?,
+            })
+        }
+        return out
+    }
+    fail .Missing { what: "a character map in the emoji font" }
+}
+
+priv fn emoji_coverage(gsub: [u8], at: u64) -> Vec<u64> fails { Trouble } {
+    let format = emoji_u16(gsub, at)?
+    let out: Vec<u64> = []
+    if format == 1u64 {
+        let count = emoji_u16(gsub, at + 2u64)?
+        for i in 0..count { out.push(emoji_u16(gsub, at + 4u64 + i * 2u64)?) }
+    } else if format == 2u64 {
+        let count = emoji_u16(gsub, at + 2u64)?
+        for i in 0..count {
+            let record = at + 4u64 + i * 6u64
+            let first = emoji_u16(gsub, record)?
+            let last = emoji_u16(gsub, record + 2u64)?
+            if last < first || out.len() + (last - first) >= EMOJI_FONT_GLYPHS_MAX {
+                fail .Broken { why: "the emoji font has a bad glyph range" }
+            }
+            for glyph in first..=last { out.push(glyph) }
+        }
+    }
+    out
+}
+
+priv fn emoji_subtable(gsub: [u8], at: u64, mut lookup: EmojiLookup, mut total: u64) fails { Trouble } {
+    if emoji_u16(gsub, at)? != 1u64 { return }
+    let firsts = emoji_coverage(gsub, at + emoji_u16(gsub, at + 2u64)?)?
+    let sets = emoji_u16(gsub, at + 4u64)?
+    for i in 0..sets {
+        if i >= firsts.len() { break }
+        let set = at + emoji_u16(gsub, at + 6u64 + i * 2u64)?
+        let count = emoji_u16(gsub, set)?
+        total = emoji_capped(total + count, EMOJI_FONT_LIGATURES_MAX)?
+        let held: Vec<EmojiLigature> = lookup.ligatures.remove(firsts[i]) ?? []
+        for j in 0..count {
+            let entry = set + emoji_u16(gsub, set + 2u64 + j * 2u64)?
+            let glyph = emoji_u16(gsub, entry)?
+            let parts = emoji_capped(emoji_u16(gsub, entry + 2u64)?, EMOJI_FONT_COMPONENTS_MAX)?
+            if parts == 0u64 { fail .Broken { why: "the emoji font has an empty ligature" } }
+            let rest: Vec<u64> = Vec.with_capacity(parts - 1u64)
+            for k in 0..parts - 1u64 { rest.push(emoji_u16(gsub, entry + 4u64 + k * 2u64)?) }
+            held.push(EmojiLigature { rest, glyph })
+        }
+        lookup.ligatures.insert(firsts[i], move held)
+    }
+}
+
+priv fn emoji_lookups(gsub: [u8]) -> Vec<EmojiLookup> fails { Trouble } {
+    let list = emoji_u16(gsub, 8u64)?
+    let count = emoji_capped(emoji_u16(gsub, list)?, EMOJI_FONT_LOOKUPS_MAX)?
+    let out: Vec<EmojiLookup> = []
+    let total: u64 = 0u64
+    for i in 0..count {
+        let at = list + emoji_u16(gsub, list + 2u64 + i * 2u64)?
+        let kind = emoji_u16(gsub, at)?
+        let parts = emoji_capped(emoji_u16(gsub, at + 4u64)?, EMOJI_FONT_SUBTABLES_MAX)?
+        let lookup = EmojiLookup { ligatures: Map.new() }
+        for j in 0..parts {
+            let part = at + emoji_u16(gsub, at + 6u64 + j * 2u64)?
+            if kind == 4u64 {
+                emoji_subtable(gsub, part, mut lookup, mut total)?
+            } else if kind == 7u64 && emoji_u16(gsub, part + 2u64)? == 4u64 {
+                emoji_subtable(gsub, part + emoji_u32(gsub, part + 4u64)?, mut lookup, mut total)?
+            }
+        }
+        if lookup.ligatures.len() > 0u64 { out.push(move lookup) }
+    }
+    out
+}
+
+priv fn emoji_place(mut places: Map<u64, EmojiPlace>, glyph: u64, base: u64, from: u64, to: u64, format: u64) {
+    if to <= from || glyph >= EMOJI_FONT_GLYPHS_MAX || places.contains(glyph) { return }
+    places.insert(glyph, EmojiPlace { at: base + from, bytes: to - from, format })
+}
+
+priv fn emoji_index(cblc: [u8], at: u64, first: u64, last: u64, mut places: Map<u64, EmojiPlace>) fails { Trouble } {
+    let layout = emoji_u16(cblc, at)?
+    let format = emoji_u16(cblc, at + 2u64)?
+    let base = emoji_u32(cblc, at + 4u64)?
+    if last < first || last >= EMOJI_FONT_GLYPHS_MAX { fail .Broken { why: "the emoji font has a bad glyph range" } }
+    let span = last - first + 1u64
+    if layout == 1u64 || layout == 3u64 {
+        let width: u64 = if layout == 1u64 { 4u64 } else { 2u64 }
+        for i in 0..span {
+            let from = emoji_number(cblc, at + 8u64 + i * width, width)?
+            let to = emoji_number(cblc, at + 8u64 + (i + 1u64) * width, width)?
+            emoji_place(mut places, first + i, base, from, to, format)
+        }
+    } else if layout == 2u64 {
+        let size = emoji_u32(cblc, at + 8u64)?
+        for i in 0..span { emoji_place(mut places, first + i, base, i * size, (i + 1u64) * size, format) }
+    } else if layout == 4u64 {
+        let count = emoji_capped(emoji_u32(cblc, at + 8u64)?, EMOJI_FONT_GLYPHS_MAX)?
+        for i in 0..count {
+            let record = at + 12u64 + i * 4u64
+            emoji_place(mut places, emoji_u16(cblc, record)?, base, emoji_u16(cblc, record + 2u64)?, emoji_u16(cblc, record + 6u64)?, format)
+        }
+    } else if layout == 5u64 {
+        let size = emoji_u32(cblc, at + 8u64)?
+        let count = emoji_capped(emoji_u32(cblc, at + 20u64)?, EMOJI_FONT_GLYPHS_MAX)?
+        for i in 0..count {
+            emoji_place(mut places, emoji_u16(cblc, at + 24u64 + i * 2u64)?, base, i * size, (i + 1u64) * size, format)
+        }
+    }
+}
+
+priv fn emoji_places(cblc: [u8]) -> Map<u64, EmojiPlace> fails { Trouble } {
+    let sizes = emoji_capped(emoji_u32(cblc, 4u64)?, EMOJI_FONT_TABLES_MAX)?
+    if sizes == 0u64 { fail .Missing { what: "pictures in the emoji font" } }
+    let best: u64 = 0u64
+    let tallest: u64 = 0u64
+    for i in 0..sizes {
+        let ppem = emoji_number(cblc, 8u64 + i * 48u64 + 45u64, 1u64)?
+        if ppem > tallest {
+            tallest = ppem
+            best = i
+        }
+    }
+    let record = 8u64 + best * 48u64
+    let array = emoji_u32(cblc, record)?
+    let count = emoji_capped(emoji_u32(cblc, record + 8u64)?, EMOJI_FONT_SUBTABLES_MAX)?
+    let places: Map<u64, EmojiPlace> = Map.new()
+    for i in 0..count {
+        let entry = array + i * 8u64
+        let first = emoji_u16(cblc, entry)?
+        let last = emoji_u16(cblc, entry + 2u64)?
+        emoji_index(cblc, array + emoji_u32(cblc, entry + 4u64)?, first, last, mut places)?
+    }
+    places
+}
+
+pub fn EmojiFont.open(path: str) -> EmojiFont needs { std.sys.Fs } fails { blood_type.Trouble } {
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let size = std.sys.Fs.size(fd)?
+        let header = emoji_read(fd, size, EmojiSpan { at: 0u64, bytes: 12u64 })?
+        let tables = emoji_capped(emoji_u16(header.view_of(), 4u64)?, EMOJI_FONT_TABLES_MAX)?
+        let directory = emoji_read(fd, size, EmojiSpan { at: 12u64, bytes: tables * 16u64 })?
+        let cmap = emoji_small(fd, size, directory.view_of(), "cmap")?
+        let gsub = emoji_small(fd, size, directory.view_of(), "GSUB")?
+        let cblc = emoji_small(fd, size, directory.view_of(), "CBLC")?
+        let bitmaps = emoji_table(directory.view_of(), "CBDT")?
+        if bitmaps.at > size || bitmaps.bytes > size - bitmaps.at { fail .Broken { why: "the emoji font is cut short" } }
+        EmojiFont {
+            path: path.clone(),
+            groups: emoji_groups(cmap.view_of())?,
+            lookups: emoji_lookups(gsub.view_of())?,
+            places: emoji_places(cblc.view_of())?,
+            bitmaps,
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail emoji_io(kind),
+        _ => ?,
+    }
+}
+
+priv fn emoji_glyph(f: EmojiFont, code: u64) -> Option<u64> {
+    let low: u64 = 0u64
+    let high = f.groups.len()
+    while low < high {
+        let middle = low + (high - low) / 2u64
+        if code > f.groups[middle].last {
+            low = middle + 1u64
+        } else if code < f.groups[middle].first {
+            high = middle
+        } else {
+            return .Some(f.groups[middle].glyph + (code - f.groups[middle].first))
+        }
+    }
+    .None
+}
+
+priv fn emoji_join(lookup: EmojiLookup, glyphs: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0u64
+    while at < glyphs.len {
+        let taken: u64 = 1u64
+        let made = glyphs[at]
+        if lookup.ligatures.get_view(glyphs[at]) is .Some(set) {
+            for ligature in set {
+                let span = ligature.rest.len()
+                if at + span >= glyphs.len { continue }
+                let same = for i in 0..span {
+                    if glyphs[at + 1u64 + i] != ligature.rest[i] { break false }
+                } else { true }
+                if same {
+                    made = ligature.glyph
+                    taken = span + 1u64
+                    break
+                }
+            }
+        }
+        out.push(made)
+        at += taken
+    }
+    out
+}
+
+priv fn emoji_shape(f: EmojiFont, emoji: str) -> u64 fails { Trouble } {
+    let glyphs: Vec<u64> = []
+    for c in emoji.chars() {
+        if c == 0xFE0F { continue }
+        if glyphs.len() == EMOJI_FONT_CODES_MAX { fail .Missing { what: "a picture for this emoji" } }
+        let code: u32 = c
+        let .Some(glyph) = emoji_glyph(f, code.to_u64()) else { fail .Missing { what: "a picture for this emoji" } }
+        glyphs.push(glyph)
+    }
+    for round in 0u64..4u64 {
+        let before = glyphs.len()
+        for lookup in f.lookups {
+            if glyphs.len() < 2u64 { break }
+            glyphs = emoji_join(lookup, glyphs.view_of())
+        }
+        if glyphs.len() == before { break }
+    }
+    if glyphs.len() != 1u64 { fail .Missing { what: "a picture for this emoji" } }
+    glyphs[0u64]
+}
+
+@derive(Copy)
+priv struct EmojiTap {
+    from: u64
+    weight: f64
+}
+
+priv fn emoji_taps(source: u64, target: u64) -> Vec<Vec<EmojiTap>> {
+    let step = source.to_f64() / target.to_f64()
+    let out: Vec<Vec<EmojiTap>> = Vec.with_capacity(target)
+    for i in 0..target {
+        let start = i.to_f64() * step
+        let end = start + step
+        let taps: Vec<EmojiTap> = []
+        let at = std.f64.floor(start).to_u64()
+        while at < source && at.to_f64() < end {
+            let covered = std.f64.min(end, at.to_f64() + 1.0) - std.f64.max(start, at.to_f64())
+            if covered > 0.0 { taps.push(EmojiTap { from: at, weight: covered / step }) }
+            at += 1u64
+        }
+        out.push(taps)
+    }
+    out
+}
+
+priv fn emoji_scaled(source: [u8], sw: u64, sh: u64, dw: u64, dh: u64) -> Vec<u8> {
+    let across = emoji_taps(sw, dw)
+    let down = emoji_taps(sh, dh)
+    let rows: Vec<f64> = Vec.filled(dw * sh * 4u64, 0.0f64)
+    for y in 0..sh {
+        for x in 0..dw {
+            let out = (y * dw + x) * 4u64
+            for tap in across[x] {
+                let at = (y * sw + tap.from) * 4u64
+                let alpha = source[at + 3u64].to_u64().to_f64()
+                let part = tap.weight * alpha / 255.0
+                rows[out] += source[at + 2u64].to_u64().to_f64() * part
+                rows[out + 1u64] += source[at + 1u64].to_u64().to_f64() * part
+                rows[out + 2u64] += source[at].to_u64().to_f64() * part
+                rows[out + 3u64] += tap.weight * alpha
+            }
+        }
+    }
+    let done: Vec<u8> = Vec.filled(dw * dh * 4u64, 0u8)
+    for y in 0..dh {
+        for x in 0..dw {
+            let out = (y * dw + x) * 4u64
+            for channel in 0u64..4u64 {
+                let sum = 0.0f64
+                for tap in down[y] { sum += rows[(tap.from * dw + x) * 4u64 + channel] * tap.weight }
+                done[out + channel] = std.f64.clamp(std.f64.round(sum), 0.0, 255.0).to_u8()
+            }
+        }
+    }
+    done
+}
+
+priv fn emoji_png(f: EmojiFont, place: EmojiPlace) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
+    let header: u64 = if place.format == 17u64 {
+        9u64
+    } else if place.format == 18u64 {
+        12u64
+    } else if place.format == 19u64 {
+        4u64
+    } else {
+        fail .Unsupported { what: "this kind of emoji picture" }
+    }
+    if place.bytes < header || place.at > f.bitmaps.bytes || place.bytes > f.bitmaps.bytes - place.at {
+        fail .Broken { why: "the emoji font points outside its pictures" }
+    }
+    if place.bytes > EMOJI_FONT_PNG_MAX_BYTES { fail .TooLarge { bytes: place.bytes } }
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open(f.path, std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let data = std.sys.Fs.read_exact_at(fd, f.bitmaps.at + place.at, place.bytes)?
+        let length = emoji_u32(data.view_of(), header - 4u64)?
+        if length > place.bytes - header { fail .Broken { why: "an emoji picture is cut short" } }
+        data.view_of()[header..header + length].to_vec()
+    } catch {
+        std.sys.IoError { kind, .. } => fail emoji_io(kind),
+        _ => ?,
+    }
+}
+
+pub fn EmojiFont.draw(f: EmojiFont, emoji: str, pixels: u32) -> blood_type.Picture needs { std.sys.Fs } fails { blood_type.Trouble } {
+    let glyph = emoji_shape(f, emoji)?
+    let .Some(place) = f.places.get_view(glyph) else { fail .Missing { what: "a picture for this emoji" } }
+    let png = emoji_png(f, place)?
+    let decoded = try {
+        image.decode(png.view_of(), image.Caps { max_pixels: EMOJI_FONT_PNG_MAX_PIXELS })?
+    } catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail .Broken { why: "an emoji picture cannot be decoded" },
+    }
+    let sw = decoded.w.to_u64()
+    let sh = decoded.h.to_u64()
+    if sw == 0u64 || sh == 0u64 || decoded.pixels.len() != sw * sh * 4u64 { fail .Broken { why: "an emoji picture has a bad size" } }
+    let side = std.num.clamp(pixels.to_u64(), 1u64, EMOJI_FONT_SIDE_MAX)
+    let long = std.num.max(sw, sh)
+    let dw = std.num.max((sw * side + long / 2u64) / long, 1u64)
+    let dh = std.num.max((sh * side + long / 2u64) / long, 1u64)
+    let bgra = emoji_scaled(decoded.pixels.view_of(), sw, sh, dw, dh)
+    blood_type.Picture { width: dw.to_u32(), height: dh.to_u32(), bgra }
+}

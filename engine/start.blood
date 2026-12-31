@@ -1,0 +1,103 @@
+namespace blood_type
+
+pub const RUN_COMMAND: str = "run"
+const KEPT_WAYLAND: str = "BLOOD_TYPE_WAYLAND_DISPLAY"
+const START_TRIES: u64 = 100
+const START_PAUSE_MS: i64 = 50
+const TAKE_OVER_WAIT_NS: u64 = 30_000_000_000
+const TAKE_OVER_BYTES: u64 = 65_536
+const TAKE_OVER_MS: u64 = 20_000
+
+pub enum Reached {
+    Said { text: str }
+    NotRunning
+}
+
+pub fn ask_running(at: Places, word: Word) -> Reached needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    if tell(at.runtime, word)? is .Some(text) { .Said { text } } else { .NotRunning }
+}
+
+fn start_env() -> Vec<str> needs { std.sys.Env } {
+    let env = std.sys.Env.snapshot()
+    let screen = env.get("DISPLAY") ?? ""
+    let hides = std.os.linux() && !screen.is_empty()
+    let out: Vec<str> = []
+    for entry in env.entries_bytes() {
+        let name = std.text.from_utf8_lossy(entry.key.view_of())
+        let value = std.text.from_utf8_lossy(entry.value.view_of())
+        if name == KEPT_WAYLAND { continue }
+        if hides && name == "WAYLAND_DISPLAY" {
+            out.push("$KEPT_WAYLAND=$value")
+            continue
+        }
+        out.push("$name=$value")
+    }
+    out
+}
+
+pub fn child_places_env() -> std.sys.EnvMap needs { std.sys.Env } {
+    let env = std.sys.Env.snapshot()
+    let kept = env.get(KEPT_WAYLAND)
+    let base = std.sys.EnvMap.unset(move env, KEPT_WAYLAND)
+    let .Some(value) = kept else { return base }
+    let spare = base.clone()
+    std.sys.EnvMap.set(move base, "WAYLAND_DISPLAY", value) catch { std.Malformed { .. } => spare }
+}
+
+pub fn start_apart() needs { std.sys.Env, std.sys.Process } fails { Trouble } {
+    let program = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => fail .Broken { why: "BloodType cannot find its own program: ${kind.message()}" } }
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, RUN_COMMAND)
+    cmd.env = .Some(start_env())
+    let options = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null
+        stdout: std.sys.Stream.Null
+        stderr: std.sys.Stream.Null
+        own_group: true
+        reset_sigpipe: true
+        detached: true
+    }
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => fail .Broken { why: "BloodType could not start: ${kind.message()}" } }
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => {}
+        .Err(refused) => {
+            let std.sys.IoDetachError { child: held, error: _ } = move refused
+            std.sys.IoChild.abort(move held)
+            fail .Broken { why: "BloodType could not be left running" }
+        }
+    }
+}
+
+pub fn start_and_say(at: Places, word: Option<Word>) needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    start_apart()?
+    for _ in 0..START_TRIES {
+        std.sys.Clock.sleep(std.time.millis(START_PAUSE_MS))
+        if ask_running(at, word ?? .Status)? is .Said { .. } { return }
+    }
+    fail .TimedOut { what: "the start of BloodType" }
+}
+
+fn is_gone(at: Places, word: Word) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let reached: Result<Reached, Trouble> = try ask_running(at, word)
+    match reached {
+        .Ok(.NotRunning) => true
+        .Ok(.Said { .. }) | .Err(_) => false
+    }
+}
+
+pub fn take_over(at: Places) needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let until = std.sys.Clock.now() + TAKE_OVER_WAIT_NS
+    let gone = is_gone(at, .Quit)
+    while !gone && std.sys.Clock.now() < until {
+        std.sys.Clock.sleep(std.time.millis(START_PAUSE_MS))
+        gone = is_gone(at, .Status)
+    }
+    if !gone { fail .TimedOut { what: "the end of the older BloodType" } }
+    let program = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => fail .Broken { why: "BloodType cannot find its own program: ${kind.message()}" } }
+    if app_bundle_of(program) is .Some(bundle) {
+        let answer = run(["/usr/bin/open", "-n", bundle], TAKE_OVER_BYTES, TAKE_OVER_MS, { => false })?
+        if !answer.ok() { fail .Broken { why: "macOS did not open the new BloodType" } }
+        return
+    }
+    start_apart()?
+}

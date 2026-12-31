@@ -1,0 +1,209 @@
+namespace blood_type
+
+const ICON_FILE_BYTES: u64 = 8_388_608
+const ICON_INDEX_BYTES: u64 = 524_288
+const ICON_PIXELS_CAP: u64 = 16_777_216
+const ICON_THEMES_CAP: u64 = 8
+const ICON_DIRS_CAP: u64 = 1_024
+const ICON_SIDE_CAP: u32 = 1_024
+
+pub struct IconFolder {
+    path: str
+    side: u32
+    scalable: bool
+}
+
+pub struct IconSet {
+    themes: Vec<Vec<IconFolder>>
+    loose: Vec<str>
+    unreadable: bool
+}
+
+fn icon_keys(text: str) -> Map<str, str> {
+    let keys: Map<str, str> = Map.new()
+    let group = ""
+    for raw in std.text.split_views(text, "\n") {
+        let line = raw.trim()
+        if line.starts_with("[") && line.ends_with("]") {
+            group = line[1..line.len() - 1].clone()
+            continue
+        }
+        let eq = line.find("=") ?? 0
+        if eq == 0 { continue }
+        keys.insert("$group\n${line[0..eq].trim()}", line[eq + 1..].trim().clone())
+    }
+    keys
+}
+
+fn icon_number(text: str, fallback: u32) -> u32 {
+    let n = std.num.parse_u64(text) ?? 0
+    if n == 0 || n > ICON_SIDE_CAP.to_u64() { fallback } else { n.to_u32() }
+}
+
+fn icon_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in std.text.split_views(text, ",") {
+        let name = part.trim()
+        if name != "" && !name.contains("..") && out.len() < ICON_DIRS_CAP { out.push(name.clone()) }
+    }
+    out
+}
+
+fn icon_theme(name: str, bases: [str], mut parents: Vec<str>, mut unreadable: bool) -> Vec<IconFolder> needs { std.sys.Fs } {
+    let folders: Vec<IconFolder> = []
+    let text = ""
+    for base in bases {
+        text = linux_text("$base/$name/index.theme", ICON_INDEX_BYTES, mut unreadable)
+        if text != "" { break }
+    }
+    if text == "" { return folders }
+    let keys = icon_keys(text)
+    for parent in icon_list(keys.get("Icon Theme\nInherits") ?? "") { parents.push(parent.clone()) }
+    let listed = icon_list(keys.get("Icon Theme\nDirectories") ?? "")
+    for extra in icon_list(keys.get("Icon Theme\nScaledDirectories") ?? "") { listed.push(extra.clone()) }
+    for base in bases {
+        let root = "$base/$name"
+        if !(std.sys.Fs.exists(root) ?? false) { continue }
+        for sub in listed {
+            if folders.len() >= ICON_DIRS_CAP { break }
+            let path = "$root/$sub"
+            if !(std.sys.Fs.exists(path) ?? false) { continue }
+            let side = icon_number(keys.get("$sub\nSize") ?? "", 48)
+            let scale = icon_number(keys.get("$sub\nScale") ?? "", 1)
+            let scalable = (keys.get("$sub\nType") ?? "") == "Scalable"
+            folders.push(IconFolder { path, side: std.num.min(side * scale, ICON_SIDE_CAP), scalable })
+        }
+    }
+    folders
+}
+
+pub fn icon_set(theme: str, bases: [str], pixmaps: [str]) -> IconSet needs { std.sys.Fs } {
+    let queue: Vec<str> = []
+    if theme != "" && !theme.contains("/") { queue.push(theme.clone()) }
+    let themes: Vec<Vec<IconFolder>> = []
+    let done: Set<str> = Set.new()
+    let at: u64 = 0
+    let fell_back = false
+    let unreadable = false
+    while themes.len() < ICON_THEMES_CAP {
+        if at >= queue.len() {
+            if fell_back { break }
+            fell_back = true
+            queue.push("hicolor")
+            continue
+        }
+        let name = queue[at].clone()
+        at += 1
+        if done.contains(name) || (name == "hicolor" && !fell_back) || name.contains("/") { continue }
+        done.insert(name.clone())
+        let parents: Vec<str> = []
+        let folders = icon_theme(name, bases, mut parents, mut unreadable)
+        for parent in parents { queue.push(parent.clone()) }
+        if folders.len() > 0 { themes.push(folders) }
+    }
+    IconSet { themes, loose: pixmaps.to_vec(), unreadable }
+}
+
+fn icon_stem(name: str) -> str {
+    if name.ends_with(".png") || name.ends_with(".svg") || name.ends_with(".xpm") { name[0..name.len() - 4].clone() } else { name.clone() }
+}
+
+fn icon_in_theme(folders: [IconFolder], stem: str, pixels: u32) -> Option<str> needs { std.sys.Fs } {
+    let above = ""
+    let above_side: u32 = 0
+    let below = ""
+    let below_side: u32 = 0
+    let drawn = ""
+    for folder in folders {
+        let svg = "${folder.path}/$stem.svg"
+        let png = "${folder.path}/$stem.png"
+        if drawn == "" && (std.sys.Fs.exists(svg) ?? false) { drawn = svg }
+        if !(std.sys.Fs.exists(png) ?? false) { continue }
+        if folder.side == pixels && !folder.scalable { return .Some(png) }
+        if folder.side >= pixels {
+            if above == "" || folder.side < above_side {
+                above = png
+                above_side = folder.side
+            }
+        } else if folder.side > below_side {
+            below = png
+            below_side = folder.side
+        }
+    }
+    if above != "" { return .Some(above) }
+    if drawn != "" { return .Some(drawn) }
+    if below != "" { return .Some(below) }
+    .None
+}
+
+pub fn icon_find(set: IconSet, name: str, pixels: u32) -> Option<str> needs { std.sys.Fs } {
+    if name == "" { return .None }
+    if name.starts_with("/") {
+        if std.sys.Fs.exists(name) ?? false { return .Some(name.clone()) }
+        return .None
+    }
+    if name.contains("/") { return .None }
+    let stem = icon_stem(name)
+    for folders in set.themes {
+        if icon_in_theme(folders.view_of(), stem, pixels) is .Some(path) { return .Some(path) }
+    }
+    for folder in set.loose {
+        for ending in ["png", "svg"] {
+            let path = "$folder/$stem.$ending"
+            if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+        }
+    }
+    .None
+}
+
+fn icon_premultiply(value: u8, alpha: u8) -> u8 { ((value.to_u32() * alpha.to_u32() + 127) / 255).to_u8() }
+
+pub fn picture_of(move source: image.Image, side: u32, square: bool) -> Picture fails { Trouble } {
+    if source.w == 0 || source.h == 0 || side == 0 { fail .Broken { why: "an empty picture" } }
+    let longest = std.num.max(source.w, source.h).to_u64()
+    let width = source.w
+    let height = source.h
+    if longest > side.to_u64() || (square && longest != side.to_u64()) {
+        width = std.num.max(source.w.to_u64() * side.to_u64() / longest, 1).to_u32()
+        height = std.num.max(source.h.to_u64() * side.to_u64() / longest, 1).to_u32()
+    }
+    let shaped = if width == source.w && height == source.h {
+        source
+    } else {
+        image.resize(source, width, height) catch { _ => fail Trouble.Broken { why: "the picture cannot be scaled" } }
+    }
+    let out_w = if square { side } else { width }
+    let out_h = if square { side } else { height }
+    let left = (out_w - width) / 2
+    let top = (out_h - height) / 2
+    let bgra = Vec.zeroed_u8(out_w.to_u64() * out_h.to_u64() * 4)
+    for y in 0..height.to_u64() {
+        let from = y * width.to_u64() * 4
+        let to = ((y + top.to_u64()) * out_w.to_u64() + left.to_u64()) * 4
+        for x in 0..width.to_u64() {
+            let s = from + x * 4
+            let d = to + x * 4
+            let alpha = shaped.pixels[s + 3]
+            bgra[d] = icon_premultiply(shaped.pixels[s + 2], alpha)
+            bgra[d + 1] = icon_premultiply(shaped.pixels[s + 1], alpha)
+            bgra[d + 2] = icon_premultiply(shaped.pixels[s], alpha)
+            bgra[d + 3] = alpha
+        }
+    }
+    Picture { width: out_w, height: out_h, bgra }
+}
+
+pub fn picture_read(bytes: [u8], side: u32, square: bool) -> Picture fails { Trouble } {
+    let decoded = image.decode(bytes, image.Caps { max_pixels: ICON_PIXELS_CAP }) catch { _ => fail Trouble.Broken { why: "the picture cannot be read" } }
+    picture_of(move decoded, side, square)?
+}
+
+pub fn icon_draw(path: str, pixels: u32) -> Picture needs { std.sys.Fs } fails { Trouble } {
+    if pixels == 0 || pixels > ICON_SIDE_CAP { fail .Refused { why: "icon size" } }
+    let held = std.sys.Fs.read_regular_bounded(path, ICON_FILE_BYTES) catch { _ => fail Trouble.Missing { what: "icon file" } }
+    if path.ends_with(".xpm") { fail .Unsupported { what: "XPM icons" } }
+    if !path.ends_with(".svg") { return picture_read(held.view_of(), pixels, true)? }
+    let drawn = svg.render(held.view_of(), pixels.to_u64(), pixels.to_u64()) catch { _ => fail Trouble.Broken { why: "the drawing cannot be read" } }
+    let source = image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: drawn.pixels.clone() }
+    picture_of(move source, pixels, true)?
+}

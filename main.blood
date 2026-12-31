@@ -1,0 +1,169 @@
+namespace blood_type
+
+const DONE: u8 = 0
+const FAILED: u8 = 1
+const WRONG_USE: u8 = 2
+const NOT_RUNNING: u8 = 3
+
+const HELP: str = "BloodType ${VERSION}: find and open apps, files, folders, and emoji.
+
+blood-type             Start BloodType in the background, or open the panel when it runs
+blood-type toggle      Open or close the panel, and start BloodType when it does not run
+blood-type settings    Open the settings
+blood-type status      Print the state as JSON
+blood-type quit        Stop BloodType
+blood-type --version   Print the version
+"
+
+fn say(text: str) -> u8 needs { std.sys.Stdio } {
+    let said = try std.sys.Stdio.write_out_no_sigpipe("$text\n")
+    if said is .Ok(_) { DONE } else { FAILED }
+}
+
+fn say_trouble(why: Trouble) -> u8 needs { std.sys.Stdio } {
+    let words = match why {
+        .Missing { what } => "missing: $what"
+        .Refused { why: said } => said.clone()
+        .Broken { why: said } => said.clone()
+        .TooLarge { bytes } => "too large: $bytes bytes"
+        .TimedOut { what } => "timed out: $what"
+        .Unsupported { what } => "not supported here: $what"
+    }
+    std.sys.Stdio.eprintln("blood-type: $words")
+    FAILED
+}
+
+fn show(at: Places, word: Word, silent_start: bool) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    try {
+        if !(ask_running(at, word)? is .Said { .. }) { start_and_say(at, if silent_start { .None } else { .Some(word) })? }
+        DONE
+    } catch { why => say_trouble(why) }
+}
+
+fn ask_only(at: Places, word: Word) -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    try {
+        match ask_running(at, word)? {
+            .Said { text } => {
+                if word is .Status { return say(text) }
+                DONE
+            }
+            .NotRunning => {
+                std.sys.Stdio.eprintln("blood-type: BloodType is not running")
+                NOT_RUNNING
+            }
+        }
+    } catch { why => say_trouble(why) }
+}
+
+fn run_here(at: Places, opened: bool) -> u8 needs { ui.WindowHost, blood_type.mac.Door, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let ended: Result<bool, Trouble> = try sit_and_live(at, opened)
+    match ended {
+        .Ok(sat) => {
+            if !sat { std.sys.Stdio.eprintln("blood-type: BloodType is already running") }
+            DONE
+        }
+        .Err(why) => {
+            note(at, "ended", [("why", trouble_name(why))])
+            say_trouble(why)
+        }
+    }
+}
+
+fn sit_and_live(at: Places, opened: bool) -> bool needs { ui.WindowHost, blood_type.mac.Door, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { Trouble } {
+    let held = sit(at.runtime)?
+    let .Some(seat) = move held else { return false }
+    let env = child_places_env()
+    let lived = match std.os.target() {
+        .MacOs => try on_mac(at, seat, env, opened)
+        .Windows => try on_windows(at, seat, env)
+        .Linux | .Wasm => try on_linux(at, seat, env)
+    }
+    seat.leave()?
+    if lived is .Err(why) { fail why }
+    true
+}
+
+fn on_linux(at: Places, seat: Seat, env: std.sys.EnvMap) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { Trouble } {
+    let desk = env.clone()
+    let index = env.clone()
+    let home = at.home.clone()
+    let thumbs = env.clone()
+    let setup = env.clone()
+    provide { Desk.Linux(move desk), FileIndex.LocalSearch(move index), Drives.Linux(move home), Thumbs.Freedesktop(move thumbs), Setup.Linux(move setup), Bell.Linux, ClipSource.None } { live(at, seat)? }
+}
+
+fn on_mac(at: Places, seat: Seat, env: std.sys.EnvMap, opened: bool) needs { ui.WindowHost, blood_type.mac.Door, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
+    let desk = env.clone()
+    let index = env.clone()
+    let home = at.home.clone()
+    let thumbs = env.clone()
+    let setup = env.clone()
+    let (ring, heard) = std.sys.Unix.pair_nonblocking() catch { e => fail Trouble.Broken { why: "the line for opening the app cannot be made: ${e.kind.message()}" } }
+    if opened { let _ = try std.sys.Net.send(ring, "a") }
+    provide { Desk.Mac(move desk), FileIndex.Spotlight(move index), Drives.Mac(move home), Thumbs.QuickLook(move thumbs), Setup.Mac(move setup), Bell.Mac(move heard, move ring), ClipSource.None } { live(at, seat)? }
+}
+
+fn on_windows(at: Places, seat: Seat, env: std.sys.EnvMap) needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
+    let desk = env.clone()
+    let index = env.clone()
+    let thumbs = env.clone()
+    let setup = env.clone()
+    let bell = env.clone()
+    let root = blood_type.win.windows_root(env)
+    let home = at.home.clone()
+    provide { blood_type.win.PowerShell.Live(move root), Desk.Win(move desk), FileIndex.WindowsSearch(move index), Drives.Folders(move home), Thumbs.WinShell(move thumbs), Setup.Windows(move setup), Bell.Win(move bell), ClipSource.None } { live(at, seat)? }
+}
+
+fn take_over_and_say(at: Places) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    try {
+        take_over(at)?
+        DONE
+    } catch { why => say_trouble(why) }
+}
+
+fn draw_picture(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() != 4 { return WRONG_USE }
+    let pixels = std.num.parse_u32(args[2]) ?? 0
+    if pixels == 0 { return WRONG_USE }
+    draw_and_print(args[1], pixels, args[3])
+}
+
+fn open_app(at: Places) -> u8 needs { ui.WindowHost, blood_type.mac.Door, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let reached: Result<Reached, Trouble> = try ask_running(at, .Open)
+    match reached {
+        .Ok(.Said { .. }) => DONE
+        .Ok(.NotRunning) => run_here(at, true)
+        .Err(why) => say_trouble(why)
+    }
+}
+
+fn obey(args: [str]) -> u8 needs { ui.WindowHost, blood_type.mac.Door, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let first = if args.len() == 0 { "" } else { args[0].clone() }
+    if first == DRAW_COMMAND { return draw_picture(args) }
+    if first == LIST_COMMAND { return if args.len() == 2 { walk_and_say(args[1]) } else { WRONG_USE } }
+    if first == PROBE_COMMAND { return if args.len() == 2 { probe_and_say(args[1]) } else { WRONG_USE } }
+    if first == TAKE_OVER_COMMAND { return take_over_and_say(places()) }
+    if first == "scene" { return scene_command(args[1..args.len()]) }
+    if args.len() > 1 {
+        std.sys.Stdio.eprintln(HELP)
+        return WRONG_USE
+    }
+    match first {
+        "--version" => say("blood-type $VERSION")
+        "--help" => say(HELP)
+        "" => if std.os.target() is .MacOs && blood_type.mac.opened_as_app() { open_app(places()) } else { show(places(), .Open, true) }
+        "toggle" => show(places(), .Toggle, false)
+        "settings" => show(places(), .Settings, false)
+        "status" => ask_only(places(), .Status)
+        "quit" => ask_only(places(), .Quit)
+        "run" => run_here(places(), false)
+        _ => {
+            std.sys.Stdio.eprintln(HELP)
+            WRONG_USE
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } { provide { ui.WindowHost, blood_type.mac.Door, std.sys.Host, std.tasks.PoolTasks } { obey(std.os.args()) } }
+}

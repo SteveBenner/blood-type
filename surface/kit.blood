@@ -1,0 +1,296 @@
+namespace blood_type
+
+priv const KIT_UI_REGULAR: u8 = 16u8
+priv const KIT_UI_MEDIUM: u8 = 17u8
+priv const KIT_UI_SEMIBOLD: u8 = 18u8
+priv const KIT_UI_MONO: u8 = 19u8
+
+pub struct Kit {
+    roles: Roles
+    background: ui.Color
+    background_to: ui.Color
+    raised: ui.Color
+    text: ui.Color
+    text_quiet: ui.Color
+    accent: ui.Color
+    accent_hover: ui.Color
+    accent_contrast: ui.Color
+    selected: ui.Color
+    selected_ink: ui.Color
+    selected_alpha: f32
+    border: ui.Color
+    border_ink: ui.Color
+    border_alpha: f32
+    match_mark: ui.Color
+    placeholder: ui.Color
+    row_hover: ui.Color
+    row_selected_solid: ui.Color
+    row_pressed: ui.Color
+    hairline: ui.Color
+    edge: ui.Color
+    thumb: ui.Color
+    focus: ui.Color
+    ok: ui.Color
+    warn: ui.Color
+    danger: ui.Color
+    rail: ui.Color
+    canvas: ui.Color
+    control: ui.Color
+    control_edge: ui.Color
+    popover: ui.Color
+    radius: f32
+    opacity: f32
+    dark: bool
+    gradient: bool
+    gradient_vertical: bool
+    scale: f32
+    platform: Platform
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Face { Field, Title, Strong, Name, Body, Code, Meta, MetaStrong }
+
+priv fn kit_byte(v: f64) -> u8 { std.f64.clamp(v * 255.0 + 0.5, 0.0, 255.0).to_u8() }
+
+pub fn kit_color(c: Rgba) -> ui.Color { ui.Color.srgb(kit_byte(c.r), kit_byte(c.g), kit_byte(c.b), c.a.to_f32()) }
+
+priv fn kit_solid(c: Rgba) -> ui.Color { ui.Color.srgb(kit_byte(c.r), kit_byte(c.g), kit_byte(c.b), 1.0) }
+
+priv fn kit_from(r: Roles, scale: f64, platform: Platform) -> Kit {
+    Kit {
+        roles: r.clone()
+        background: kit_solid(r.background)
+        background_to: kit_solid(r.background_to)
+        raised: kit_solid(r.raised)
+        text: kit_solid(r.text)
+        text_quiet: kit_solid(r.text_quiet)
+        accent: kit_solid(r.accent)
+        accent_hover: kit_solid(r.accent_hover)
+        accent_contrast: kit_solid(r.accent_contrast)
+        selected: kit_solid(r.row_selected_solid)
+        selected_ink: kit_solid(r.selected)
+        selected_alpha: r.selected.a.to_f32()
+        border: kit_solid(r.edge)
+        border_ink: kit_solid(r.border)
+        border_alpha: r.border.a.to_f32()
+        match_mark: kit_solid(r.match_mark)
+        placeholder: kit_solid(r.placeholder)
+        row_hover: kit_solid(r.row_hover)
+        row_selected_solid: kit_solid(r.row_selected_solid)
+        row_pressed: kit_solid(r.row_pressed)
+        hairline: kit_solid(r.hairline)
+        edge: kit_solid(r.edge)
+        thumb: kit_solid(r.thumb)
+        focus: kit_solid(r.focus)
+        ok: kit_solid(r.ok)
+        warn: kit_solid(r.warn)
+        danger: kit_solid(r.danger)
+        rail: kit_solid(r.rail)
+        canvas: kit_solid(r.canvas)
+        control: kit_solid(r.control)
+        control_edge: kit_solid(r.control_edge)
+        popover: kit_solid(r.popover)
+        radius: r.radius.to_f32()
+        opacity: r.opacity.to_f32()
+        dark: r.dark
+        gradient: r.gradient
+        gradient_vertical: r.gradient_vertical
+        scale: scale.to_f32()
+        platform: platform
+    }
+}
+
+pub fn Kit.panel(s: blood_type.Shared) -> Kit { kit_from(s.roles, s.panel_scale(), s.platform) }
+
+pub fn Kit.settings(s: blood_type.Shared) -> Kit {
+    let plain = Look { theme: s.settings.look.theme }
+    kit_from(roles(plain, s.system_dark), s.settings_scale(), s.platform)
+}
+
+pub fn Kit.u(k: Kit, points: f32) -> f32 { points * k.scale }
+
+pub fn Kit.code_ink(k: Kit, shade: Shade) -> ui.Color { kit_solid(code_color(k.roles, shade)) }
+
+pub fn Kit.row_radius(k: Kit) -> f32 { k.u(std.f32.max(0.0, k.radius - 6.0)) }
+
+pub fn Kit.cap_radius(k: Kit) -> f32 { k.u(std.f32.min(4.0, k.radius)) }
+
+pub fn Kit.line(k: Kit, face: Face) -> f32 {
+    let points: f32 = match face {
+        .Field => 24.0,
+        .Title => 28.0,
+        .Strong | .Name | .Body | .Code => 20.0,
+        .Meta | .MetaStrong => 16.0,
+    }
+    k.u(points)
+}
+
+pub fn Kit.font(k: Kit, face: Face) -> ui.Font {
+    let points: f32 = match face {
+        .Field | .Title => 20.0,
+        .Strong | .Name | .Body => 14.0,
+        .Code => 13.0,
+        .Meta | .MetaStrong => 12.0,
+    }
+    let linux = k.platform is .Linux
+    let slot: u8 = match face {
+        .Field | .Body | .Meta => if linux { KIT_UI_REGULAR } else { ui.FACE_REGULAR },
+        .Name | .MetaStrong => if linux { KIT_UI_MEDIUM } else { ui.FACE_MEDIUM },
+        .Title | .Strong => if linux { KIT_UI_SEMIBOLD } else { ui.FACE_SEMIBOLD },
+        .Code => if linux { KIT_UI_MONO } else { ui.FACE_MONO },
+    }
+    ui.Font.sized(k.u(points), slot)
+}
+
+pub fn fonts() -> ui.app.FontSet {
+    let set = ui.app.FontSet.new()
+    if std.os.target_os() == 0u8 {
+        set.add(KIT_UI_REGULAR, "Ubuntu Sans", 0u8)
+        set.add(KIT_UI_MEDIUM, "Ubuntu Sans", 1u8)
+        set.add(KIT_UI_SEMIBOLD, "Ubuntu Sans", 2u8)
+        set.add(KIT_UI_MONO, "Ubuntu Sans Mono", 0u8)
+    }
+    set
+}
+
+priv fn kit_stops(text: str) -> Vec<u64> {
+    let bytes: [u8] = text
+    let out: Vec<u64> = []
+    for at in 0..bytes.len {
+        if (bytes[at] & 192u8) != 128u8 { out.push(at) }
+    }
+    out.push(bytes.len)
+    out
+}
+
+priv fn kit_shortened(text: str, stops: Vec<u64>, keep: u64, cut: ui.tokens.Cut) -> str {
+    let chars = stops.len() - 1u64
+    let out = ""
+    match cut {
+        .Right => {
+            out.push(text[0u64..stops[keep]])
+            out.push("…")
+        },
+        .Left => {
+            out.push("…")
+            out.push(text[stops[chars - keep]..stops[chars]])
+        },
+        .Middle => {
+            let head = (keep + 1u64) / 2u64
+            let tail = keep - head
+            out.push(text[0u64..stops[head]])
+            out.push("…")
+            out.push(text[stops[chars - tail]..stops[chars]])
+        },
+    }
+    out
+}
+
+pub fn Kit.fit(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face, width: f32, cut: ui.tokens.Cut) -> str {
+    let font = k.font(face)
+    if text.is_empty() || v.measure_text(text, font) <= width { return text.clone() }
+    let stops = kit_stops(text)
+    let low: u64 = 0u64
+    let high: u64 = stops.len() - 1u64
+    while low + 1u64 < high {
+        let middle = (low + high) / 2u64
+        if v.measure_text(kit_shortened(text, stops, middle, cut), font) <= width { low = middle } else { high = middle }
+    }
+    kit_shortened(text, stops, low, cut)
+}
+
+pub fn Kit.width(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face) -> f32 {
+    if text.is_empty() { return 0.0 }
+    v.measure_text(text, k.font(face))
+}
+
+pub fn Kit.words(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, text: str, face: Face, color: ui.Color, width: f32, align: ui.TextAlign, cut: ui.tokens.Cut) {
+    let shown = k.fit(mut v, text, face, width, cut)
+    let style = v.style(ui.Style { color: .Some(color), font: k.font(face), text_align: .Some(align) })
+    v.text_box(key, shown, ui.Sizing.Fixed { pt: width }, ui.Sizing.Fixed { pt: k.line(face) }, style)
+}
+
+pub fn Kit.ink(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face, color: ui.Color, at: ui.Rect, align: ui.TextAlign, cut: ui.tokens.Cut) {
+    if text.is_empty() || at.w <= 0.0 { return }
+    let shown = k.fit(mut v, text, face, at.w, cut)
+    let font = k.font(face)
+    font.align = align
+    let room = match align {
+        .Left => ui.Rect.new(at.x, at.y, at.w + 2.0, at.h),
+        .Center => ui.Rect.new(at.x - 1.0, at.y, at.w + 2.0, at.h),
+        .Right => ui.Rect.new(at.x - 2.0, at.y, at.w + 2.0, at.h),
+    }
+    if v.paint_text(shown, ui.PaintText { at: room, color: color, font: font }) { return }
+    k.place(mut v, kit_spot("words", room), room, ui.Style {}) { mut v =>
+        let _ = v.paint_text(shown, ui.PaintText { at: ui.Rect.new(0.0, 0.0, room.w, room.h), color: color, font: font })
+    }
+}
+
+priv fn kit_spot(tag: str, at: ui.Rect) -> str { "$tag ${at.x} ${at.y} ${at.w}" }
+
+pub fn Kit.fill(k: Kit, mut v: ui.View<blood_type.Msg>, at: ui.Rect, color: ui.Color, radius: f32) {
+    if v.paint_rect(ui.PaintRect { at: at, fill: color, radius: radius }) { return }
+    k.place(mut v, kit_spot("fill", at), at, ui.Style {}) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, at.w, at.h), fill: color, radius: radius })
+    }
+}
+
+pub fn Kit.place(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, style: ui.Style, body: (mut ui.View<blood_type.Msg>) -> ()) {
+    k.placed(mut v, key, at, style, body) { mut _ => }
+}
+
+pub fn Kit.placed(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, style: ui.Style, body: (mut ui.View<blood_type.Msg>) -> (), heard: (mut ui.View<blood_type.Msg>) -> ()) {
+    let outer = v.open_col(key, ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug, pad: ui.Insets { left: std.f32.max(0.0, at.x), top: std.f32.max(0.0, at.y) } })
+    defer v.end(move outer)
+    let shape = v.style(style)
+    let inner = v.open_stack("at", ui.Box { w: ui.Sizing.Fixed { pt: at.w }, h: ui.Sizing.Fixed { pt: at.h }, style: shape })
+    body(mut v)
+    v.end(move inner)
+    heard(mut v)
+}
+
+pub fn Kit.cut(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, shift_x: f32, shift_y: f32, full: f32, body: (mut ui.View<blood_type.Msg>) -> ()) {
+    k.cut_heard(mut v, key, at, shift_x, shift_y, full, body) { mut _ => }
+}
+
+pub fn Kit.cut_heard(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, at: ui.Rect, shift_x: f32, shift_y: f32, full: f32, body: (mut ui.View<blood_type.Msg>) -> (), heard: (mut ui.View<blood_type.Msg>) -> ()) {
+    k.placed(mut v, key, at, ui.Style { clip_children: true }, { mut v =>
+        let across = v.open_col("x", ui.Box { w: ui.Sizing.Fixed { pt: at.w }, h: ui.Sizing.Fixed { pt: at.h }, align: ui.Align.End })
+        defer v.end(move across)
+        let down = v.open_row("y", ui.Box { w: ui.Sizing.Fixed { pt: at.w + shift_x }, h: ui.Sizing.Fixed { pt: at.h }, align: ui.Align.End })
+        defer v.end(move down)
+        let inner = v.open_stack("in", ui.Box { w: ui.Sizing.Fixed { pt: std.f32.max(full, at.w + shift_x) }, h: ui.Sizing.Fixed { pt: at.h + shift_y } })
+        defer v.end(move inner)
+        body(mut v)
+    }, heard)
+}
+
+pub fn Kit.paint(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, at: ui.Rect, color: ui.Color, font: ui.Font) {
+    if v.paint_text(text, ui.PaintText { at: at, color: color, font: font }) { return }
+    k.place(mut v, kit_spot("paint", at), at, ui.Style {}) { mut v =>
+        let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(0.0, 0.0, at.w, at.h), color: color, font: font })
+    }
+}
+
+pub fn Kit.cap_width(k: Kit, mut v: ui.View<blood_type.Msg>, label: str) -> f32 {
+    if label == "enter" { return k.u(20.0) }
+    std.f32.max(k.u(20.0), k.width(mut v, label, .MetaStrong) + k.u(12.0))
+}
+
+pub fn Kit.cap(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, label: str, filled: bool) {
+    let width = if filled { k.u(20.0) } else { k.cap_width(mut v, label) }
+    let ground = if filled { k.accent } else { k.raised }
+    let height = k.u(20.0)
+    let style = v.style(ui.Style { bg: .Some(ground), radius: k.cap_radius() })
+    let group = v.open_stack(key, ui.Box { w: ui.Sizing.Fixed { pt: width }, h: ui.Sizing.Fixed { pt: height }, style: style })
+    defer v.end(move group)
+    if filled || label == "enter" {
+        let ink = if filled { k.accent_contrast } else { k.text }
+        let size = k.u(12.0)
+        k.place(mut v, "enter", ui.Rect.new((width - size) / 2.0, (height - size) / 2.0, size, size), ui.Style {}) { mut v =>
+            k.glyph(mut v, "glyph", .Enter, size, ink)
+        }
+    } else {
+        k.ink(mut v, label, .MetaStrong, k.text, ui.Rect.new(0.0, k.u(2.0), width, k.u(16.0)), .Center, .Right)
+    }
+}

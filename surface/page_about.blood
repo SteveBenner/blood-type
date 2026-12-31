@@ -1,0 +1,48 @@
+namespace blood_type
+
+pub fn about_settings_file(at: Places) -> str { "${at.settings}/settings.json" }
+
+pub fn about_choices_file(at: Places) -> str { "${at.data}/choices.json" }
+
+pub fn about_licenses_folder(at: Places) -> str {
+    let bytes: [u8] = at.data
+    let end = bytes.len
+    while end > 0 && bytes[end - 1] != '/' && bytes[end - 1] != '\\' { end -= 1 }
+    let home = at.data[0..end].clone()
+    "${home}doc/blood-type"
+}
+
+pub fn about_stops(_s: State) -> Vec<Act> { [.ShowSettings, .ShowChoices, .Licenses] }
+
+priv fn about_platform_words(platform: Platform) -> str {
+    match platform {
+        .Linux => "Checked on Ubuntu 26.04 with GNOME.",
+        .MacOs | .Windows => "Built for this system, but not yet run on it.",
+    }
+}
+
+priv fn about_row(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, y: f32, label: str, value: str, path: bool, act: Act, button: str, disabled: bool) -> f32 {
+    settings_text(k, mut v, label, .Body, k.text, 0.0, y + 8.0, 150.0, .Left)
+    let left = settings_quiet_right(s, k, mut v, act, button, 672.0, y + 4.0, .Quiet, disabled, k.canvas, "")
+    let room = left - 12.0 - 160.0
+    if path {
+        settings_path_text(k, mut v, value, .Body, k.text_quiet, 160.0, y + 8.0, room, .Left)
+    } else {
+        settings_text(k, mut v, value, .Body, k.text_quiet, 160.0, y + 8.0, room, .Left)
+    }
+    settings_fill(k, mut v, 0.0, y + 35.0, 672.0, 1.0, settings_line_color(k), 0.0)
+    y + 36.0
+}
+
+pub fn draw_about(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    settings_text(k, mut v, "About", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    settings_icon(k, mut v, "mark", .TypeMark, 0.0, 76.0, 32.0, k.match_mark)
+    settings_text(k, mut v, "BloodType", .Title, k.text, 44.0, 68.0, 300.0, .Left)
+    settings_text(k, mut v, "Version $VERSION", .Meta, k.text_quiet, 44.0, 98.0, 300.0, .Left)
+    let home = s.shared.places.home.clone()
+    let y = about_row(s, k, mut v, 132.0, "Settings file", settings_tilde(about_settings_file(s.shared.places), home), true, .ShowSettings, "Show in folder", false)
+    let y2 = about_row(s, k, mut v, y, "Learned choices", settings_tilde(about_choices_file(s.shared.places), home), true, .ShowChoices, "Show in folder", false)
+    let y3 = about_row(s, k, mut v, y2, "Licenses", "Unicode data and the libraries in BloodType", false, .Licenses, "Show licenses", false)
+    settings_text(k, mut v, "Your files, searches, and choices stay on this computer. BloodType connects only to GitHub, for updates.", .Meta, k.text_quiet, 0.0, y3 + 16.0, 672.0, .Left)
+    settings_text(k, mut v, about_platform_words(s.shared.platform), .Meta, k.text_quiet, 0.0, y3 + 36.0, 672.0, .Left)
+}

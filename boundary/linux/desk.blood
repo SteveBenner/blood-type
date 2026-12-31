@@ -1,0 +1,511 @@
+namespace blood_type
+
+const DESK_TOOL_MS: u64 = 5_000
+const DESK_TOOL_BYTES: u64 = 262_144
+const DESK_LAUNCH_NS: u64 = 10_000_000_000
+const DESK_FRESH_NS: u64 = 2_000_000_000
+const DESK_PROC_CAP: u64 = 16_384
+const DESK_AUTOSTART: str = "io.github.SteveBenner.BloodType.desktop"
+const DESK_KEY_FILE: str = "key-before.json"
+const DESK_KEY_BYTES: u64 = 65_536
+const DESK_KEY_SCHEMAS: [str; 3] = ["org.gnome.desktop.wm.keybindings", "org.gnome.mutter.keybindings", "org.gnome.shell.keybindings"]
+
+@derive(std.Json)
+pub struct DeskKey {
+    schema: str
+    setting: str
+    value: str
+}
+
+pub struct DeskKeys {
+    alt: bool = false
+    ctrl: bool = false
+    shift: bool = false
+    cmd: bool = false
+    key: str = ""
+}
+
+pub struct DeskPlace {
+    home: str
+    data_home: str
+    config_home: str
+    data_dirs: Vec<str>
+    path_dirs: Vec<str>
+    desktops: Vec<str>
+    locales: Vec<str>
+    child_env: Vec<str>
+}
+
+pub struct DeskRunning {
+    at: u64
+    programs: Set<str>
+    groups: Vec<str>
+    names: Set<str>
+}
+
+fn desk_place(env: std.sys.EnvMap) -> DeskPlace {
+    let home = env.get("HOME") ?? ""
+    let data_home = env.get("XDG_DATA_HOME") ?? ""
+    if !data_home.starts_with("/") { data_home = "$home/.local/share" }
+    let config_home = env.get("XDG_CONFIG_HOME") ?? ""
+    if !config_home.starts_with("/") { config_home = "$home/.config" }
+    let tag = env.get("LC_ALL") ?? ""
+    if tag == "" { tag = env.get("LC_MESSAGES") ?? "" }
+    if tag == "" { tag = env.get("LANG") ?? "" }
+    let child_env: Vec<str> = []
+    for entry in env.entries_bytes() {
+        child_env.push("${std.text.from_utf8_lossy(entry.key.view_of())}=${std.text.from_utf8_lossy(entry.value.view_of())}")
+    }
+    DeskPlace {
+        home: home.clone()
+        data_home
+        config_home
+        data_dirs: env_list(env, "XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+        path_dirs: env_list(env, "PATH", "/usr/bin:/bin")
+        desktops: env_list(env, "XDG_CURRENT_DESKTOP", "")
+        locales: desktop_locales(tag)
+        child_env
+    }
+}
+
+fn desk_roots(place: DeskPlace) -> Vec<str> {
+    let roots: Vec<str> = [place.data_home.clone()]
+    for dir in place.data_dirs { roots.push(dir.clone()) }
+    roots
+}
+
+fn desk_apps(place: DeskPlace) -> AppList needs { std.sys.Fs } fails { Trouble } {
+    let found = desktop_scan(desk_roots(place).view_of(), place.locales.view_of(), place.desktops.view_of(), place.path_dirs.view_of())?
+    AppList { entries: [desktop_entry(app) for app in found.apps], unreadable: found.unreadable }
+}
+
+fn desk_icon_set(place: DeskPlace) -> IconSet needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let theme = ""
+    let asked: Result<Output, Trouble> = try run([linux_tool("gsettings"), "get", "org.gnome.desktop.interface", "icon-theme"], DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })
+    if asked is .Ok(answer) {
+        if answer.ok() {
+            let said = idx_list(answer.text())
+            if said.len() > 0 { theme = said[0].clone() }
+        }
+    }
+    let bases: Vec<str> = ["${place.home}/.icons"]
+    let pixmaps: Vec<str> = []
+    for root in desk_roots(place) {
+        bases.push("$root/icons")
+        pixmaps.push("$root/pixmaps")
+    }
+    icon_set(theme, bases.view_of(), pixmaps.view_of())
+}
+
+fn desk_bus_names() -> Set<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let names: Set<str> = Set.new()
+    let asked: Result<Output, Trouble> = try run(
+        [linux_tool("gdbus"), "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.ListNames"],
+        DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })
+    if asked is .Ok(answer) {
+        if answer.ok() {
+            for name in idx_list(answer.text()) {
+                if !name.starts_with(":") { names.insert(name.clone()) }
+            }
+        }
+    }
+    names
+}
+
+fn desk_look() -> DeskRunning needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let programs: Set<str> = Set.new()
+    let groups: Vec<str> = []
+    let listed = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => [] }
+    let count: u64 = 0
+    for entry in listed {
+        if count >= DESK_PROC_CAP { break }
+        let pid = std.num.parse_u64(entry.name) ?? 0
+        if pid == 0 || pid == std.sys.Process.pid().to_u64() { continue }
+        count += 1
+        let link = try std.sys.Fs.read_link("/proc/$pid/exe")
+        if link is .Ok(target) {
+            let program = path_base(target)
+            if program.ends_with(" (deleted)") { program = program[0..program.len() - 10].clone() }
+            programs.insert(program)
+            let group = try std.sys.Fs.read("/proc/$pid/cgroup")
+            if group is .Ok(bytes) {
+                let text = std.text.from_utf8_lossy(bytes.view_of())
+                if text.contains("snap.") || text.contains("app-flatpak-") { groups.push(text) }
+            }
+        }
+    }
+    DeskRunning { at: std.sys.Clock.now(), programs, groups, names: desk_bus_names() }
+}
+
+fn desk_generic(program: str) -> bool {
+    program == "" || program == "sh" || program == "bash" || program == "env" || program == "flatpak" || program == "snap"
+        || program == "gio" || program == "xdg-open" || program == "gapplication" || program == "gdbus"
+        || program.starts_with("python") || program.starts_with("ruby") || program.starts_with("perl")
+}
+
+fn desk_bus_name(id: str) -> str {
+    if id.ends_with(".desktop") { id[0..id.len() - 8].clone() } else { id.clone() }
+}
+
+fn desk_is_running(app: DesktopApp, seen: DeskRunning) -> bool {
+    let bus = desk_bus_name(app.id)
+    if bus.contains(".") && seen.names.contains(bus) { return true }
+    if app.flatpak != "" {
+        let mark = "app-flatpak-${app.flatpak}-"
+        for group in seen.groups {
+            if group.contains(mark) { return true }
+        }
+        return false
+    }
+    if app.snap != "" {
+        let mark = "snap.${app.snap}."
+        for group in seen.groups {
+            if group.contains(mark) { return true }
+        }
+        return false
+    }
+    let program = desktop_program(app)
+    !desk_generic(program) && seen.programs.contains(program)
+}
+
+fn desk_launch(argv: [str], env: Vec<str>, what: str, refused: str) needs { std.sys.Process } fails { Trouble } {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    cmd.env = .Some(env.clone())
+    let options = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null
+        stdout: std.sys.Stream.Null
+        stderr: std.sys.Stream.Null
+        own_group: true
+        reset_sigpipe: true
+        detached: true
+    }
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => fail .Missing { what: path_base(argv[0]) } }
+    let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try child.wait_within(DESK_LAUNCH_NS)
+    match waited {
+        .Ok(found) => {
+            if found is .Some(exit) {
+                let left: Result<std.sys.Exit, std.sys.IoError> = try std.sys.IoChild.close_exit(move child)
+                if left is .Err(_) { fail .Broken { why: "$what was not confirmed" } }
+                let done = Output { exit, bytes: [], stopped: false }
+                if !done.ok() { fail .Broken { why: refused.clone() } }
+            } else {
+                match std.sys.IoChild.detach(move child) {
+                    .Ok(_) => {}
+                    .Err(kept) => {
+                        let std.sys.IoDetachError { child: held, error: _ } = move kept
+                        std.sys.IoChild.abort(move held)
+                        fail .Broken { why: "$what could not be left running" }
+                    }
+                }
+            }
+        }
+        .Err(_) => {
+            std.sys.IoChild.abort(move child)
+            fail .Broken { why: "$what could not be watched" }
+        }
+    }
+}
+
+fn desk_env(place: DeskPlace, startup: Option<str>) -> Vec<str> {
+    let env: Vec<str> = []
+    for pair in place.child_env {
+        if pair.starts_with("DESKTOP_STARTUP_ID=") || pair.starts_with("XDG_ACTIVATION_TOKEN=") { continue }
+        env.push(pair.clone())
+    }
+    if startup is .Some(id) {
+        env.push("DESKTOP_STARTUP_ID=$id")
+        env.push("XDG_ACTIVATION_TOKEN=$id")
+    }
+    env
+}
+
+fn desk_activate(app: DesktopApp, startup: Option<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let bus = desk_bus_name(app.id)
+    if !app.dbus || !bus.contains(".") { return false }
+    let object = "/${bus.replace(".", "/").replace("-", "_")}"
+    let data = "@a{sv} {}"
+    if startup is .Some(id) {
+        data = "{'desktop-startup-id': <${gvariant_text(id)}>, 'activation-token': <${gvariant_text(id)}>}"
+    }
+    let asked: Result<Output, Trouble> = try run(
+        [linux_tool("gdbus"), "call", "--session", "--dest", bus, "--object-path", object, "--method", "org.freedesktop.Application.Activate", data],
+        DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })
+    match asked {
+        .Ok(answer) => answer.ok()
+        .Err(_) => false
+    }
+}
+
+fn desk_open(place: DeskPlace, entry: Entry, verb: Verb, startup: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if !entry.path.starts_with("/") { fail .Refused { why: "not a full path" } }
+    let there = std.sys.Fs.exists(entry.path) catch { std.sys.IoError { kind, .. } => fail .Refused { why: "the entry cannot be looked up: ${kind.message()}" } }
+    if !there { fail .Missing { what: "the entry to open" } }
+    match entry.kind {
+        .App => {
+            if verb == Verb.Switch {
+                if desktop_read(entry.id, entry.path, place.locales.view_of()) is .Some(app) {
+                    if desk_activate(app, startup) { return }
+                }
+            }
+            desk_launch([linux_tool("gio"), "launch", entry.path.clone()], desk_env(place, startup), "starting the app", "the app did not start")?
+        }
+        .Folder | .File => desk_launch([linux_tool("gio"), "open", entry.path.clone()], desk_env(place, startup), "opening", "no app opens it, or that app did not start")?
+        .Emoji | .Action | .Clip => fail .Unsupported { what: "opening this kind of entry" }
+    }
+}
+
+fn desk_reveal(place: DeskPlace, entry: Entry) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if !entry.path.starts_with("/") { fail .Refused { why: "not a full path" } }
+    let asked: Result<Output, Trouble> = try run(
+        [linux_tool("gdbus"), "call", "--session", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1", "--method", "org.freedesktop.FileManager1.ShowItems", "[${gvariant_text(file_uri(entry.path))}]", "''"],
+        DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })
+    if asked is .Ok(answer) {
+        if answer.ok() { return }
+    }
+    let name = path_base(entry.path)
+    let folder = entry.path[0..entry.path.len() - name.len() - 1].clone()
+    if folder == "" { folder = "/" }
+    desk_launch([linux_tool("gio"), "open", folder], desk_env(place, .None), "showing the folder", "no file manager opened the folder")?
+}
+
+fn desk_quoted(program: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('"')
+    for i in 0..program.len() {
+        let b = program.byte(i)
+        if b == '"' || b == '`' || b == '$' || b == '\\' { out.push_str("\\\\") }
+        if b == '%' { out.push_byte('%') }
+        out.push_byte(b)
+    }
+    out.push_byte('"')
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn desk_login(place: DeskPlace, on: bool) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let folder = "${place.config_home}/autostart"
+    let path = "$folder/$DESK_AUTOSTART"
+    if !on {
+        std.sys.Fs.remove(path) catch { std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail .Refused { why: "the autostart entry cannot be removed" } }
+        } }
+        return
+    }
+    let program = std.sys.Process.self_path() catch { std.sys.IoError { .. } => fail .Broken { why: "the program's own path is unknown" } }
+    let text = "[Desktop Entry]\nType=Application\nName=BloodType\nExec=${desk_quoted(program)}\nTerminal=false\nNoDisplay=true\n"
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => fail .Refused { why: "the autostart folder cannot be made" } }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of()) catch { std.sys.IoError { .. } => fail .Refused { why: "the autostart entry cannot be written" } }
+}
+
+fn desk_keys(accelerator: str) -> Option<DeskKeys> {
+    let keys = DeskKeys {}
+    let rest = accelerator.lower()
+    for _ in 0..8 {
+        if !rest.starts_with("<") { break }
+        let close = rest.find(">") ?? 0
+        if close == 0 { return .None }
+        match rest[1..close].clone() {
+            "alt" | "mod1" => keys.alt = true
+            "control" | "ctrl" | "ctl" | "primary" => keys.ctrl = true
+            "shift" | "shft" => keys.shift = true
+            "super" | "mod4" => keys.cmd = true
+            _ => return .None
+        }
+        rest = rest[close + 1..].clone()
+    }
+    if rest == "" || rest.starts_with("<") { return .None }
+    keys.key = rest
+    .Some(keys)
+}
+
+fn desk_same_keys(accelerator: str, want: Shortcut) -> bool {
+    let .Some(keys) = desk_keys(accelerator) else { return false }
+    keys.alt == want.alt && keys.ctrl == want.ctrl && keys.shift == want.shift && keys.cmd == want.cmd && keys.key == want.key.lower()
+}
+
+fn desk_rival(want: Shortcut) -> Option<DeskKey> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let read: u64 = 0
+    let trouble: Option<Trouble> = .None
+    for i in 0..3 {
+        let schema = DESK_KEY_SCHEMAS[i]
+        let asked: Result<Output, Trouble> = try run([linux_tool("gsettings"), "list-recursively", schema.clone()], DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })
+        if asked is .Err(why) {
+            if !(why is .Missing { .. }) { trouble = .Some(why.clone()) }
+        }
+        if asked is .Ok(answer) {
+            if !answer.ok() {
+                trouble = .Some(Trouble.Broken { why: "gsettings cannot list $schema" })
+                continue
+            }
+            read += 1
+            for line in std.text.split_views(answer.text(), "\n") {
+                let row = line.to_owned()
+                let first = row.find(" ") ?? 0
+                if first == 0 { continue }
+                let after = row[first + 1..].clone()
+                let second = after.find(" ") ?? 0
+                if second == 0 { continue }
+                let value = after[second + 1..].trim().clone()
+                if !value.starts_with("[") { continue }
+                for accelerator in idx_list(value) {
+                    if desk_same_keys(accelerator, want) {
+                        return .Some(DeskKey { schema: schema.clone(), setting: after[0..second].clone(), value })
+                    }
+                }
+            }
+        }
+    }
+    if read == 0 {
+        if trouble is .Some(why) { fail why.clone() }
+    }
+    .None
+}
+
+fn desk_key_read(schema: str, setting: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let answer = run([linux_tool("gsettings"), "get", schema.clone(), setting.clone()], DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })?
+    if !answer.ok() { fail .Broken { why: "gsettings cannot read $setting" } }
+    answer.text().trim().clone()
+}
+
+fn desk_key_write(schema: str, setting: str, value: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let answer = run([linux_tool("gsettings"), "set", schema.clone(), setting.clone(), value.clone()], DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })?
+    if !answer.ok() { fail .Refused { why: "gsettings cannot write $setting" } }
+    if idx_list(desk_key_read(schema, setting)?) != idx_list(value) { fail .Broken { why: "$setting did not keep the new value" } }
+}
+
+fn desk_key_saved(path: str) -> Option<DeskKey> needs { std.sys.Fs } fails { Trouble } {
+    let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => fail .Broken { why: "the saved key cannot be looked up" } }
+    if !there { return .None }
+    let held = std.sys.Fs.read_regular_bounded(path, DESK_KEY_BYTES) catch { std.sys.IoError { .. } => fail .Broken { why: "the saved key cannot be read" } }
+    let saved = std.json.decode_bytes<DeskKey>(held.view_of()) catch { std.json.Bad { .. } => fail .Broken { why: "the saved key is damaged" } }
+    .Some(saved)
+}
+
+fn desk_take_key(place: DeskPlace, want: Shortcut) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let .Some(rival) = desk_rival(want)? else { return }
+    let data = "${place.data_home}/blood-type"
+    let path = "$data/$DESK_KEY_FILE"
+    match desk_key_saved(path)? {
+        .Some(earlier) => {
+            if earlier.schema != rival.schema || earlier.setting != rival.setting {
+                fail .Refused { why: "give the key taken from ${earlier.setting} back first" }
+            }
+        }
+        .None => idx_keep(data, path, std.json.encode(rival))?
+    }
+    let left: Vec<str> = []
+    for accelerator in idx_list(rival.value) {
+        if !desk_same_keys(accelerator, want) { left.push(accelerator.clone()) }
+    }
+    desk_key_write(rival.schema, rival.setting, idx_value(left.view_of()))?
+}
+
+fn desk_give_key_back(place: DeskPlace) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let folder = "${place.data_home}/blood-type"
+    let path = "$folder/$DESK_KEY_FILE"
+    let .Some(saved) = desk_key_saved(path)? else { return }
+    desk_key_write(saved.schema, saved.setting, saved.value)?
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail .Broken { why: "the saved key cannot be removed" } }
+}
+
+pub layer blood_type.Desk.Linux(move env: std.sys.EnvMap): blood_type.Desk needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let place: DeskPlace = desk_place(env)
+    let icons: std.sync.Mutex<Vec<IconSet>> = std.sync.Mutex.new(Vec<IconSet>.new())
+    let seen: std.sync.Mutex<Vec<DeskRunning>> = std.sync.Mutex.new(Vec<DeskRunning>.new())
+
+    fn platform() -> Platform { Platform.Linux }
+
+    fn apps() -> AppList fails { Trouble } {
+        std.sync.Mutex.with(icons, { held => held.clear() })
+        desk_apps(place)?
+    }
+
+    fn emoji(_text: str, _pixels: u32) -> Picture fails { Trouble } { fail .Missing { what: "a color emoji font" } }
+
+    fn running(apps: [Entry]) -> Vec<str> {
+        let now = std.sys.Clock.now()
+        let stale = std.sync.Mutex.with(seen, { held => held.len() == 0 || now - held[0].at >= DESK_FRESH_NS })
+        if stale {
+            let looked = desk_look()
+            std.sync.Mutex.with(seen, { held =>
+                held.clear()
+                held.push(looked.clone())
+            })
+        }
+        let found: Vec<DesktopApp> = []
+        for entry in apps {
+            if entry.kind != Kind.App { continue }
+            if desktop_read(entry.id, entry.path, place.locales.view_of()) is .Some(app) { found.push(app.clone()) }
+        }
+        std.sync.Mutex.with(seen, { held =>
+            let ids: Vec<str> = []
+            if held.len() > 0 {
+                for app in found {
+                    if desk_is_running(app, held[0]) { ids.push(app.id.clone()) }
+                }
+            }
+            ids
+        })
+    }
+
+    fn icon(app: Entry, pixels: u32) -> Picture fails { Trouble } {
+        let empty = std.sync.Mutex.with(icons, { held => held.len() == 0 })
+        if empty {
+            let built = desk_icon_set(place)
+            std.sync.Mutex.with(icons, { held =>
+                held.clear()
+                held.push(built.clone())
+            })
+        }
+        let blocked = false
+        let path = std.sync.Mutex.with(icons, { held =>
+            if held.len() > 0 {
+                blocked = held[0].unreadable
+                icon_find(held[0], app.icon, pixels)
+            } else {
+                Option<str>.None
+            }
+        })
+        let .Some(file) = path else {
+            if blocked { fail .Broken { why: "an icon theme cannot be read" } }
+            fail .Missing { what: "icon" }
+        }
+        icon_draw(file, pixels)?
+    }
+
+    fn open(entry: Entry, verb: Verb, startup: Option<str>) fails { Trouble } {
+        desk_open(place, entry, verb, startup)?
+    }
+
+    fn alternate(entry: Entry, act: Alternate) fails { Trouble } {
+        match act {
+            .Reveal => desk_reveal(place, entry)?
+            .Trash => desk_trash(place, entry)?
+            .CopyPath | .CopyName => fail .Unsupported { what: "copying from the desktop layer" }
+        }
+    }
+
+    fn choices(entry: Entry) -> Vec<Entry> { desk_choices(place, entry) }
+
+    fn choose(entry: Entry, choice: Entry, startup: Option<str>) fails { Trouble } { desk_choose(place, entry, choice, startup)? }
+
+    fn pointer_to_front() fails { Trouble } { fail .Unsupported { what: "moving the pointer" } }
+
+    fn can_insert() -> bool { false }
+
+    fn insert(_text: str) fails { Trouble } { fail .Unsupported { what: "inserting text on Linux" } }
+
+    fn start_at_login(on: bool) fails { Trouble } { desk_login(place, on)? }
+
+    fn key_rival(want: Shortcut) -> Option<str> {
+        let asked: Result<Option<DeskKey>, Trouble> = try desk_rival(want)
+        match asked {
+            .Ok(found) => if found is .Some(rival) { .Some(rival.setting.clone()) } else { .None }
+            .Err(_) => .None
+        }
+    }
+
+    fn take_key(want: Shortcut) fails { Trouble } { desk_take_key(place, want)? }
+
+    fn give_key_back() fails { Trouble } { desk_give_key_back(place)? }
+}

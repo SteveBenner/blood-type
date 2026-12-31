@@ -1,0 +1,335 @@
+namespace blood_type
+
+priv const CACHE_MAGIC: u32 = 0x5650_5442u32
+priv const CACHE_VERSION: u32 = 1u32
+priv const CACHE_HEADER_BYTES: u64 = 20u64
+priv const CACHE_MAX_ENTRIES: u64 = 4096u64
+priv const CACHE_MAX_FACTS: u64 = 32u64
+priv const CACHE_MAX_FILES: u64 = 100_000u64
+priv const CACHE_TRIM_EVERY_NS: u64 = 60_000_000_000u64
+
+priv struct CacheSlot {
+    preview: Preview
+    bytes: u64
+    used: u64
+}
+
+pub struct PreviewCache {
+    priv folder: str
+    priv memory_limit: u64
+    priv disk_limit: u64
+    priv slots: Map<str, CacheSlot>
+    priv memory_used: u64
+    priv tick: u64
+    priv disk_used: u64
+    priv disk_known: bool
+    priv trimmed_at: Option<u64>
+}
+
+pub fn PreviewCache.new(folder: str, memory_bytes: u64, disk_bytes: u64) -> PreviewCache {
+    PreviewCache {
+        folder: folder.clone(),
+        memory_limit: memory_bytes,
+        disk_limit: disk_bytes,
+        slots: Map.new(),
+        memory_used: 0u64,
+        tick: 0u64,
+        disk_used: 0u64,
+        disk_known: false,
+        trimmed_at: .None,
+    }
+}
+
+pub fn key(path: str, bytes: u64, modified: i64, pixels: u32) -> str {
+    "$bytes:$modified:$pixels:$path"
+}
+
+priv fn cache_weight(cache_key: str, preview: Preview) -> u64 {
+    let total: u64 = 256u64 + cache_key.len() + preview.path.len()
+    if preview.picture is .Some(picture) { total += picture.bgra.len() }
+    for line in preview.lines { total += 64u64 + line.text.len() + line.runs.len() * 12u64 }
+    for fact in preview.facts { total += 48u64 + fact.label.len() + fact.value.len() }
+    total
+}
+
+priv fn cache_oldest(c: PreviewCache) -> str {
+    let found = ""
+    let age: u64 = std.u64.MAX
+    c.slots.for_each { name, slot =>
+        if slot.used < age {
+            age = slot.used
+            found = name.clone()
+        }
+    }
+    found
+}
+
+priv fn cache_forget(mut c: PreviewCache, cache_key: str) {
+    if c.slots.remove(cache_key) is .Some(slot) { c.memory_used -= std.num.min(slot.bytes, c.memory_used) }
+}
+
+priv fn cache_remember(mut c: PreviewCache, cache_key: str, preview: Preview) {
+    cache_forget(mut c, cache_key)
+    let bytes = cache_weight(cache_key, preview)
+    if bytes > c.memory_limit { return }
+    let turns: u64 = 0u64
+    while (c.memory_used + bytes > c.memory_limit || c.slots.len() >= CACHE_MAX_ENTRIES) && c.slots.len() > 0u64 && turns <= CACHE_MAX_ENTRIES {
+        let victim = cache_oldest(c)
+        cache_forget(mut c, victim)
+        turns += 1u64
+    }
+    c.tick += 1u64
+    c.memory_used += bytes
+    c.slots.insert(cache_key.clone(), CacheSlot { preview: preview.clone(), bytes, used: c.tick })
+}
+
+priv fn cache_file_name(cache_key: str) -> str {
+    let digest = std.hash.blake3(cache_key)
+    let out = std.bytes.Bytes.with_capacity(40u64)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        let digits: [u8] = "0123456789abcdef"
+        out.push_byte(digits[(digest[i] >> 4u8).to_u64()])
+        out.push_byte(digits[(digest[i] & 15u8).to_u64()])
+        i += 1u64
+    }
+    out.push_str(".preview")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn cache_number(mut out: std.bytes.Bytes, value: u64, width: u64) {
+    let i: u64 = 0u64
+    while i < width {
+        out.push_byte(((value >> (i * 8u64)) & 255u64).to_u8())
+        i += 1u64
+    }
+}
+
+priv fn cache_text(mut out: std.bytes.Bytes, text: str) {
+    cache_number(mut out, text.len(), 4u64)
+    out.push_str(text)
+}
+
+priv fn cache_kind_code(kind: PreviewKind) -> u64 {
+    match kind { .Picture => 0u64, .Text => 1u64, .Markdown => 2u64, .Folder => 3u64, .App => 4u64, .Facts => 5u64 }
+}
+
+priv fn cache_kind_of(code: u64) -> Option<PreviewKind> {
+    match code {
+        0u64 => .Some(.Picture),
+        4u64 => .Some(.App),
+        5u64 => .Some(.Facts),
+        _ => .None,
+    }
+}
+
+priv fn cache_encode(cache_key: str, preview: Preview) -> std.bytes.Bytes {
+    let body = std.bytes.Bytes.new()
+    cache_text(mut body, cache_key)
+    cache_number(mut body, cache_kind_code(preview.kind), 1u64)
+    cache_number(mut body, if preview.cut { 1u64 } else { 0u64 }, 1u64)
+    cache_text(mut body, preview.path)
+    cache_number(mut body, preview.facts.len(), 4u64)
+    for fact in preview.facts {
+        cache_text(mut body, fact.label)
+        cache_text(mut body, fact.value)
+    }
+    if preview.picture is .Some(picture) {
+        cache_number(mut body, picture.width.to_u64(), 4u64)
+        cache_number(mut body, picture.height.to_u64(), 4u64)
+        body.push_bytes(picture.bgra.view_of())
+    }
+    let out = std.bytes.Bytes.with_capacity(body.len() + CACHE_HEADER_BYTES)
+    cache_number(mut out, CACHE_MAGIC.to_u64(), 4u64)
+    cache_number(mut out, CACHE_VERSION.to_u64(), 4u64)
+    cache_number(mut out, body.len(), 8u64)
+    cache_number(mut out, std.hash.crc32(body.view_of()).to_u64(), 4u64)
+    out.push_bytes(body.view_of())
+    out
+}
+
+priv fn cache_take(data: [u8], mut at: u64, width: u64) -> Option<u64> {
+    if at + width > data.len { return .None }
+    let value: u64 = 0u64
+    let i: u64 = width
+    while i > 0u64 {
+        i -= 1u64
+        value = value * 256u64 + data[at + i].to_u64()
+    }
+    at += width
+    .Some(value)
+}
+
+priv fn cache_string(data: [u8], mut at: u64) -> Option<str> {
+    let size = cache_take(data, mut at, 4u64)?
+    if size > data.len - at { return .None }
+    let text = std.text.from_utf8_lossy(data[at..at + size])
+    at += size
+    .Some(text)
+}
+
+priv fn cache_decode(data: [u8], cache_key: str) -> Option<Preview> {
+    let at: u64 = 0u64
+    if cache_take(data, mut at, 4u64)? != CACHE_MAGIC.to_u64() { return .None }
+    if cache_take(data, mut at, 4u64)? != CACHE_VERSION.to_u64() { return .None }
+    let size = cache_take(data, mut at, 8u64)?
+    let sum = cache_take(data, mut at, 4u64)?
+    if size != data.len - at || std.hash.crc32(data[at..data.len]).to_u64() != sum { return .None }
+    let stored = cache_string(data, mut at)?
+    if stored != cache_key { return .None }
+    let kind = cache_kind_of(cache_take(data, mut at, 1u64)?)?
+    let cut = cache_take(data, mut at, 1u64)? == 1u64
+    let path = cache_string(data, mut at)?
+    let count = cache_take(data, mut at, 4u64)?
+    if count > CACHE_MAX_FACTS { return .None }
+    let facts: Vec<Fact> = []
+    let i: u64 = 0u64
+    while i < count {
+        let label = cache_string(data, mut at)?
+        let value = cache_string(data, mut at)?
+        facts.push(Fact { label, value })
+        i += 1u64
+    }
+    let width = cache_take(data, mut at, 4u64)?
+    let height = cache_take(data, mut at, 4u64)?
+    if width > 8192u64 || height > 8192u64 || width * height * 4u64 != data.len - at { return .None }
+    let bgra = data[at..data.len].to_vec()
+    let picture = Picture { width: width.to_u32(), height: height.to_u32(), bgra: move bgra }
+    .Some(Preview { path, kind, picture: .Some(move picture), lines: [], facts: move facts, cut })
+}
+
+priv fn cache_load(mut c: PreviewCache, cache_key: str) -> Option<Preview> needs { std.sys.Fs } {
+    if c.disk_limit == 0u64 { return .None }
+    let name = cache_file_name(cache_key)
+    let file = "${c.folder}/$name"
+    let data = try { std.sys.Fs.read_regular_bounded(file, c.disk_limit)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { cache_drop_file(mut c, file, 0u64) }
+            return .None
+        },
+    }
+    let found = cache_decode(data.view_of(), cache_key)
+    if found is .Some(preview) {
+        try { std.sys.Fs.set_times(file, .Now, .Now)? } catch { std.sys.IoError { .. } => { c.disk_known = false } }
+        return .Some(preview.clone())
+    }
+    cache_drop_file(mut c, file, data.len())
+    .None
+}
+
+priv fn cache_drop_file(mut c: PreviewCache, file: str, bytes: u64) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove(file)?
+        c.disk_used -= std.num.min(bytes, c.disk_used)
+    } catch { std.sys.IoError { .. } => { c.disk_known = false } }
+}
+
+pub fn PreviewCache.get(mut c: PreviewCache, key: str) -> Option<blood_type.Preview> needs { std.sys.Fs } {
+    if c.slots.get_view(key) is .Some(slot) {
+        let preview = slot.preview.clone()
+        c.tick += 1u64
+        match c.slots.remove(key) {
+            .Some(held) => {
+                let CacheSlot { preview: kept, bytes, .. } = move held
+                c.slots.insert(key.clone(), CacheSlot { preview: move kept, bytes, used: c.tick })
+            },
+            .None => (),
+        }
+        return .Some(move preview)
+    }
+    let found = cache_load(mut c, key)?
+    cache_remember(mut c, key, found)
+    .Some(move found)
+}
+
+priv struct CacheFile {
+    name: str
+    bytes: u64
+    used: i64
+}
+
+priv fn cache_files(folder: str) -> Vec<CacheFile> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<CacheFile> = []
+    let seen: u64 = 0u64
+    for child in std.sys.Fs.list(folder)? {
+        if seen == CACHE_MAX_FILES { break }
+        seen += 1u64
+        if !(child.kind is .File) || !(child.name.ends_with(".preview") || child.name.ends_with(".part")) { continue }
+        let full = "$folder/${child.name}"
+        let found = std.sys.Fs.lstat(full)?
+        out.push(CacheFile { name: full, bytes: found.len, used: found.modified.ns })
+    }
+    out
+}
+
+priv fn cache_measure(mut c: PreviewCache, target: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = cache_files(c.folder)?
+    let total: u64 = 0u64
+    for file in files { total += file.bytes }
+    if total > target {
+        files.sort_by { (a: CacheFile, b: CacheFile) -> std.Ordering => a.used.cmp(b.used) }
+        for file in files {
+            if total <= target { break }
+            std.sys.Fs.remove(file.name)?
+            total -= std.num.min(file.bytes, total)
+        }
+    }
+    c.disk_used = total
+    c.disk_known = true
+}
+
+priv fn cache_room(mut c: PreviewCache, bytes: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if !c.disk_known { cache_measure(mut c, std.u64.MAX)? }
+    if c.disk_used + bytes <= c.disk_limit { return true }
+    let now = std.sys.Clock.now()
+    let due = match c.trimmed_at {
+        .Some(last) => now - last >= CACHE_TRIM_EVERY_NS,
+        .None => true,
+    }
+    if !due { return false }
+    c.trimmed_at = .Some(now)
+    let low = c.disk_limit - c.disk_limit / 8u64
+    cache_measure(mut c, std.num.min(low, c.disk_limit - bytes))?
+    c.disk_used + bytes <= c.disk_limit
+}
+
+priv fn cache_spill(aside: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(aside), std.sys.OpenHow.Truncate, 384u32)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, data)?
+}
+
+priv fn cache_write(mut c: PreviewCache, cache_key: str, data: [u8]) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(c.folder)?
+    if !cache_room(mut c, data.len)? { return }
+    let name = cache_file_name(cache_key)
+    let file = "${c.folder}/$name"
+    let aside = "$file.part"
+    let before: u64 = try { std.sys.Fs.lstat(file)?.len } catch { std.sys.IoError { .. } => 0u64 }
+    try {
+        cache_spill(aside, data)?
+        std.sys.Fs.rename(aside, file)?
+    } catch {
+        std.sys.IoError { path, kind } => {
+            c.disk_known = false
+            std.sys.Fs.remove(aside)?
+            fail std.sys.IoError { path, kind }
+        },
+    }
+    c.disk_used = c.disk_used - std.num.min(before, c.disk_used) + data.len
+}
+
+pub fn PreviewCache.put(mut c: PreviewCache, key: str, preview: blood_type.Preview) needs { std.sys.Fs, std.sys.Clock } fails { blood_type.Trouble } {
+    cache_remember(mut c, key, preview)
+    if c.disk_limit == 0u64 || preview.picture is .None || preview.lines.len() > 0u64 { return }
+    let data = cache_encode(key, preview)
+    if data.len() > c.disk_limit { return }
+    try {
+        cache_write(mut c, key, data.view_of())?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .Denied || kind is .NotPermitted { fail .Refused { why: "no permission to write the preview cache" } }
+            fail .Broken { why: "the preview cache cannot be written" }
+        },
+    }
+}

@@ -1,0 +1,100 @@
+namespace blood_type
+
+const RECENT_ROWS: u64 = 60
+const DIG_ROUNDS_MAX: u64 = 20
+
+struct Digger {
+    home: str
+    filter: Filter
+    serial: u64 = 0
+    offset: u64 = 0
+    seen: Set<str> = Set.new()
+}
+
+fn dig_failed(query: Query, from: u64, why: Trouble) -> Page {
+    Page { serial: query.serial, hits: [], from, more: false, note: .None, trouble: .Some(why.clone()) }
+}
+
+fn dig_clips(query: Query, from: u64) -> Page needs { ClipSource } fails { Trouble } {
+    let found = ClipSource.find(query.text, from, PAGE_ROWS)?
+    let more = found.len() >= PAGE_ROWS
+    Page { serial: query.serial, hits: [Hit { entry: entry.clone(), score: 0, marks: [] } for entry in found], from, more, note: .None }
+}
+
+fn dig_files(mail: Mail, mut d: Digger, query: Query, from: u64) -> Page needs { FileIndex, std.sys.Clock } fails { Trouble } {
+    let none = Learned.from([])
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let hits: Vec<Hit> = []
+    let more = true
+    let rounds: u64 = 0
+    let listed: u64 = 0
+    while more && hits.len() == 0 && !mail.query_is_old(query.serial) {
+        if rounds == DIG_ROUNDS_MAX {
+            let passed = DIG_ROUNDS_MAX * PAGE_ROWS
+            let said = if listed == 0 { "Your exclusion rules hide the next $passed matches" } else { "The next $passed matches are listed already or hidden by your rules" }
+            return Page { serial: query.serial, hits, from, more: false, note: .Some(said) }
+        }
+        rounds += 1
+        let found = FileIndex.find(query.text, d.offset, PAGE_ROWS, { => mail.query_is_old(query.serial) })?
+        d.offset += PAGE_ROWS
+        more = found.len() > 0
+        for entry in found {
+            if d.seen.contains(entry.id) {
+                listed += 1
+                continue
+            }
+            if !d.filter.keeps_entry(entry) { continue }
+            d.seen.insert(entry.id.clone())
+            let named = hit(entry, query.text, none, now)
+            match named {
+                .Some(marked) => hits.push(marked.clone())
+                .None => hits.push(Hit { entry: entry.clone(), score: 0, marks: [] })
+            }
+        }
+    }
+    Page { serial: query.serial, hits, from, more, note: .None }
+}
+
+fn deep_dig(mail: Mail, mut d: Digger, query: Query, from: u64, seen: [str]) needs { FileIndex, ClipSource, std.sys.Clock, std.sys.Net } {
+    if mail.query_is_old(query.serial) { return }
+    if d.serial != query.serial {
+        d.serial = query.serial
+        d.offset = 0
+        d.seen = Set.new()
+        for id in seen { d.seen.insert(id.clone()) }
+    }
+    let found: Result<Page, Trouble> = if query.mode is .Clip { try dig_clips(query, from) } else { try dig_files(mail, mut d, query, from) }
+    if mail.query_is_old(query.serial) { return }
+    match move found {
+        .Ok(page) => mail.answer(.Found { page: move page })
+        .Err(why) => mail.answer(.Found { page: dig_failed(query, from, why) })
+    }
+}
+
+fn deep_recent(mail: Mail, at: Places, d: Digger) needs { FileIndex, std.sys.Fs, std.sys.Clock } {
+    let found: Result<Vec<Entry>, Trouble> = try FileIndex.recent(RECENT_ROWS * 4)
+    match move found {
+        .Ok(entries) => {
+            let kept: Vec<Entry> = []
+            for entry in entries {
+                if kept.len() < RECENT_ROWS && d.filter.keeps_entry(entry) { kept.push(entry.clone()) }
+            }
+            let _ = mail.hand_recent(move kept)
+        }
+        .Err(why) => note(at, "recent_failed", [("why", trouble_name(why))])
+    }
+}
+
+pub fn deep_lane(mail: Mail, at: Places) needs { FileIndex, ClipSource, std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let digger = Digger { home: at.home.clone(), filter: Filter.compile(Rules {}, at.home, []) }
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.deep.recv()
+        let .Ok(ask) = move came else { return }
+        match ask {
+            .Dig { query, from, seen } => deep_dig(mail, mut digger, query, from, seen.view_of())
+            .Sift { rules, drives } => digger.filter = Filter.compile(rules, digger.home, [report.drive.clone() for report in drives])
+            .RefreshRecent => deep_recent(mail, at, digger)
+            _ => {}
+        }
+    }
+}

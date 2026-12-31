@@ -1,0 +1,44 @@
+namespace blood_type
+
+const EMOJI_FONTS: [str; 3] = [
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
+]
+
+fn emoji_font() -> Option<EmojiFont> needs { std.sys.Fs } {
+    for path in EMOJI_FONTS {
+        let opened: Result<EmojiFont, Trouble> = try EmojiFont.open(path)
+        if move opened is .Ok(font) { return .Some(font) }
+    }
+    .None
+}
+
+fn icon_picture(font: Option<EmojiFont>, entry: Entry, pixels: u32) -> Picture needs { Desk, std.sys.Fs } fails { Trouble } {
+    match entry.kind {
+        .App => Desk.icon(entry, pixels)?
+        .Emoji => {
+            match font {
+                .Some(held) => held.draw(entry.id, pixels)?
+                .None => Desk.emoji(entry.id, pixels)?
+            }
+        }
+        _ => fail .Unsupported { what: "a picture for this kind of entry" }
+    }
+}
+
+pub fn icon_lane(mail: Mail) needs { Desk, std.sys.Fs, std.sys.Net } {
+    let font = emoji_font()
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.icon.recv()
+        let .Ok(ask) = move came else { return }
+        if ask is .Choices { entry, serial } { mail.answer(.Choices { serial, choices: Desk.choices(entry) }) }
+        if ask is .Icon { entry, pixels } {
+            let made: Result<Picture, Trouble> = try icon_picture(font, entry, pixels)
+            match move made {
+                .Ok(picture) => mail.answer(.Iconed { id: entry.id.clone(), pixels, picture: move picture })
+                .Err(_) => mail.answer(.IconMissing { id: entry.id.clone(), pixels })
+            }
+        }
+    }
+}

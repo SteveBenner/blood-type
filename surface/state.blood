@@ -1,0 +1,106 @@
+namespace blood_type
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Win { Panel, Settings }
+
+pub enum Msg {
+    Panel { msg: PanelMsg }
+    Settings { msg: SettingsMsg }
+    PanelChanged { info: ui.WindowInfo }
+    SettingsClosed
+    MailCame
+    BellRang
+    KnockCame
+    HotKey
+    Minute
+    Frame
+    Quit
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Wires {
+    mail: i32 = -1
+    bell: i32 = -1
+    knock: i32 = -1
+}
+
+pub enum Wish {
+    Ask { ask: Ask }
+    Open { entry: Entry, verb: Verb, query: str }
+    Choose { entry: Entry, choice: Entry, query: str }
+    Bind { want: Shortcut }
+    StopCount
+    StopRelease
+    Quit
+}
+
+pub struct Shared {
+    settings: Settings
+    roles: Roles
+    system_dark: Option<bool>
+    reduced: bool = false
+    platform: Platform
+    places: Places
+    clips: bool = false
+    shortcut: ShortcutState = ShortcutState.Waiting
+    rival: Option<str> = .None
+    index: Option<IndexReport> = .None
+    names: u64 = 0
+    names_refused: u64 = 0
+    drives: Vec<DriveReport> = []
+    drives_note: str = ""
+    learned: u64 = 0
+    now_ns: u64 = 0
+    area: Area = Area { x: 0.0, y: 0.0, w: 1600.0, h: 900.0 }
+    from_top: bool = true
+    spot: Spot = Spot { x: 0.0, y: 0.0, wide: PANEL_WIDE, tall: PANEL_TALL, strip: 0.0, left: BAR_SIDE, top: BAR_TOP, up: false }
+    panel_fit: f64 = 1.0
+    settings_fit: f64 = 1.0
+    settings_note: str = ""
+    unsaved: str = ""
+    today: str = ""
+    yesterday: str = ""
+    wishes: Vec<Wish> = []
+}
+
+pub struct State {
+    shared: Shared
+    panel: PanelState = PanelState {}
+    settings: SettingsState = SettingsState {}
+    release: ReleaseState = ReleaseState {}
+    wall_s: i64 = 0
+    mail_due: bool = false
+    bell_due: bool = false
+    knock_due: bool = false
+    hot_key_due: bool = false
+    minute_due: bool = false
+    quit_due: bool = false
+    follow_until: u64 = 0
+    had_focus: bool = false
+    stays: bool = false
+    keyboard_at: u64 = 0
+    keyboard_tries: u64 = 0
+    wires: Wires = Wires {}
+}
+
+pub fn State.new(settings: Settings, places: Places, platform: Platform, system_dark: Option<bool>) -> State {
+    State { shared: Shared { roles: roles(settings.look, system_dark), settings: settings.clone(), system_dark, platform, places: places.clone() } }
+}
+
+pub fn Shared.wish(mut s: Shared, move wish: Wish) { s.wishes.push(move wish) }
+
+pub fn Shared.ask(mut s: Shared, move ask: Ask) { s.wishes.push(Wish.Ask { ask: move ask }) }
+
+pub fn Shared.repaint(mut s: Shared) { s.roles = roles(s.settings.look, s.system_dark) }
+
+pub fn Shared.keep_settings(mut s: Shared) {
+    s.repaint()
+    let settings = s.settings.clone()
+    s.ask(Ask.Save { settings })
+}
+
+pub fn Shared.panel_scale(s: Shared) -> f64 { s.settings.look.scale * s.panel_fit }
+
+pub fn Shared.room(s: Shared) -> Room { Room { area: s.area, from_top: s.from_top, preview: s.settings.show_preview, shown: s.panel_scale() } }
+
+pub fn Shared.settings_scale(s: Shared) -> f64 { s.settings.look.scale * s.settings_fit }

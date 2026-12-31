@@ -1,0 +1,215 @@
+namespace blood_type
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Rgba {
+    r: f64
+    g: f64
+    b: f64
+    a: f64
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Hsv {
+    h: f64
+    s: f64
+    v: f64
+    a: f64
+}
+
+priv fn color_unit(value: f64) -> f64 {
+    if std.f64.is_nan(value) { 0.0 } else { std.f64.clamp(value, 0.0, 1.0) }
+}
+
+priv fn color_byte(value: f64) -> u64 {
+    std.f64.round(color_unit(value) * 255.0).to_u64()
+}
+
+priv fn color_rounded(c: Rgba) -> Rgba {
+    Rgba {
+        r: color_byte(c.r).to_f64() / 255.0,
+        g: color_byte(c.g).to_f64() / 255.0,
+        b: color_byte(c.b).to_f64() / 255.0,
+        a: color_byte(c.a).to_f64() / 255.0,
+    }
+}
+
+priv fn color_of(rgb: u32, a: f64) -> Rgba {
+    Rgba {
+        r: ((rgb >> 16u32) & 255u32).to_u64().to_f64() / 255.0,
+        g: ((rgb >> 8u32) & 255u32).to_u64().to_f64() / 255.0,
+        b: (rgb & 255u32).to_u64().to_f64() / 255.0,
+        a,
+    }
+}
+
+priv fn color_nibble(byte: u8) -> Option<u64> {
+    if byte >= '0' && byte <= '9' {
+        .Some((byte - '0').to_u64())
+    } else if byte >= 'a' && byte <= 'f' {
+        .Some((byte - 'a').to_u64() + 10u64)
+    } else if byte >= 'A' && byte <= 'F' {
+        .Some((byte - 'A').to_u64() + 10u64)
+    } else {
+        .None
+    }
+}
+
+pub fn parse_hex(text: str) -> Option<Rgba> {
+    let bytes: [u8] = text
+    let from: u64 = if bytes.len > 0u64 && bytes[0u64] == '#' { 1u64 } else { 0u64 }
+    let size = bytes.len - from
+    if size != 3u64 && size != 6u64 && size != 8u64 { return .None }
+    let digits: Vec<u64> = []
+    for at in from..bytes.len {
+        digits.push(color_nibble(bytes[at])?)
+    }
+    let parts: Vec<u64> = []
+    if size == 3u64 {
+        for digit in digits { parts.push(digit * 17u64) }
+    } else {
+        let at: u64 = 0u64
+        while at < size {
+            parts.push(digits[at] * 16u64 + digits[at + 1u64])
+            at += 2u64
+        }
+    }
+    let alpha = if parts.len() == 4u64 { parts[3u64].to_f64() / 255.0 } else { 1.0 }
+    .Some(Rgba {
+        r: parts[0u64].to_f64() / 255.0,
+        g: parts[1u64].to_f64() / 255.0,
+        b: parts[2u64].to_f64() / 255.0,
+        a: alpha,
+    })
+}
+
+priv fn color_hex_pair(mut out: std.bytes.Bytes, value: u64) {
+    let digits: [u8] = "0123456789abcdef"
+    out.push_byte(digits[value / 16u64])
+    out.push_byte(digits[value % 16u64])
+}
+
+pub fn hex(c: Rgba) -> str {
+    let out = std.bytes.Bytes.with_capacity(9u64)
+    out.push_byte('#')
+    color_hex_pair(mut out, color_byte(c.r))
+    color_hex_pair(mut out, color_byte(c.g))
+    color_hex_pair(mut out, color_byte(c.b))
+    if color_byte(c.a) != 255u64 { color_hex_pair(mut out, color_byte(c.a)) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn to_hsv(c: Rgba) -> Hsv {
+    let top = std.f64.max(c.r, std.f64.max(c.g, c.b))
+    let low = std.f64.min(c.r, std.f64.min(c.g, c.b))
+    let span = top - low
+    let h = if span <= 0.0 {
+        0.0
+    } else if top == c.r {
+        60.0 * std.f64.rem_euclid((c.g - c.b) / span, 6.0)
+    } else if top == c.g {
+        60.0 * ((c.b - c.r) / span + 2.0)
+    } else {
+        60.0 * ((c.r - c.g) / span + 4.0)
+    }
+    let s = if top <= 0.0 { 0.0 } else { span / top }
+    Hsv { h, s, v: top, a: c.a }
+}
+
+priv fn color_hsv_channel(x: Hsv, offset: f64) -> f64 {
+    let k = std.f64.rem_euclid(offset + std.f64.rem_euclid(x.h, 360.0) / 60.0, 6.0)
+    let ramp = std.f64.clamp(std.f64.min(k, 4.0 - k), 0.0, 1.0)
+    color_unit(x.v - x.v * x.s * ramp)
+}
+
+pub fn from_hsv(x: Hsv) -> Rgba {
+    Rgba {
+        r: color_hsv_channel(x, 5.0),
+        g: color_hsv_channel(x, 3.0),
+        b: color_hsv_channel(x, 1.0),
+        a: x.a,
+    }
+}
+
+priv fn color_linear(value: f64) -> f64 {
+    if value <= 0.04045 { value / 12.92 } else { std.f64.pow((value + 0.055) / 1.055, 2.4) }
+}
+
+priv fn color_encode(value: f64) -> f64 {
+    if value <= 0.0031308 { value * 12.92 } else { 1.055 * std.f64.pow(value, 1.0 / 2.4) - 0.055 }
+}
+
+priv fn color_mix(from: Rgba, to: Rgba, amount: f64) -> Rgba {
+    Rgba {
+        r: from.r + (to.r - from.r) * amount,
+        g: from.g + (to.g - from.g) * amount,
+        b: from.b + (to.b - from.b) * amount,
+        a: from.a + (to.a - from.a) * amount,
+    }
+}
+
+priv fn color_linear_mix(from: Rgba, to: Rgba, amount: f64) -> Rgba {
+    Rgba {
+        r: color_encode(color_linear(from.r) * (1.0 - amount) + color_linear(to.r) * amount),
+        g: color_encode(color_linear(from.g) * (1.0 - amount) + color_linear(to.g) * amount),
+        b: color_encode(color_linear(from.b) * (1.0 - amount) + color_linear(to.b) * amount),
+        a: from.a + (to.a - from.a) * amount,
+    }
+}
+
+pub fn over(top: Rgba, under: Rgba) -> Rgba {
+    let kept = under.a * (1.0 - top.a)
+    let alpha = top.a + kept
+    if alpha <= 0.0 { return Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } }
+    Rgba {
+        r: (top.r * top.a + under.r * kept) / alpha,
+        g: (top.g * top.a + under.g * kept) / alpha,
+        b: (top.b * top.a + under.b * kept) / alpha,
+        a: alpha,
+    }
+}
+
+priv fn color_luminance(c: Rgba) -> f64 {
+    0.2126 * color_linear(c.r) + 0.7152 * color_linear(c.g) + 0.0722 * color_linear(c.b)
+}
+
+pub fn contrast(text: Rgba, under: Rgba) -> f64 {
+    let shown = if text.a < 1.0 { over(text, under) } else { text }
+    let first = color_luminance(shown)
+    let second = color_luminance(under)
+    (std.f64.max(first, second) + 0.05) / (std.f64.min(first, second) + 0.05)
+}
+
+priv fn color_lowest(text: Rgba, grounds: [Rgba]) -> f64 {
+    let lowest = 21.0
+    for ground in grounds {
+        let ratio = contrast(text, ground)
+        if ratio < lowest { lowest = ratio }
+    }
+    lowest
+}
+
+@derive(Copy)
+priv struct ColorShade {
+    color: Rgba
+    passes: bool
+}
+
+priv fn color_readable(text: Rgba, grounds: [Rgba], least: f64) -> ColorShade {
+    let start = color_rounded(text)
+    if color_lowest(start, grounds) >= least { return ColorShade { color: start, passes: true } }
+    let white = Rgba { r: 1.0, g: 1.0, b: 1.0, a: text.a }
+    let black = Rgba { r: 0.0, g: 0.0, b: 0.0, a: text.a }
+    for step in 1u64..=100u64 {
+        let amount = step.to_f64() / 100.0
+        let lighter = color_rounded(color_mix(text, white, amount))
+        let darker = color_rounded(color_mix(text, black, amount))
+        let light_ratio = color_lowest(lighter, grounds)
+        let dark_ratio = color_lowest(darker, grounds)
+        if light_ratio >= least && (light_ratio >= dark_ratio || dark_ratio < least) {
+            return ColorShade { color: lighter, passes: true }
+        }
+        if dark_ratio >= least { return ColorShade { color: darker, passes: true } }
+    }
+    let best = if color_lowest(white, grounds) >= color_lowest(black, grounds) { white } else { black }
+    ColorShade { color: color_rounded(best), passes: false }
+}

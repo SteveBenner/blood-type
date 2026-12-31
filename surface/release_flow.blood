@@ -1,0 +1,138 @@
+namespace blood_type
+
+priv const LATER_SECONDS: i64 = 86_400
+priv const AGAIN_NS: u64 = 10_000_000_000
+
+pub struct ReleaseState {
+    stage: ReleaseStage = ReleaseStage.Idle
+    offer: Option<Release> = .None
+    by_hand: bool = false
+    checked_at: str = ""
+    missed: str = ""
+    why: str = ""
+    got: u64 = 0
+    serial: u64 = 0
+    asked_ns: u64 = 0
+    system: str = ""
+    stuck: Option<str> = .None
+    allowed: bool = true
+    facts: Vec<Fact> = []
+    dialog: bool = false
+    due: bool = false
+    shown: str = ""
+}
+
+pub fn release_is_working(s: State) -> bool {
+    match s.release.stage {
+        .Downloading | .Verifying | .Installing => true,
+        .Idle | .Checking | .Current | .Offered | .Failed => false,
+    }
+}
+
+pub fn release_check(mut s: State, by_hand: bool) {
+    if release_is_working(s) || s.release.stage == .Checking || !s.release.allowed { return }
+    if s.release.asked_ns > 0 && s.shared.now_ns < s.release.asked_ns + AGAIN_NS { return }
+    s.release.asked_ns = s.shared.now_ns
+    s.release.stage = .Checking
+    s.release.by_hand = by_hand
+    s.release.missed = ""
+    s.shared.ask(.CheckRelease)
+}
+
+pub fn release_seen(mut s: State, release: Release, moment: str, seconds: i64) {
+    s.release.checked_at = moment.clone()
+    s.release.missed = ""
+    s.release.why = ""
+    if !release_is_newer(release.version, VERSION) {
+        s.release.stage = .Current
+        s.release.offer = .None
+        return
+    }
+    let quiet = release.version == s.shared.settings.skipped_release || seconds < s.shared.settings.later_until || release.version == s.release.shown
+    s.release.stage = .Offered
+    s.release.due = s.release.by_hand || !quiet
+    s.release.offer = .Some(release.clone())
+}
+
+pub fn release_missed(mut s: State, why: Trouble, moment: str) {
+    s.release.checked_at = moment.clone()
+    s.release.missed = trouble_sentence(why)
+    s.release.stage = if s.release.offer is .Some(_) { .Offered } else { .Idle }
+}
+
+pub fn release_show(mut s: State) {
+    let .Some(offer) = s.release.offer.clone() else { return }
+    s.release.due = false
+    s.release.dialog = true
+    s.release.shown = offer.version.clone()
+    s.settings.tip = .None
+    s.settings.focus = .Some(release_first_act(s))
+    s.settings.ring = false
+}
+
+pub fn release_first_act(s: State) -> Act { if s.release.stuck is .Some(_) { .UpdatePage } else { .UpdateInstall } }
+
+pub fn release_hide(mut s: State) {
+    if !s.release.dialog { return }
+    s.release.dialog = false
+    s.settings.focus = .Some(Act.Nav { page: s.settings.page })
+}
+
+pub fn release_later(mut s: State, seconds: i64) {
+    s.shared.settings.later_until = seconds + LATER_SECONDS
+    s.shared.keep_settings()
+    if s.release.stage == .Failed { s.release.stage = .Offered }
+    release_hide(mut s)
+}
+
+pub fn release_skip(mut s: State) {
+    let .Some(offer) = s.release.offer.clone() else { return }
+    s.shared.settings.skipped_release = offer.version.clone()
+    s.shared.keep_settings()
+    release_hide(mut s)
+}
+
+pub fn release_begin(mut s: State) {
+    if release_is_working(s) || s.release.stuck is .Some(_) { return }
+    let .Some(offer) = s.release.offer.clone() else { return }
+    s.release.serial += 1
+    s.release.stage = .Downloading
+    s.release.got = 0
+    s.release.why = ""
+    let serial = s.release.serial
+    s.shared.ask(Ask.GetRelease { release: offer, serial })
+}
+
+pub fn release_open_page(mut s: State) {
+    let address = match s.release.offer {
+        .Some(offer) => release_page(offer.version),
+        .None => "$PROJECT_PAGE/releases",
+    }
+    s.shared.ask(Ask.OpenPage { address })
+}
+
+pub fn release_bytes(s: State) -> u64 {
+    let .Some(offer) = s.release.offer else { return 0 }
+    for file in offer.files { if file.system == s.release.system { return file.bytes } }
+    0
+}
+
+pub fn release_hear(mut s: State, answer: Answer) {
+    match answer {
+        .ReleaseStep { serial, stage, bytes } => if serial == s.release.serial {
+            s.release.stage = stage
+            s.release.got = bytes
+        },
+        .ReleaseFailed { serial, why } => if serial == s.release.serial {
+            s.release.stage = .Failed
+            s.release.why = trouble_sentence(why)
+        },
+        .Described { facts, system, stuck, allowed } => {
+            s.release.facts = facts.clone()
+            s.release.system = system.clone()
+            s.release.stuck = stuck.clone()
+            s.release.allowed = allowed
+        },
+        _ => {},
+    }
+}

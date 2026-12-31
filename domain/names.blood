@@ -1,0 +1,394 @@
+namespace blood_type
+
+priv const NAME_MAX_BYTES: u64 = 4_096
+priv const FIELD_MAX_BYTES: u64 = 8_192
+priv const ARENA_MAX_BYTES: u64 = 1_073_741_824
+priv const CHUNK_NAMES: u64 = 4_096
+priv const BEST_KEPT: u64 = 5_000
+priv const FLAG_RUNNING: u8 = 1
+priv const FLAG_TAIL_IS_NAME: u8 = 2
+priv const FLAG_ID_IS_PATH: u8 = 4
+priv const FLAG_DETAIL_IS_FOLDER: u8 = 8
+
+priv struct Record {
+    modified: i64
+    bytes: u64
+    id_hash: u64
+    name_mask: u64
+    other_mask: u64
+    name_at: u32
+    extra_at: u32
+    folder: u32
+    icon: u32
+    name_len: u16
+    tail_len: u16
+    id_len: u16
+    detail_len: u16
+    words_len: u16
+    kind: Kind
+    verb: Verb
+    flags: u8
+}
+
+@derive(Copy)
+priv struct FolderSpan {
+    at: u32
+    len: u32
+    mask: u64
+}
+
+pub struct Names {
+    priv cap: u64
+    priv records: Vec<Record>
+    priv names: Vec<u8>
+    priv extra: Vec<u8>
+    priv folders: Vec<FolderSpan>
+    priv folder_text: Vec<u8>
+    priv folder_ids: Map<str, u32>
+    priv icons: Vec<str>
+    priv icon_ids: Map<str, u32>
+    pub refused: u64
+}
+
+@derive(Copy)
+priv struct Scored {
+    score: i64
+    len: u32
+    at: u32
+}
+
+priv struct Chunk {
+    found: Vec<Scored>
+    stopped: bool
+}
+
+pub struct Search {
+    priv serial: u64
+    priv text: str
+    priv best: Vec<Scored>
+    priv cut: bool
+    pub stopped: bool
+}
+
+pub fn Names.new(cap: u64) -> Names {
+    Names {
+        cap: std.num.min(cap, std.u32.MAX.to_u64()),
+        records: [],
+        names: [],
+        extra: [],
+        folders: [],
+        folder_text: [],
+        folder_ids: Map.new(),
+        icons: [],
+        icon_ids: Map.new(),
+        refused: 0,
+    }
+}
+
+pub fn Names.add(mut n: Names, entry: Entry) -> bool {
+    if n.records.len() >= n.cap || !fits(n, entry) {
+        n.refused += 1
+        return false
+    }
+    let path: [u8] = entry.path
+    let cut = parent_length(entry.path)
+    let folder: str = entry.path[0..cut].clone()
+    let tail: str = entry.path[cut..path.len].clone()
+    let folder_id = folder_of(mut n, folder)
+    let flags: u8 = 0
+    if entry.running {
+        flags = flags | FLAG_RUNNING
+    }
+    if tail == entry.name {
+        flags = flags | FLAG_TAIL_IS_NAME
+    }
+    if entry.id == entry.path {
+        flags = flags | FLAG_ID_IS_PATH
+    }
+    if is_folder_text(entry.detail, folder) {
+        flags = flags | FLAG_DETAIL_IS_FOLDER
+    }
+    let name: [u8] = entry.name
+    let name_at = n.names.len().to_u32()
+    n.names.push_bytes(name)
+    let extra_at = n.extra.len().to_u32()
+    let tail_len = if (flags & FLAG_TAIL_IS_NAME) != 0 { 0u16 } else { keep_text(mut n.extra, tail) }
+    let id_len = if (flags & FLAG_ID_IS_PATH) != 0 { 0u16 } else { keep_text(mut n.extra, entry.id) }
+    let detail_len = if (flags & FLAG_DETAIL_IS_FOLDER) != 0 { 0u16 } else { keep_text(mut n.extra, entry.detail) }
+    let words_len = keep_text(mut n.extra, entry.words)
+    let icon = icon_of(mut n, entry.icon)
+    let other = other_text(entry)
+    let record = Record {
+        modified: entry.modified,
+        bytes: entry.bytes,
+        id_hash: id_hash(entry.id),
+        name_mask: char_mask(name),
+        other_mask: char_mask(other),
+        name_at,
+        extra_at,
+        folder: folder_id,
+        icon,
+        name_len: name.len.to_u16(),
+        tail_len,
+        id_len,
+        detail_len,
+        words_len,
+        kind: entry.kind,
+        verb: entry.verb,
+        flags,
+    }
+    n.records.push(record)
+    true
+}
+
+priv fn fits(n: Names, entry: Entry) -> bool {
+    entry.name.len() <= NAME_MAX_BYTES
+        && entry.icon.len() <= NAME_MAX_BYTES
+        && entry.path.len() <= FIELD_MAX_BYTES
+        && entry.id.len() <= FIELD_MAX_BYTES
+        && entry.detail.len() <= FIELD_MAX_BYTES
+        && entry.words.len() <= FIELD_MAX_BYTES
+        && n.names.len() < ARENA_MAX_BYTES
+        && n.extra.len() < ARENA_MAX_BYTES
+        && n.folder_text.len() < ARENA_MAX_BYTES
+}
+
+priv fn keep_text(mut arena: Vec<u8>, text: str) -> u16 {
+    let bytes: [u8] = text
+    arena.push_bytes(bytes)
+    bytes.len.to_u16()
+}
+
+priv fn is_folder_text(detail: str, folder: str) -> bool {
+    let wanted: [u8] = detail
+    let have: [u8] = folder
+    have.len > 1 && wanted.len + 1 == have.len && std.bytes.starts_with(have, wanted)
+}
+
+priv fn folder_of(mut n: Names, folder: str) -> u32 {
+    if n.folder_ids.get_view_str(folder) is .Some(id) {
+        return id
+    }
+    let id = n.folders.len().to_u32()
+    let bytes: [u8] = folder
+    let at = n.folder_text.len().to_u32()
+    n.folder_text.push_bytes(bytes)
+    n.folders.push(FolderSpan { at, len: bytes.len.to_u32(), mask: char_mask(bytes) })
+    n.folder_ids.insert(folder.clone(), id)
+    id
+}
+
+priv fn icon_of(mut n: Names, icon: str) -> u32 {
+    if n.icon_ids.get_view_str(icon) is .Some(id) {
+        return id
+    }
+    let id = n.icons.len().to_u32()
+    n.icons.push(icon.clone())
+    n.icon_ids.insert(icon.clone(), id)
+    id
+}
+
+pub fn Names.len(n: Names) -> u64 {
+    n.records.len()
+}
+
+priv fn name_of(n: Names, at: u64) -> [u8] {
+    let from = n.records[at].name_at.to_u64()
+    let all: [u8] = n.names.view_of()
+    all[from..from + n.records[at].name_len.to_u64()]
+}
+
+priv fn owned(bytes: [u8]) -> str {
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn other_of(n: Names, record: Record) -> [u8] {
+    let extra: [u8] = n.extra.view_of()
+    let span = n.folders[record.folder.to_u64()]
+    let folders: [u8] = n.folder_text.view_of()
+    if record.words_len > 0 {
+        let from = record.extra_at.to_u64() + record.tail_len.to_u64() + record.id_len.to_u64() + record.detail_len.to_u64()
+        return extra[from..from + record.words_len.to_u64()]
+    }
+    match record.kind {
+        .File | .Folder => folders[span.at.to_u64()..span.at.to_u64() + span.len.to_u64()],
+        .App | .Emoji | .Action | .Clip => folders[0..0],
+    }
+}
+
+pub fn Names.entry(n: Names, at: u64) -> Entry {
+    let record = n.records[at]
+    let extra: [u8] = n.extra.view_of()
+    let folders: [u8] = n.folder_text.view_of()
+    let span = n.folders[record.folder.to_u64()]
+    let folder = folders[span.at.to_u64()..span.at.to_u64() + span.len.to_u64()]
+    let name = owned(name_of(n, at))
+    let cursor = record.extra_at.to_u64()
+    let tail = extra[cursor..cursor + record.tail_len.to_u64()]
+    cursor += record.tail_len.to_u64()
+    let id_part = extra[cursor..cursor + record.id_len.to_u64()]
+    cursor += record.id_len.to_u64()
+    let detail_part = extra[cursor..cursor + record.detail_len.to_u64()]
+    cursor += record.detail_len.to_u64()
+    let words = owned(extra[cursor..cursor + record.words_len.to_u64()])
+    let path = owned(folder)
+    if (record.flags & FLAG_TAIL_IS_NAME) != 0 {
+        path.push(name)
+    } else {
+        path.push(owned(tail))
+    }
+    let id = if (record.flags & FLAG_ID_IS_PATH) != 0 { path.clone() } else { owned(id_part) }
+    let detail = if (record.flags & FLAG_DETAIL_IS_FOLDER) != 0 {
+        owned(folder[0..folder.len - 1])
+    } else {
+        owned(detail_part)
+    }
+    Entry {
+        kind: record.kind,
+        id,
+        name,
+        detail,
+        path,
+        icon: n.icons[record.icon.to_u64()].clone(),
+        words,
+        modified: record.modified,
+        bytes: record.bytes,
+        running: (record.flags & FLAG_RUNNING) != 0,
+        verb: record.verb,
+    }
+}
+
+priv fn superseded(newest: std.sync.Atomic<u64>, serial: u64) -> bool {
+    newest.load(.Acquire) != serial
+}
+
+priv fn scan_chunk(n: Names, wanted: Needle, boosts: Map<u64, Boost>, now: i64, chunk: u64, newest: std.sync.Atomic<u64>, serial: u64) -> Chunk {
+    let found: Vec<Scored> = []
+    if superseded(newest, serial) {
+        return Chunk { found, stopped: true }
+    }
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let from = chunk * CHUNK_NAMES
+    let to = std.num.min(from + CHUNK_NAMES, n.records.len())
+    for at in from..to {
+        let record = n.records[at]
+        if (wanted.mask & ~(record.name_mask | record.other_mask)) != 0 {
+            continue
+        }
+        let name = name_of(n, at)
+        let other = other_of(n, record)
+        let .Some(base) = score_text(mut matcher, wanted, name, other, false) else {
+            continue
+        }
+        let score = whole_score(base, boosts.get_cloned(record.id_hash), record.modified, now)
+        found.push(Scored { score, len: name.len.to_u32(), at: at.to_u32() })
+    }
+    Chunk { found, stopped: false }
+}
+
+priv fn before(n: Names, a: Scored, b: Scored) -> bool {
+    if a.score != b.score {
+        return a.score > b.score
+    }
+    if a.len != b.len {
+        return a.len < b.len
+    }
+    let left = name_of(n, a.at.to_u64())
+    let right = name_of(n, b.at.to_u64())
+    for at in 0..left.len {
+        if left[at] != right[at] {
+            return left[at] < right[at]
+        }
+    }
+    a.at < b.at
+}
+
+priv fn keep_best(n: Names, mut all: Vec<Scored>, keep: u64) {
+    if all.len() <= keep {
+        return
+    }
+    let low: u64 = 0
+    let high = all.len()
+    while high - low > 1 {
+        let pick = low + std.hash.mix64(high + low) % (high - low)
+        all.swap(pick, high - 1)
+        let pivot = all[high - 1]
+        let store = low
+        for at in low..high - 1 {
+            if before(n, all[at], pivot) {
+                all.swap(at, store)
+                store += 1
+            }
+        }
+        all.swap(store, high - 1)
+        if store > keep {
+            high = store
+        } else if store < keep {
+            low = store + 1
+        } else {
+            break
+        }
+    }
+    all.truncate(keep)
+}
+
+pub fn Names.search(n: Names, query: Query, learned: Learned, now: i64, limit: u64, newest: std.sync.Atomic<u64>) -> Search needs { std.tasks.Tasks } {
+    let wanted = make_needle(query.text)
+    let boosts = boosts_for(learned, wanted.text)
+    let chunks = (n.records.len() + CHUNK_NAMES - 1) / CHUNK_NAMES
+    let width = std.num.max(std.tasks.Tasks.width(), 1)
+    let serial = query.serial
+    let parts = std.tasks.for_n_bounded(chunks, width) { chunk => scan_chunk(n, wanted, boosts, now, chunk, newest, serial) }
+    let all: Vec<Scored> = []
+    let stopped = false
+    for part in parts {
+        if part.stopped {
+            stopped = true
+        }
+        for one in part.found {
+            all.push(one)
+        }
+    }
+    if stopped || superseded(newest, serial) {
+        return Search { serial: query.serial, text: wanted.text.clone(), best: [], cut: false, stopped: true }
+    }
+    let keep = std.num.min(limit, BEST_KEPT)
+    let cut = all.len() > keep
+    keep_best(n, mut all, keep)
+    let best: Vec<Scored> = Vec.with_capacity(all.len())
+    for one in all {
+        best.push(one)
+    }
+    best.sort_unstable_by { a, b =>
+        if before(n, a, b) {
+            std.Ordering.Less
+        } else if before(n, b, a) {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    }
+    Search { serial: query.serial, text: wanted.text.clone(), best, cut, stopped: false }
+}
+
+pub fn Search.page(s: Search, n: Names, from: u64, count: u64) -> Page {
+    let total = s.best.len()
+    let start = std.num.min(from, total)
+    let end = start + std.num.min(count, total - start)
+    let wanted = make_needle(s.text)
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let hits: Vec<Hit> = Vec.with_capacity(end - start)
+    for at in start..end {
+        let one = s.best[at]
+        let marks = name_marks(mut matcher, wanted, name_of(n, one.at.to_u64()))
+        hits.push(Hit { entry: n.entry(one.at.to_u64()), score: one.score, marks })
+    }
+    let note: Option<str> = if s.stopped {
+        .Some("A newer search replaced this one")
+    } else if s.cut && end == total {
+        .Some("Only the best $total matches are listed")
+    } else {
+        .None
+    }
+    Page { serial: s.serial, hits, from: start, more: end < total, note }
+}

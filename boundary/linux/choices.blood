@@ -1,0 +1,130 @@
+namespace blood_type
+
+const CHOICES_MS: u64 = 200
+const CHOICES_BYTES: u64 = 65_536
+const CHOICES_APPS: u64 = 4
+const CHOICES_ACTIONS: u64 = 5
+const CHOICES_TRASH_MS: u64 = 30_000
+const CHOICES_TERMINAL: str = "xdg-terminal-exec"
+
+fn choices_said(argv: [str]) -> str needs { std.sys.Process, std.sys.Clock } {
+    let asked: Result<Output, Trouble> = try run(argv, CHOICES_BYTES, CHOICES_MS, { => false })
+    match asked {
+        .Ok(answer) => if answer.ok() { answer.text() } else { "" }
+        .Err(_) => ""
+    }
+}
+
+fn choices_type(entry: Entry) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if entry.kind is .Folder { return "inode/directory" }
+    for line in std.text.split_views(choices_said([linux_tool("gio"), "info", "-a", "standard::content-type", entry.path.clone()]), "\n") {
+        let at = line.find("standard::content-type:") ?? line.len()
+        if at < line.len() { return line[at + 23..].trim().clone() }
+    }
+    ""
+}
+
+pub fn choices_ids(said: str) -> Vec<str> {
+    let usual = ""
+    let out: Vec<str> = []
+    for line in std.text.split_views(said, "\n") {
+        let words = std.text.split_whitespace(line.to_owned())
+        if words.len() == 0 { continue }
+        let id = words[words.len() - 1].clone()
+        if !id.ends_with(".desktop") || id.contains("/") { continue }
+        if !line.starts_with("\t") && !line.starts_with(" ") {
+            usual = id
+        } else if id != usual && !out.contains(id) {
+            out.push(id)
+        }
+    }
+    out
+}
+
+fn choices_app(place: DeskPlace, id: str) -> Option<DesktopApp> needs { std.sys.Fs } {
+    for root in desk_roots(place) {
+        let path = "$root/applications/$id"
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        let .Some(app) = desktop_read(id, path, place.locales.view_of()) else { return .None }
+        return if desktop_shown(app, place.desktops.view_of(), place.path_dirs.view_of()) { .Some(app.clone()) } else { .None }
+    }
+    .None
+}
+
+fn choices_openers(place: DeskPlace, entry: Entry) -> Vec<Entry> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let out: Vec<Entry> = []
+    let kind = choices_type(entry)
+    if kind == "" { return out }
+    for id in choices_ids(choices_said([linux_tool("gio"), "mime", kind])) {
+        if out.len() >= CHOICES_APPS { break }
+        if choices_app(place, id) is .Some(app) { out.push(desktop_entry(app)) }
+    }
+    out
+}
+
+fn choices_actions(place: DeskPlace, entry: Entry) -> Vec<DesktopAction> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(entry.path, APPS_FILE_BYTES) catch { std.sys.IoError { .. } => return [] }
+    let app = desktop_read(entry.id, entry.path, place.locales.view_of())
+    if app is .Some(known) {
+        if known.terminal { return [] }
+    }
+    desktop_actions(std.text.from_utf8_lossy(bytes.view_of()), place.locales.view_of())
+}
+
+fn desk_choices(place: DeskPlace, entry: Entry) -> Vec<Entry> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !entry.path.starts_with("/") { return [] }
+    if entry.kind is .App {
+        let actions = choices_actions(place, entry)
+        actions.truncate(CHOICES_ACTIONS)
+        return [Entry { kind: .App, id: action.id.clone(), name: action.name.clone(), detail: "", path: entry.path.clone(), icon: "", words: "" } for action in actions]
+    }
+    if !(entry.kind is .File || entry.kind is .Folder) { return [] }
+    let out = choices_openers(place, entry)
+    if apps_can_run(CHOICES_TERMINAL, place.path_dirs.view_of()) {
+        out.push(Entry { kind: .App, id: CHOICE_TERMINAL, name: "Open in terminal", detail: "", path: "", icon: "", words: "" })
+    }
+    out
+}
+
+fn choices_folder(entry: Entry) -> str {
+    if entry.kind is .Folder { return entry.path.clone() }
+    let cut = entry.path.rfind("/") ?? 0
+    if cut == 0 { "/" } else { entry.path[0..cut].clone() }
+}
+
+fn choices_act(place: DeskPlace, entry: Entry, choice: Entry, startup: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    for action in choices_actions(place, entry) {
+        if action.id != choice.id { continue }
+        let argv = desktop_command(action.exec, entry.name, entry.path)
+        if argv.len() == 0 { break }
+        let .Some(program) = apps_find(argv[0], place.path_dirs.view_of()) else { fail .Missing { what: argv[0].clone() } }
+        argv[0] = program
+        desk_launch(argv.view_of(), desk_env(place, startup), "starting the app", "the app did not start")?
+        return
+    }
+    fail .Missing { what: "this action of the app" }
+}
+
+fn desk_choose(place: DeskPlace, entry: Entry, choice: Entry, startup: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    if !entry.path.starts_with("/") { fail .Refused { why: "not a full path" } }
+    if entry.kind is .App {
+        choices_act(place, entry, choice, startup)?
+        return
+    }
+    if !(entry.kind is .File || entry.kind is .Folder) { fail .Unsupported { what: "opening this kind of entry" } }
+    let there = std.sys.Fs.exists(entry.path) catch { std.sys.IoError { kind, .. } => fail .Refused { why: "the entry cannot be looked up: ${kind.message()}" } }
+    if !there { fail .Missing { what: "the entry to open" } }
+    if choice.id == CHOICE_TERMINAL {
+        desk_launch([linux_tool(CHOICES_TERMINAL), "--dir=${choices_folder(entry)}"], desk_env(place, startup), "starting the terminal", "the terminal did not start")?
+        return
+    }
+    desk_launch([linux_tool("gio"), "launch", choice.path.clone(), entry.path.clone()], desk_env(place, startup), "starting the app", "the app did not start")?
+}
+
+fn desk_trash(place: DeskPlace, entry: Entry) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if !(entry.kind is .File || entry.kind is .Folder) { fail .Unsupported { what: "moving this kind of entry to the Trash" } }
+    let path = entry.path.clone()
+    if !path.starts_with("/") || path_holds(path, place.home) { fail .Refused { why: "BloodType does not move this folder" } }
+    let answer = run([linux_tool("gio"), "trash", path], CHOICES_BYTES, CHOICES_TRASH_MS, { => false })?
+    if !answer.ok() { fail .Refused { why: "the system has no Trash for this place, or you may not change it" } }
+}

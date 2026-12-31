@@ -1,0 +1,213 @@
+namespace blood_type.win
+
+const WORDS_MAX: u64 = 8
+const WORD_BYTES: u64 = 128
+const ROWS_MAX: u64 = 250_000
+const FIND_MAX: u64 = 5_000
+const FIND_TIMEOUT_MS: u64 = 15_000
+const NAMES_TIMEOUT_MS: u64 = 120_000
+const STATE_TIMEOUT_MS: u64 = 15_000
+const COLUMNS: str = "System.ItemPathDisplay, System.DateModified, System.Size, System.ItemType"
+
+fn profile_folder(env: std.sys.EnvMap) -> str fails { blood_type.Trouble } {
+    let .Some(home) = env.get("USERPROFILE") else { fail .Missing { what: "USERPROFILE" } }
+    if home.len == 0 { fail .Missing { what: "USERPROFILE" } }
+    home
+}
+
+pub fn sql_text(text: str) -> str { std.text.replace(text, "'", "''") }
+
+pub fn like_text(word: str) -> str {
+    let out = std.text.replace(word, "[", "[[]")
+    out = std.text.replace(out, "%", "[%]")
+    out = std.text.replace(out, "_", "[_]")
+    sql_text(out)
+}
+
+fn scope_of(home: str) -> str { "SCOPE='file:${sql_text(std.text.replace(home, "\\", "/"))}'" }
+
+pub fn query_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let split = std.text.split_whitespace(text)
+    for i in 0..split.len() {
+        if words.len() >= WORDS_MAX { break }
+        if split[i].len <= WORD_BYTES { words.push(split[i].clone()) }
+    }
+    words
+}
+
+pub fn name_sql(home: str, words: [str], top: u64) -> str {
+    let out = "SELECT TOP $top $COLUMNS FROM SystemIndex WHERE ${scope_of(home)}"
+    for i in 0..words.len {
+        out.push(" AND System.FileName LIKE '%${like_text(words[i])}%'")
+    }
+    out.push(" ORDER BY System.DateModified DESC")
+    out
+}
+
+pub fn content_sql(home: str, words: [str], top: u64) -> Option<str> {
+    let out = "SELECT TOP $top $COLUMNS FROM SystemIndex WHERE ${scope_of(home)}"
+    let terms: u64 = 0
+    for i in 0..words.len {
+        let term = std.text.replace(words[i], "\"", "")
+        if term.len == 0 { continue }
+        terms += 1
+        out.push(" AND CONTAINS(*, '\"${sql_text(term)}*\"')")
+    }
+    if terms == 0 { return .None }
+    out.push(" ORDER BY System.DateModified DESC")
+    .Some(out)
+}
+
+fn newest_sql(home: str, top: u64, files_only: bool) -> str {
+    let only = if files_only { " AND System.ItemType <> 'Directory'" } else { "" }
+    "SELECT TOP $top $COLUMNS FROM SystemIndex WHERE ${scope_of(home)}$only ORDER BY System.DateModified DESC"
+}
+
+fn folder_shown(folder: str, home: str) -> str {
+    if folder == home { return "~" }
+    if std.text.starts_with(folder, "$home\\") { return "~${folder[home.len..folder.len]}" }
+    folder.clone()
+}
+
+pub fn last_part(path: str) -> str {
+    let parts = std.text.split(path, "\\")
+    parts[parts.len() - 1].clone()
+}
+
+pub fn win_entry(path: str, is_folder: bool, bytes: u64, modified: i64, home: str) -> blood_type.Entry {
+    let name = last_part(path)
+    let folder = if path.len > name.len { path[0..path.len - name.len - 1].clone() } else { "" }
+    blood_type.Entry {
+        kind: if is_folder { blood_type.Kind.Folder } else { blood_type.Kind.File }
+        id: path.clone()
+        detail: folder_shown(folder, home)
+        name
+        path: path.clone()
+        icon: ""
+        words: ""
+        modified
+        bytes
+    }
+}
+
+pub fn row_entries(body: std.json.Value, home: str) -> Vec<blood_type.Entry> {
+    let entries: Vec<blood_type.Entry> = []
+    let .Some(rows) = body.get_view("rows") else { return entries }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { break }
+        let path = text_of(row, "p")
+        if path.len == 0 { continue }
+        entries.push(win_entry(path, flag_of(row, "d"), std.num.max(number_of(row, "s"), 0).to_u64(), number_of(row, "m"), home))
+    }
+    entries
+}
+
+fn rows_question(sql: str) -> str { "\"op\":\"rows\",\"sql\":${json_text(sql)}" }
+
+fn collect(sql: str, home: str, mut into: Vec<blood_type.Entry>) needs { PowerShell } fails { blood_type.Trouble } {
+    PowerShell.ask(rows_question(sql), FIND_TIMEOUT_MS, { body =>
+        let entries = row_entries(body, home)
+        for i in 0..entries.len() { into.push(entries[i].clone()) }
+        true
+    })?
+}
+
+fn matched(env: std.sys.EnvMap, text: str, from: u64, limit: u64, stop: () -> bool) -> Vec<blood_type.Entry> needs { PowerShell } fails { blood_type.Trouble } {
+    let words = query_words(text)
+    if words.len() == 0 || limit == 0 || from >= FIND_MAX { return [] }
+    let home = profile_folder(env)?
+    let wanted = from + std.num.min(limit, FIND_MAX - from)
+    let found: Vec<blood_type.Entry> = []
+    collect(name_sql(home, words.view_of(), wanted), home, mut found)?
+    if found.len() < wanted && !stop() {
+        if content_sql(home, words.view_of(), wanted) is .Some(sql) {
+            let seen: std.Set<str> = std.Set.new()
+            for i in 0..found.len() { seen.insert(found[i].path.clone()) }
+            let inside: Vec<blood_type.Entry> = []
+            collect(sql, home, mut inside)?
+            for i in 0..inside.len() {
+                if found.len() >= wanted { break }
+                if !seen.contains(inside[i].path) { found.push(inside[i].clone()) }
+            }
+        }
+    }
+    let page: Vec<blood_type.Entry> = []
+    let at = from
+    while at < found.len() && page.len() < limit {
+        page.push(found[at].clone())
+        at += 1
+    }
+    page
+}
+
+fn newest(env: std.sys.EnvMap, limit: u64) -> Vec<blood_type.Entry> needs { PowerShell } fails { blood_type.Trouble } {
+    if limit == 0 { return [] }
+    let home = profile_folder(env)?
+    let found: Vec<blood_type.Entry> = []
+    collect(newest_sql(home, std.num.min(limit, FIND_MAX), true), home, mut found)?
+    found
+}
+
+fn stream_names(env: std.sys.EnvMap, limit: u64, take: (move blood_type.Entry) -> bool) -> u64 needs { PowerShell } fails { blood_type.Trouble } {
+    if limit == 0 { return 0 }
+    let home = profile_folder(env)?
+    let handed: u64 = 0
+    PowerShell.ask(rows_question(newest_sql(home, std.num.min(limit, ROWS_MAX), false)), NAMES_TIMEOUT_MS, { body =>
+        let entries = row_entries(body, home)
+        let wanted = true
+        for i in 0..entries.len() {
+            if !wanted || handed >= limit { break }
+            handed += 1
+            wanted = take(entries[i].clone())
+        }
+        wanted && handed < limit
+    })?
+    handed
+}
+
+fn search_state(state: blood_type.IndexState, files: u64, note: str) -> blood_type.IndexReport {
+    blood_type.IndexReport { state, files, whole_home: false, skips_git: false, can_restore: false, note: note.clone() }
+}
+
+fn windows_report(env: std.sys.EnvMap) -> blood_type.IndexReport needs { PowerShell } {
+    try {
+        let service = ""
+        PowerShell.ask("\"op\":\"state\"", STATE_TIMEOUT_MS, { body =>
+            service = text_of(body, "service")
+            true
+        })?
+        if service == "Missing" { return search_state(.Missing, 0, "Windows Search is not installed. Add it under Windows features.") }
+        if service != "Running" { return search_state(.Off, 0, "Windows Search is stopped. Start the Windows Search service.") }
+        let home = profile_folder(env)?
+        let count: i64 = 0
+        let sql = "SELECT TOP $ROWS_MAX System.ItemPathDisplay FROM SystemIndex WHERE ${scope_of(home)}"
+        PowerShell.ask("\"op\":\"count\",\"sql\":${json_text(sql)}", FIND_TIMEOUT_MS, { body =>
+            count = number_of(body, "n")
+            true
+        })?
+        if count <= 0 { return search_state(.Empty, 0, "Windows Search holds no file of your user folder. Add the folder under Indexing Options.") }
+        search_state(.Ready, count.to_u64(), "Windows Search is ready. Windows decides which folders it indexes.")
+    } catch {
+        blood_type.Trouble.Missing { .. } => search_state(.Missing, 0, "Windows PowerShell or your user folder was not found.")
+        blood_type.Trouble.Refused { .. } | blood_type.Trouble.Broken { .. } | blood_type.Trouble.TooLarge { .. } | blood_type.Trouble.TimedOut { .. } | blood_type.Trouble.Unsupported { .. } => search_state(.Off, 0, "Windows Search did not answer. Check the Windows Search service.")
+    }
+}
+
+pub layer blood_type.FileIndex.WindowsSearch(move env: std.sys.EnvMap): blood_type.FileIndex needs { PowerShell } {
+    fn report() -> blood_type.IndexReport { windows_report(env) }
+
+    fn recent(limit: u64) -> Vec<blood_type.Entry> fails { blood_type.Trouble } { newest(env, limit)? }
+
+    fn names(limit: u64, _skip: [str], take: (move blood_type.Entry) -> bool) -> u64 fails { blood_type.Trouble } { stream_names(env, limit, take)? }
+
+    fn find(text: str, from: u64, limit: u64, stop: () -> bool) -> Vec<blood_type.Entry> fails { blood_type.Trouble } { matched(env, text, from, limit, stop)? }
+
+    fn apply(_folders: [str], _skip_folders: [str], _skip_files: [str]) fails { blood_type.Trouble } {
+        fail .Unsupported { what: "changing what Windows Search indexes" }
+    }
+
+    fn restore() fails { blood_type.Trouble } {
+        fail .Unsupported { what: "changing what Windows Search indexes" }
+    }
+}

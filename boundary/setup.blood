@@ -1,0 +1,71 @@
+namespace blood_type
+
+pub const TAKE_OVER_COMMAND: str = "take-over"
+const NO_UPDATES: str = "BLOOD_TYPE_NO_UPDATES"
+const SETUP_SAID_BYTES: u64 = 65_536
+const SETUP_VERSION_MS: u64 = 20_000
+const BUNDLE_TAIL: str = ".app/Contents/MacOS/blood-type"
+
+pub fn setup_allowed(env: std.sys.EnvMap) -> bool { (env.get(NO_UPDATES) ?? "").is_empty() }
+
+pub fn app_bundle_of(program: str) -> Option<str> {
+    if !program.ends_with(BUNDLE_TAIL) { return .None }
+    .Some(program[0..program.len() - BUNDLE_TAIL.len() + 4].clone())
+}
+
+pub fn setup_env(env: std.sys.EnvMap) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in env.entries_bytes() {
+        let name = std.text.from_utf8_lossy(entry.key.view_of())
+        let value = std.text.from_utf8_lossy(entry.value.view_of())
+        out.push("$name=$value")
+    }
+    out
+}
+
+pub fn setup_program() -> str needs { std.sys.Process } fails { Trouble } {
+    std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => fail .Broken { why: "BloodType cannot find its own program: ${kind.message()}" } }
+}
+
+pub fn setup_run(argv: [str], most_ms: u64, refused: str) -> str needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let answer = run(argv, SETUP_SAID_BYTES, most_ms, { => false })?
+    if !answer.ok() { fail .Broken { why: refused.clone() } }
+    answer.text()
+}
+
+pub fn setup_answers(program: str, version: str) needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let said = setup_run([program.clone(), "--version"], SETUP_VERSION_MS, "the new version does not start on this computer")?
+    if said.trim() != "blood-type $version" { fail .Refused { why: "the download holds another version than the release states" } }
+}
+
+pub fn setup_start(argv: [str], env: Vec<str>) needs { std.sys.Process } fails { Trouble } {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    cmd.env = .Some(env.clone())
+    let options = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null
+        stdout: std.sys.Stream.Null
+        stderr: std.sys.Stream.Null
+        own_group: true
+        reset_sigpipe: true
+        detached: true
+    }
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => fail .Broken { why: "the new version could not be started: ${kind.message()}" } }
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => {}
+        .Err(refused) => {
+            let std.sys.IoDetachError { child: held, error: _ } = move refused
+            std.sys.IoChild.abort(move held)
+            fail .Broken { why: "the new version could not be left running" }
+        }
+    }
+}
+
+pub fn setup_clear(path: str) needs { std.sys.Fs } fails { Trouble } {
+    if !(std.sys.Fs.exists(path) ?? true) { return }
+    std.sys.Fs.remove_tree(path) catch { std.sys.IoError { kind, .. } => fail .Broken { why: "an older download cannot be removed: ${kind.message()}" } }
+}
+
+pub fn setup_move(from: str, to: str, refused: str) needs { std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.rename(from, to) catch { std.sys.IoError { kind, .. } => fail .Refused { why: "$refused: ${kind.message()}" } }
+}

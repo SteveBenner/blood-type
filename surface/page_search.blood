@@ -1,0 +1,89 @@
+namespace blood_type
+
+priv const SEARCH_HAND: str = "✋"
+priv const SEARCH_TONES: [str; 6] = ["Default", "Light", "Medium light", "Medium", "Medium dark", "Dark"]
+
+pub fn search_tone_emoji(tone: u64) -> str { with_tone(SEARCH_HAND, tone.to_u8()) }
+
+pub fn search_tone_picture(emoji: str) -> str { "emoji:settings:$emoji" }
+
+pub fn search_pointer_shown(s: State) -> bool { !(s.shared.platform is .Linux) }
+
+pub fn search_stops(s: State) -> Vec<Act> {
+    let out: Vec<Act> = [.Preview, .Learn]
+    if s.settings.confirm == .Some(.Forget) {
+        out.push(.ConfirmYes)
+        out.push(.ConfirmNo)
+    } else if s.shared.learned > 0 {
+        out.push(.Forget)
+    }
+    if search_pointer_shown(s) { out.push(.Pointer) }
+    for tone in 0..6u64 { out.push(Act.Tone { tone }) }
+    if s.settings.confirm == .Some(.ClearRecents) {
+        out.push(.ConfirmYes)
+        out.push(.ConfirmNo)
+    } else if !s.shared.settings.recent_emoji.is_empty() {
+        out.push(.ClearRecents)
+    }
+    out
+}
+
+priv fn search_tone_cell(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, tone: u64, x: f32, y: f32) {
+    let act = Act.Tone { tone }
+    let chosen = s.shared.settings.skin_tone.to_u64() == tone
+    settings_ring(s, k, mut v, act, x, y, 36.0, 36.0, 6.0)
+    settings_place(k, mut v, "$act", x, y, 36.0, 36.0, ui.Style {}) { mut v =>
+        let hovered = settings_hit(mut v, act)
+        if chosen {
+            settings_fill(k, mut v, 0.0, 0.0, 36.0, 36.0, settings_selected_ground(k, k.canvas), 6.0)
+        } else if hovered {
+            settings_fill(k, mut v, 0.0, 0.0, 36.0, 36.0, settings_hovered_ground(k, k.canvas), 6.0)
+        }
+        match s.settings.pictures.shown(search_tone_picture(search_tone_emoji(tone))) {
+            .Some(found) => settings_place(k, mut v, "picture", 6.0, 6.0, 24.0, 24.0, ui.Style {}) { mut v =>
+                v.image("image", ui.Size { w: k.u(24.0), h: k.u(24.0) }, found.0)
+            },
+            .None => settings_fill(k, mut v, 6.0, 6.0, 24.0, 24.0, k.control, 4.0),
+        }
+        settings_tooltip(k, mut v, SEARCH_TONES[tone], 36.0, 36.0, act)
+    }
+}
+
+priv fn search_destructive(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, label: str, yes: str, y: f32, empty: bool) {
+    if s.settings.confirm == .Some(act) {
+        let _ = settings_confirm_pair(s, k, mut v, yes, 672.0, y, k.canvas)
+    } else {
+        let _ = settings_quiet_right(s, k, mut v, act, label, 672.0, y, .Danger, empty, k.canvas, if empty { "Nothing remembered yet." } else { "" })
+    }
+}
+
+priv fn search_remembered(count: u64) -> str {
+    if count == 0 { "Nothing remembered yet." } else { "${settings_number(count)} remembered." }
+}
+
+pub fn draw_search(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    let set = s.shared.settings.clone()
+    settings_text(k, mut v, "Search", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    let y = settings_group(k, mut v, 52.0, "Results")
+    let y1 = settings_row(k, mut v, y, "Show a preview", "A picture or the first lines of the selected file.", 560.0)
+    settings_switch(s, k, mut v, .Preview, set.show_preview, 636.0, y + 16.0, false, k.canvas)
+    let y2 = settings_row(k, mut v, y1, "Learn from what you open", "Results you pick often move up. Stored on this computer only.", 560.0)
+    settings_switch(s, k, mut v, .Learn, set.learn, 636.0, y1 + 16.0, false, k.canvas)
+    let y3 = settings_row(k, mut v, y2, "Learned choices", search_remembered(s.shared.learned), 400.0)
+    search_destructive(s, k, mut v, .Forget, "Forget all", "Forget", y2 + 12.0, s.shared.learned == 0)
+    let after = y3
+    if search_pointer_shown(s) {
+        after = settings_row(k, mut v, y3, "Move the pointer to the opened window", "", 560.0)
+        settings_switch(s, k, mut v, .Pointer, set.pointer_follows, 636.0, y3 + 8.0, false, k.canvas)
+    }
+    let e = settings_group(k, mut v, after, "Emoji")
+    let e1 = settings_row(k, mut v, e, "Skin tone", "Tab changes it in the emoji grid.", 380.0)
+    for tone in 0..6u64 { search_tone_cell(s, k, mut v, tone, 436.0 + tone.to_f32() * 40.0, e + 8.0) }
+    let recents = set.recent_emoji.len()
+    let e2 = settings_row(k, mut v, e1, "Recent emoji", search_remembered(recents), 400.0)
+    search_destructive(s, k, mut v, .ClearRecents, "Clear", "Clear", e1 + 12.0, recents == 0)
+    if s.shared.clips {
+        let c = settings_group(k, mut v, e2, "Clipboard")
+        let _ = settings_row(k, mut v, c, "Clipboard history", "Type a semicolon to search it.", 560.0)
+    }
+}

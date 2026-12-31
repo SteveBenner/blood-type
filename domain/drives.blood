@@ -1,0 +1,86 @@
+namespace blood_type
+
+const CLOUD_PROGRAMS: [str; 27] = [
+    "pcloud", "rclone", "google-drive", "gdrive", "gdfuse", "gcsf", "gcsfuse", "dropbox", "dbxfs", "onedrive",
+    "insync", "expandrive", "odrive", "mega", "nextcloud", "owncloud", "s3fs", "s3ql", "goofys",
+    "mountpoint-s3", "icloud", "jottacloud", "kdrive", "koofr", "seadrive", "internxt", "proton",
+]
+const LOCAL_PROGRAMS: [str; 24] = [
+    "portal", "appimage", "snapfuse", "squashfuse", "lxcfs", "overlay", "gocryptfs", "encfs", "cryfs", "cryptomator",
+    "veracrypt", "securefs", "bindfs", "mergerfs", "ntfs", "exfat", "archivemount", "fuse-zip", "gvfsd-fuse", "jmtpfs",
+    "mtpfs", "ifuse", "sandbox", "vmware",
+]
+const NETWORK_KINDS: [str; 12] = ["nfs", "nfs4", "cifs", "smb3", "smbfs", "afpfs", "webdav", "davfs", "ceph", "glusterfs", "afs", "9p"]
+const SYNCED_FOLDERS: [str; 18] = [
+    "Dropbox", "OneDrive", "Nextcloud", "ownCloud", "MEGA", "MEGAsync", "Insync", "Google Drive", "GoogleDrive", "google-drive",
+    "gdrive", "Proton Drive", "ProtonDrive", "kDrive", "Seafile", "Tresorit", "Box", "Box Sync",
+]
+const DRIVE_PLACES: [str; 4] = ["/media/", "/mnt/", "/run/media/", "/Volumes/"]
+
+fn names_any(text: str, known: [str]) -> bool {
+    for one in known {
+        if text.contains(one) { return true }
+    }
+    false
+}
+
+fn is_one_of(text: str, known: [str]) -> bool {
+    for one in known {
+        if text == one { return true }
+    }
+    false
+}
+
+pub fn path_under(path: str, folder: str) -> bool {
+    path.len() > folder.len() + 1 && path.starts_with(folder) && path.byte(folder.len()) == '/'
+}
+
+pub fn drive_kind(kind: str, source: str) -> Option<DriveKind> {
+    let fs = std.text.lower(kind)
+    if is_one_of(fs, NETWORK_KINDS) { return .Some(.Network) }
+    let fuse = fs == "fuse" || fs.starts_with("fuse.") || fs.contains("macfuse") || fs.contains("osxfuse") || fs.contains("fuse-t")
+    let program = if fs.starts_with("fuse.") { fs.clone() } else { "$fs ${std.text.lower(source)}" }
+    if fs == "fuseblk" || fs == "fusectl" || names_any(program, LOCAL_PROGRAMS) { return .None }
+    if names_any(program, CLOUD_PROGRAMS) && (fuse || fs.contains("pcloud")) { return .Some(.Cloud) }
+    if fuse { .Some(.Network) } else { .None }
+}
+
+pub fn drive_place_fits(path: str, home: str) -> bool {
+    if path_under(path, home) { return true }
+    for place in DRIVE_PLACES {
+        if path.starts_with(place) && path.len() > place.len() { return true }
+    }
+    false
+}
+
+pub fn is_synced_folder(name: str) -> bool {
+    is_one_of(name, SYNCED_FOLDERS) || name.starts_with("Dropbox (") || name.starts_with("OneDrive - ")
+}
+
+pub fn drive_from(path: str, kind: DriveKind) -> Drive {
+    let cut = path.rfind("/") ?? 0
+    Drive { path: path.clone(), name: path[std.num.min(cut + 1, path.len())..].clone(), kind }
+}
+
+pub fn drive_add(mut drives: Vec<Drive>, move drive: Drive) {
+    for known in drives {
+        if known.path == drive.path || path_under(drive.path, known.path) { return }
+    }
+    drives.push(move drive)
+}
+
+pub fn drive_is_on(rules: Rules, drive: Drive) -> bool {
+    match drive.kind {
+        .Cloud | .Folder => !rules.drives_off.contains(drive.path)
+        .Network => rules.drives_on.contains(drive.path)
+    }
+}
+
+pub fn drive_is_far(drive: Drive) -> bool { !(drive.kind is .Folder) }
+
+pub fn drive_state_of(drives: [DriveReport], path: str) -> Option<DriveState> {
+    for report in drives {
+        if drive_is_far(report.drive) && (path == report.drive.path || path_under(path, report.drive.path)) { return .Some(report.state) }
+    }
+    .None
+}

@@ -1,0 +1,29 @@
+namespace blood_type
+
+priv fn trouble_words(why: Trouble) -> str {
+    match why {
+        .Missing { what } => "missing: $what",
+        .Refused { why: said } => said.clone(),
+        .Broken { why: said } => said.clone(),
+        .TooLarge { bytes } => "too large: ${facts_size_text(bytes)}",
+        .TimedOut { what } => "took too long: $what",
+        .Unsupported { what } => "not supported: $what",
+    }
+}
+
+pub fn trouble_sentence(why: Trouble) -> str {
+    let words = trouble_words(why)
+    let bytes: [u8] = words
+    if bytes.len == 0 { return "" }
+    let end = bytes.len
+    while end > 0 && bytes[end - 1] == '.' { end -= 1 }
+    let out = ""
+    if bytes[0] >= 'a' && bytes[0] <= 'z' && end > 1 {
+        out.push(std.text.upper(words[0..1]))
+        out.push(words[1..end])
+    } else {
+        out.push(words[0..end])
+    }
+    out.push(".")
+    out
+}

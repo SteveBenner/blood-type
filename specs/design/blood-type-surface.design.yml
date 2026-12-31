@@ -1,0 +1,1117 @@
+schema: bstack.design/v1
+app: blood-type
+display_name: BloodType
+version: 0.2.1
+surface: launcher panel, preview, emoji grid, settings window, and tray menu
+renderer: "Blood 0.0.26 with its ui package. Native GPU window. No HTML, no CSS, no browser."
+recorded_at: "2026-12-30"
+follows: {app: specs/app.yml, contract: contract.blood}
+units: "All lengths are points at interface size 100 percent. x grows right, y grows down. A rectangle is [x, y, width, height]."
+
+read_line: "Read: a launcher for one person at a keyboard, doing find and open in under two seconds. Hero: the result list. Shell: Quiet Harness, because the launcher is its floating command layer and the settings window is its rail and canvas. Signature: caret rule."
+
+record:
+  id: blood-type-surface
+  feature: "BloodType 0.2.1: launcher panel, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
+  app: blood-type
+  surface: "surface/"
+  profile: native-blood-ui
+  recorded_at: "2026-12-30"
+  supersedes: null
+  skill: design-savant
+  interview:
+    depth: none
+    note: "Taken from the owner's request and answers."
+    answers:
+      - {id: look, answer: "Professional and elegant, like the blood-launcher picture but not as rounded", by: owner}
+      - {id: themes, answer: "Savant Light and Savant Dark only, chosen from the system, dark when the system says nothing", by: owner}
+      - {id: freedom, answer: "Change size, transparency, colors, and gradient freely, with rich inputs", by: owner}
+      - {id: motion, answer: "A choice of opening animations", by: owner}
+      - {id: extras, answer: "Action word on the selected row, emoji mode, tray menu, and results that learn", by: owner}
+      - {id: left_out, answer: "No dot-matrix search text", by: owner}
+      - {id: list, answer: "Live fuzzy search and endless scrolling", by: owner}
+      - {id: index, answer: "Editable exclusion globs in groups, own globs, apply to Ubuntu's index, and restore", by: owner}
+      - {id: clipboard, answer: "Later, through a clipboard program. The place is kept and stays hidden", by: owner}
+  shell:
+    name: Quiet Harness
+    why: "It separates zones by tone and keeps chrome silent, so the results are the loudest thing on screen. The launcher is this shell's command layer without a window behind it. The settings window is its rail plus canvas, without an inspector."
+    tint: none
+    zones: {rail: "settings sections", canvas: "settings content", command_layer: "field and results panel", titlebar: "the system's own on the settings window, none on the launcher", inspector: none, statusbar: "the panel footer, 36 high"}
+  hero: {launcher: "the result list", settings: "the live panel sample"}
+  signature:
+    name: caret rule
+    what: "The caret of the search field, laid flat. A rule 1.5 thick, in the caret's color, runs under every letter of a result that the typed text matched."
+    why:
+      - "It carries information: it shows why a row is in the list, which fuzzy search otherwise hides."
+      - "It has one subject: what you typed. The caret and the rule are the only things in the match_mark color."
+      - "It costs no new color. The savant themes already give accent-2 the job of marking what is matched."
+      - "It is a shape and not only a color, so it needs 3 to 1 instead of 4.5 to 1 and stays visible on a translucent panel, where colored letters would fail in the light theme."
+      - "It says the name of the app: the tray icon is the same caret beside the same short rule."
+    where: ["field caret", "matched letters in row names", "matched letters of the emoji name in the preview", "tray icon", "mark on the About page"]
+    never: ["selection", "focus", "links", "decoration", "matches in the quiet second line"]
+    rejected:
+      - {device: "action word with a key cap", why: "It is useful and stays, but a launcher without it still reads as this launcher. It is plain text with one filled key cap."}
+      - {device: "gradient edge light", why: "Decoration. It would fight the user's own colors."}
+  color_jobs: {accent: "ink: the one filled key cap in the panel and the one filled button per settings page", signal: "match_mark: what you typed", hues: "code colors in the preview only"}
+  dials: {DESIGN_VARIANCE: 3, MOTION_INTENSITY: 4, VISUAL_DENSITY: 8, CONFORMANCE: null}
+  dials_note: "Motion is one above calm, because a choice of opening animations was asked for."
+  derivation:
+    - aspect: palette
+      decision: "Two savant neutral sets, ink as the accent, and one signal hue for what was typed. The default fill is flat."
+      because: "Only Savant Light and Savant Dark are built in, and the user's own colors go on top. A quiet start leaves the color to the user."
+      evidence: "accessibility, 126 computed ratios"
+    - aspect: type
+      decision: "Five steps: 20 on 24, 20 on 28, 14 on 20, 13 on 20, and 12 on 16, at weights 400, 500, and 600, in the desktop's own face"
+      because: "Professional and elegant means that it belongs to the desktop. 20 is the skill's ceiling."
+      evidence: "type.scale"
+    - aspect: rhythm
+      decision: "One gutter of 18, one center line for icons, one text edge at 54, two equal halves, and 8 rows of 44"
+      because: "A panel of 800 by 400 divides evenly, so nothing is left over on any side"
+      evidence: "geometry"
+    - aspect: shape
+      decision: "Radius 12 outside, 6 inside, with one center"
+      because: "The brief: like the reference picture, but not as rounded"
+      evidence: "The picture has 32 on 64. This has 12 on 56"
+    - aspect: motion
+      decision: "Eight openings between 0 and 340 ms, on the theme's own curve and durations. Everything else is 110 ms or instant"
+      because: "The brief asks for a choice. A launcher must never make the hands wait"
+      evidence: "motion"
+    - aspect: materiality
+      decision: "One floating layer with two soft shadows and a 1 wide edge. Inside, tone and hairlines only"
+      because: "The panel floats over any wallpaper, so the edge has to hold on its own"
+      evidence: "geometry.shadow"
+  density_regions:
+    - {region: field, density: application, row: 56, gap_max: 16, reason: "One control, the entry point"}
+    - {region: result_list, density: cockpit, row: 44, note: "Two-line rows. The second line is the path, which the user reads to tell equal names apart"}
+    - {region: preview_facts, density: cockpit, row: 16, note: "Two lines of 12 on 16"}
+    - {region: preview_markdown, density: reading, row: 20, note: "14 on 20, because the box is 364 wide"}
+    - {region: emoji_grid, density: cockpit, row: 48}
+    - {region: footer, density: cockpit, row: 36}
+    - {region: settings_rail, density: application, row: 36}
+    - {region: settings_forms, density: application, row: "36, or 52 with a description"}
+    - {region: rule_lists, density: cockpit, row: 28}
+  skills_applied:
+    - {part: whole surface, skill: design-savant, use: "shell, device, color jobs, type ceiling, bans, contrast floors"}
+    - {part: rows and settings, skill: dense-precision, use: "row heights, control heights, one gutter, fixed columns"}
+    - {part: panel, skill: ux-patterns/command-palette, use: "anatomy and states"}
+    - {part: native window, skill: design-taste-frontend, use: "not applied: its tactics are for web pages"}
+  decided_when_rules_met:
+    - {topic: user colors and gradient, winner: owner, over: "design-savant SV-B02", result: "Gradients exist only when the user makes one. The default fill is flat."}
+    - {topic: opening animations, winner: owner, over: "design-savant motion rule that only user actions move", result: "Eight openings, all under 350 ms, one None"}
+    - {topic: field text, winner: design-savant SV-B07, over: "the prototype's 22", result: "20"}
+    - {topic: corner radius, winner: "the build contract, 12", over: "savant float radius, 10", result: "12, and inner radii derive from it"}
+    - {topic: row height, winner: "density doctrine, two-line cockpit row", over: "savant application row, 36", result: "44"}
+  tokens_used: [bg, bg-elev, surface, surface-2, border, border-strong, text, text-dim, text-faint, accent, accent-hover, accent-contrast, accent-2, ok, warn, danger, focus, row-hover, row-selected, hue-2, hue-3, hue-5, hue-6, hue-7, radius, radius-sm, dur-fast, dur, dur-slow, ease]
+  conformance_targets:
+    - {target: "Every text at 4.5 to 1 on every ground it stands on, at 100 percent and at 70 percent opacity", verified: computed, open: "to be measured on the opacity-70 scene"}
+    - {target: "Caret rule and focus ring at 3 to 1", verified: computed}
+    - {target: "Exactly one signature device", verified: "by this spec", open: "to be judged on the scenes"}
+    - {target: "No ban SV-B01 to SV-B08 in the default look", verified: "by this spec", open: "to be judged on the scenes"}
+    - {target: "No system input control in the settings", verified: "by this spec", open: "to be checked in surface/"}
+    - {target: "Gutters, center lines, and right edges as in geometry.axis", verified: "in a drawing", open: "to be measured on the results scene"}
+  deviations:
+    - {rule_id: LAY-14, where: "list inset 6 and gutter 18", reason: "12 radius minus 6 inset gives rows the theme's own radius of 6, so both curves share one center. The gutter is 6 inset plus 12 row padding.", approved_by: "the owner of BloodType, 2026-12-30"}
+    - {rule_id: PF-L02, where: "placeholder, Lc 59, and code colors, Lc 55 to 65", reason: "The placeholder must look different from typed text, which the prototype got wrong. Code colors are the theme's own hues. All pass 4.5 to 1.", approved_by: "the owner of BloodType, 2026-12-30"}
+    - {rule_id: savant shadow token, where: "both themes", reason: "Blood draws black shadows only. The theme's shadow ink is nearly black, so the alpha values stay.", approved_by: "the owner of BloodType, 2026-12-30"}
+  tokens_source: {dark: savant-dark.yml, light: savant-light.yml}
+
+platform_limits:
+  - {want: "blur behind a translucent panel", ubuntu: "not possible on GNOME", done: "Default opacity is 100 percent, the lowest is 70 percent, and quiet inks move toward readable ink as the panel thins", other: "macOS and Windows use the window's own blur behind the same fill"}
+  - {want: "color emoji", limit: "Blood draws them in one color on Linux", done: "Each emoji is a picture made from Noto Color Emoji and uploaded"}
+  - {want: "symbol icons", limit: "Symbol names become question marks on Linux", done: "Every icon is drawn from the stroke data in icons"}
+  - {want: "themed text selection", limit: "The highlight in a text field is a fixed blue at 32 percent", done: "Left as it is. Text on it has 6.75 to 1 in the dark theme and 13.75 to 1 in the light one"}
+  - {want: "letter spacing and tabular digits", limit: "Android only", done: "None is specified. Numbers are right aligned in fixed boxes"}
+  - {want: "colored shadow, and two shadows on one shape", limit: "Black, and one per shape", done: "A second shape of the same size below the first carries the second shadow"}
+  - {want: "gradient at an angle, or with more than two stops", limit: "Two stops, down or across", done: "Left out. The settings offer both directions and a swap"}
+  - {want: "fade that treats a panel as one picture", limit: "Not on Linux", done: "Fades last 110 ms, too short to see overlaps"}
+  - {want: "blur in the Focus opening", limit: "Nothing blurs on Linux", done: "Focus uses scale and opacity"}
+  - {want: "screen reader on Ubuntu", limit: "Blood 0.0.26 has none on Linux", done: "Names are specified and used on macOS and Windows"}
+
+color:
+  how_to_mix:
+    rule: "Blood blends in linear light. A theme value such as white at 7 percent passed as an alpha comes out far too bright: on the dark panel it gives 4f4f50 instead of 27292c. The prototype's border has this fault."
+    do: "Compute every wash and edge as one solid color with ui.Color.over_srgb(ground, ink, amount) and draw it at alpha 1. Compute mixes with ui.Color.mix_srgb."
+    ground: "The panel color at the middle of the shape. With a gradient: the two stops mixed in linear light at that place."
+  roles:
+    - {role: background, token: surface, dark: "#17191c", light: "#ffffff", user: true, use: "field and results panel fill"}
+    - {role: background_to, token: bg-elev, dark: "#121316", light: "#fcfcfc", user: true, use: "second gradient stop, unused until the gradient is on"}
+    - {role: raised, token: surface-2, dark: "#1e2024", light: "#f0f0f2", user: true, use: "preview box, key caps, and tooltip. Always solid"}
+    - {role: border, token: border-strong, dark: "#ffffff24", light: "#0f111429", user: true, use: "panel edge. Inner hairlines use the same ink at half the alpha, which equals the token border"}
+    - {role: text, token: text, dark: "#f2f2f4", light: "#17181a", user: true, use: "typed text, names, and action word"}
+    - {role: text_quiet, token: text-faint, dark: "#d6d8dd", light: "#5e6169", user: true, use: "paths, facts, hints, notes, and resting icons"}
+    - {role: accent, token: accent, dark: "#f2f2f4", light: "#17181a", user: true, use: "the filled key cap"}
+    - {role: selected, token: row-selected, dark: "#f2f2f41f", light: "#17181a1f", user: true, use: "selected row and selected emoji cell"}
+    - {role: match_mark, token: accent-2, dark: "#cdd9ff", light: "#2a55c9", user: true, use: "caret and caret rule"}
+    - {role: placeholder, token: "mix_srgb(background, text, 0.70)", dark: "#b0b1b3", light: "#5d5d5f", user: false, use: "empty field"}
+    - {role: accent_contrast, token: accent-contrast, dark: "#121316", light: "#ffffff", user: false, use: "glyph on the filled key cap. With a user accent: #121316 or #ffffff, whichever contrasts more"}
+    - {role: row_hover, token: row-hover, dark: "text ink #ffffff at 0.07, gives #27292c", light: "ink #0f1114 at 0.07, gives #eeeeef", user: false, use: "row and cell under the pointer"}
+    - {role: row_selected_solid, token: row-selected, dark: "gives #313336", light: "gives #e3e3e4", user: false, use: "what the selected role looks like on the default panel"}
+    - {role: row_pressed, token: "selected ink at 0.16", dark: "gives #3a3c3f", light: "gives #dadada", user: false, use: "row while the pointer is down"}
+    - {role: hairline, token: border, dark: "gives #27292c", light: "gives #ececec", user: false, use: "lines inside the panel"}
+    - {role: edge, token: border-strong, dark: "gives #37393c", light: "gives #d9d9d9", user: false, use: "panel edge on the default fill"}
+    - {role: thumb, token: "mix_srgb(background, text, 0.35)", dark: "#646568", light: "#aeaeaf", user: false, use: "scroll thumb"}
+    - {role: focus, token: focus, dark: "#507cee", light: "#3f6fe6", user: false, use: "keyboard focus in the settings window"}
+    - {role: ok, token: ok, dark: "#ace6c2", light: "#19703d", user: false, use: "check glyph of a finished step"}
+    - {role: warn, token: warn, dark: "#f4d594", light: "#7d5a00", user: false, use: "warning glyph"}
+    - {role: danger, token: danger, dark: "#ffcdce", light: "#b3282b", user: false, use: "failure glyph and the label of a destructive button"}
+  raised_follows: "When the user sets the panel color and not Raised, Raised keeps its step from the panel: panel + (theme raised - theme panel), for each channel, held between 0 and 255. So the preview box and the key caps belong to the user's panel."
+  settings_window_grounds:
+    note: "The settings window always uses the built-in theme, never the user's colors. A bad color choice can always be undone."
+    rail: {token: bg, dark: "#0d0e10", light: "#f3f3f4"}
+    canvas: {token: bg-elev, dark: "#121316", light: "#fcfcfc"}
+    control: {token: surface-2, dark: "#1e2024", light: "#f0f0f2"}
+    control_edge: {token: border-strong, dark: "#3e3f43", light: "#ccccce"}
+    popover: {token: surface, dark: "#17191c", light: "#ffffff"}
+  code_colors:
+    ground: raised
+    Plain: {token: text, dark: "#f2f2f4", light: "#17181a"}
+    Keyword: {token: hue-6, dark: "#b7a0ea", light: "#6548bd"}
+    Text: {token: hue-5, dark: "#7ccf9d", light: "#19703d"}
+    Number: {token: hue-7, dark: "#e0a070", light: "#a8541a"}
+    Comment: {token: text-faint, dark: "#d6d8dd", light: "#5e6169"}
+    Name: {token: hue-3, dark: "#8aa9ff", light: "#2a55c9"}
+    BloodType: {token: hue-2, dark: "#6fc2b8", light: "#0f7a73"}
+    Mark: {token: text-dim, dark: "#dcdde1", light: "#4d5057"}
+  theme_choice: "Auto follows the system through Signal.AppearanceDark and Signal.AppearanceLight. AppearanceNone and an unknown state mean dark. A change repaints the open panel in the next frame, without a fade."
+
+opacity:
+  applies_to: "The fill of the field and of the results panel, and nothing else. Text, icons, edges, highlighted rows, the preview box, key caps, and tooltips are always solid."
+  range: {min: 0.70, max: 1.00, step: 0.01, key_step: 0.05, default: 1.00}
+  why_70: "At 0.70 the worst case, the dark panel over a white window on GNOME, still gives typed text 5.63 to 1. At 0.65 the placeholder can no longer be told apart from typed text. At 0.60 typed text falls to 3.99 to 1, and even pure white reaches only 4.46."
+  measured_as: "Lower ratio of the desktop white and the desktop black, under two mixing models: normal mixing, and GNOME's, where Blood hands over a color that was multiplied in linear light, so the result is brighter: encode(linear * a) + (1 - a) * desktop."
+  ink_lift:
+    rule: "When a role that the user did not choose falls under its floor, it moves toward white on a dark panel, or toward black on a light panel, in steps of 1 percent of the way, until the rounded 8 bit color passes. Floors: 4.5 for text roles, 3.0 for match_mark."
+    dark_at_70: {text: "#f2f2f4", text_quiet: "#d8dadf", placeholder: "#dadadb", match_mark: "#cdd9ff", ok: "#aee7c4", warn: "#f4d798", danger: "#ffcfd0"}
+    light_at_70: {text: "#17181a", text_quiet: "#43454b", placeholder: "#454546", match_mark: "#2a55c9", ok: "#12502b", warn: "#5a4100", danger: "#841e20"}
+  blur: "macOS and Windows: the same fill over the window's blur. The floor stays 0.70, because a blurred white window is still white."
+
+geometry:
+  window:
+    kind: "FloatingPanel, focus Activating, no title bar, on top, clear background"
+    size: "The visible area of the display, less 1 point of its height. GNOME can maximize a window that fills the whole area."
+    size_why: "The bar, the results on either side of it, and the guide lines are drawn in one window, so moving the bar never moves, opens, or closes a window. A closed window froze the panel for a second on GNOME."
+    strip: {width_with_preview: 880, width_without_preview: 720, height: "the whole window", holds: "the bar and the results with their shadow", clicks: "Only the strip takes the pointer. A press beside it reaches the program below."}
+    margin: {left: 40, right: 40, top: 28, bottom: 52}
+    margin_why: "The large shadow has blur 32, so it is visible for 40 around the shape. Moved down by 12, that is 28 above and 52 below."
+    fixed: "The window keeps one size and place while it is open. Only what is drawn in it changes. Resizing a clear X11 window on each key flickers."
+    clear_area: "A press on the clear part of the strip counts as a press outside and closes BloodType, or only the menu while it is open. A press beside the strip goes to the other program, and BloodType closes because it loses the focus."
+    place:
+      display: "the display that holds the pointer"
+      first: "The bar is centered on the visible area, with its top at 20 percent of the visible height"
+      after_a_move: "The last place, kept as two shares of the visible area: the center of the bar across, and the top of the bar down"
+      inside: "The bar always stays 8 or more inside the visible area. The strip stays inside too, so near a side edge the bar is not in its middle."
+      results: "Below the bar when 472 fit from its top to the lower edge, otherwise above it. On a display where neither fits, the bar goes to the nearest height where one does."
+    too_small: "When 880 or 544 times the interface size does not fit the visible area, use the largest 5 percent step that fits. Keep the saved value."
+  move:
+    handle: "Every part of the bar that is not the text, a button, or a mode hint"
+    grip: {dots: "2 by 3, each 2 with radius 1", x: [6, 10], y: [22, 27, 32], role: text_quiet, shown: "while the pointer is over the bar, and while it moves"}
+    grip_tooltip: "Drag to move. Double-click to center. Right-click for settings."
+    grip_tooltip_place: "32 above the bar. 8 below it when the results open above, or when the bar is less than 36 from the upper edge"
+    starts: "After 4 points of movement, so that a press alone moves nothing"
+    while_moving: "Only the bar is drawn. The results come back when the button is let go."
+    follows: "The window stands still and keeps the mouse button. The bar is drawn at the pointer in every frame, so nothing jumps."
+    stops:
+      across: [left, center, right]
+      down: [top, upper, middle, lower, bottom]
+      values: "left, right, top, and bottom are 24 from the edge. center and middle are exact. upper puts the top of the bar at 20 percent of the height, lower puts its bottom at 80 percent."
+      reach: {center: 28, others: 14}
+      why: "Fifteen places cover every use, and a wide reach in the center makes the way back to it easy without looking."
+    guides:
+      drawn_in: "The panel's own window, below the bar, only while the bar moves"
+      lines: "One line for each stop, width 1. Across: at the left edge, the center, and the right edge of the bar. Down: at the center of the bar."
+      rest: {role: text_quiet, alpha: 0.28}
+      caught: {role: match_mark, alpha: 1.0, width: 2}
+    reset: "A double click on the bar"
+  menu:
+    rect: {width: 256, height: "12 + 28 per item + 9 per line between groups + 24 for a heading"}
+    place: "The upper left corner at the pointer, or at the name when a key opened it. Moved left and up so that it stays 8 inside the strip and the visible area."
+    ground: {fill: popover, edge: edge, radius: "min(10, R)", shadow: {blur: 24, y: 8, alpha: {dark: 0.40, light: 0.16}}}
+    item: {height: 28, inset: 6, text_x: 10, type: body, keys: "plain text in meta and text_quiet, 10 from the right", radius: "max(0, min(10, R) - 6)"}
+    chosen: {fill: selected, text: text}
+    line: {height: 9, width: 1, role: hairline}
+    heading: {height: 24, type: meta, role: text_quiet}
+    danger: "Move to Trash is plain. After the first press it reads Press again to move, in danger, and the menu stays."
+    appears: "At once, without motion. It waits for the answer about other apps for at most 250 ms, so that nothing in it moves under the pointer."
+  axis: "The panel has one vertical center line at x 400. The list and the preview are equal halves on either side. Left and right gutters are 18 everywhere: glyphs and icons share the center line x 30, all text starts at x 54, and the right edge of all tails, caps, and the preview box is x 782."
+  radius:
+    user_range: {min: 0, max: 20, step: 1, default: 12}
+    field: "R"
+    panel: "R"
+    row_and_cell: "max(0, R - 6), 6 at the default"
+    preview_box: "max(0, R - 6), 6 at the default"
+    key_cap: "min(4, R), theme radius-sm"
+    picture: 2
+    corners: "Rounded, true arcs, not Squircle, so that inner and outer curves share one center"
+    reference: "The pictured launcher uses 32 on a 64 field, a full pill. BloodType uses 12 on 56, one fifth of the height."
+  field:
+    rect: [0, 0, 800, 56]
+    rect_without_preview: [0, 0, 640, 56]
+    glyph: {rect: [20, 18, 20, 20], role: text_quiet}
+    text: {x: 54, y: 16, height: 24, right_when_typing: 660, right_when_empty: "16 before the first mode hint"}
+    caret: {width: 1.5, height: 24, role: match_mark, note: "Blood makes the caret as tall as the text rectangle. Padding of 16 above and below gives 24, not 56"}
+    mode_word: {right: 744, role: text_quiet, type: meta}
+    clear_button: {glyph_rect: [764, 20, 16, 16], target: [758, 14, 28, 28]}
+    mode_hints: {right: 782, cap: 20, cap_to_word: 8, between: 16, target_height: 28}
+  gap_field_to_panel: 8
+  panel:
+    rect: [0, 64, 800, 400]
+    rect_without_preview: [0, 64, 640, "12 + rows * 44 + 36, with 1 to 8 rows"]
+    note: "Below, y is measured from the panel's top."
+    edge: {width: 1, side: inside, role: edge}
+    list: {rect: [0, 0, 400, 364], inset: 6, rows_visible: 8}
+    divider: {x: 400, from_y: 1, to_y: 364, width: 1, role: hairline}
+    preview: {rect: [401, 0, 399, 364]}
+    footer: {rect: [0, 364, 800, 36], line_on_top: {width: 1, role: hairline}}
+  row:
+    rect: [6, "6 + 44 * index", 388, 44]
+    app_icon: [18, 10, 24, 24]
+    glyph_icon: [20, 12, 20, 20]
+    name: {x: 54, y: 4, height: 20, width: 248}
+    second_line: {x: 54, y: 24, height: 16, width: 248}
+    tail: {right: 382, reserved: 80, word_right: 354, cap: [362, 12, 20, 20], center_y: 22}
+    reserve_why: "The tail keeps its 80 on every row, so a name is never cut differently when the selection reaches it."
+    without_preview: {rect_width: 628, text_width: 488, tail_right: 622}
+    rule: {y: 22.5, height: 1.5, radius: 0.75, x: "from the left edge of the first matched letter plus 0.5 to the right edge of the last one minus 0.5", join: "Letters next to each other share one rule", min_width: 3, note: "It sits below the descenders and above the second line. Take the positions from View.measure_text on the text before each letter"}
+  preview_box:
+    box: [418, 18, 364, 276]
+    facts_line: [418, 306, 364, 16]
+    path_line: [418, 330, 364, 16]
+    note: "18 above the box and 18 below the path line. This frame never changes, whatever the kind or the state."
+  footer_parts:
+    settings_glyph: {rect: [22, 374, 16, 16], target: [16, 368, 28, 28]}
+    note: {x: 54, x_after_glyph: 74, max_width: 412, longer: "cut at the end, with a tooltip"}
+    hints: {right: 782, cap_height: 20, cap_min_width: 20, cap_padding: 6, cap_to_cap: 4, cap_to_word: 8, between: 16}
+  emoji:
+    cell: 48
+    picture: 32
+    with_preview: {columns: 8, left: 8, first_y: 8}
+    without_preview: {columns: 12, left: 32, first_y: 8}
+    heading: {height: 28, text_x: 18, text_x_without_preview: 40}
+  shadow:
+    dark: [{blur: 32, dy: 12, alpha: 0.36}, {blur: 8, dy: 4, alpha: 0.24}]
+    light: [{blur: 32, dy: 12, alpha: 0.12}, {blur: 8, dy: 4, alpha: 0.08}]
+    how: "The visible shape carries the large shadow. A clear shape with the same rectangle and radius, drawn before it, carries the small one. The field and the panel each have both."
+    not_tied_to_opacity: true
+  growth:
+    with_preview: "The panel is either hidden or 400 high. Nothing grows while you type."
+    without_preview: "Height follows the number of rows, from 1 to 8. It grows at once with the first frame of new rows, over 190 ms with the theme curve. It shrinks only after the text rested for 150 ms, over the same time. The top edge never moves."
+    hidden_when: "The field is empty. Down shows running and recent there. A failed opening and a problem with the settings show at once."
+    above_the_bar: "When the results open above the bar, their lower edge stands still, 8 above the bar, and growth goes up."
+  gradient_span: "One gradient runs over the whole stack of 464, from the field's top to the panel's bottom, so both look cut from one sheet. The field takes the part from 0 to 0.1207, the panel from 0.1379 to 1. Without a preview the span stays 464. Across: both take 0 to 1."
+
+type:
+  faces:
+    linux: {ui: "Ubuntu Sans, registered with FontSet.add at weights regular, medium, and semibold", mono: "Ubuntu Sans Mono, regular", fallback: "the system's sans-serif and monospace"}
+    macos: {ui: "the built-in REGULAR, MEDIUM, and SEMIBOLD faces, San Francisco", mono: "the built-in MONO"}
+    windows: {ui: "the built-in REGULAR, MEDIUM, and SEMIBOLD faces, Segoe UI", mono: "the built-in MONO"}
+    why: "The face of the desktop. Nothing is bundled, and no license is added. The files are variable fonts: check in the first screenshot that medium and semibold really look heavier. If not, use the fallback face."
+  scale:
+    - {name: field, size: 20, line: 24, weight: 400, use: "typed text and placeholder"}
+    - {name: title, size: 20, line: 28, weight: 600, use: "settings page title, and level 1 heading in a Markdown preview"}
+    - {name: strong, size: 14, line: 20, weight: 600, use: "group titles, app name in the preview, and state titles"}
+    - {name: name, size: 14, line: 20, weight: 500, use: "row names, buttons, and the active segment"}
+    - {name: body, size: 14, line: 20, weight: 400, use: "settings labels, values, and Markdown text"}
+    - {name: code, size: 13, line: 20, weight: 400, face: mono, use: "code, globs, and hex values"}
+    - {name: meta, size: 12, line: 16, weight: 400, use: "second lines, facts, notes, hints, and descriptions"}
+    - {name: meta_strong, size: 12, line: 16, weight: 500, use: "action word, key caps, kind in the facts line, and emoji headings"}
+  ceiling: "Nothing is larger than 20."
+  trim: "Style.text_trim Cap where a single line is centered in a control"
+  numerals: "Digits as the face gives them. Every number that changes in place is right aligned in a box of fixed width."
+  number_format: "Thousands with a comma: 48,210. Sizes: 2.4 MB, in steps of 1,000. Dates: Dec 12, 2026. Today and yesterday are written as words."
+  hierarchy: "In the dark theme the text colors are close together. Order comes from size and weight: 14 at 500 over 12 at 400."
+  truncation:
+    name: "In the middle, so the ending stays"
+    second_line: "At the start, so the nearest folder stays"
+    path_line: "At the start"
+    full_value: "Tooltip after 500 ms of rest. The path line also shows the full file path of the selection"
+    marks: "A rule under a letter that is cut away is not drawn"
+
+icons:
+  how: "v.canvas on a 16 grid, stroke 1.5, round caps and joins, one color. At 20 the data scales by 1.25 and the stroke is 1.875. At 12 the stroke is 1.5. At 32 it is 2."
+  format: "line [x1, y1, x2, y2]. poly [x1, y1, x2, y2, ...] is a chain of lines. ring [cx, cy, r]. arc [cx, cy, r, start, end] in degrees, clockwise from the right."
+  data:
+    search: {ring: [[7, 7, 4.5]], line: [[10.3, 10.3, 13.5, 13.5]]}
+    sliders: {line: [[2.5, 5, 7.5, 5], [11.5, 5, 13.5, 5], [2.5, 11, 4.5, 11], [8.5, 11, 13.5, 11]], ring: [[9.5, 5, 2], [6.5, 11, 2]]}
+    folder: {poly: [[2, 12.5, 2, 3.5, 6, 3.5, 7.5, 5.5, 14, 5.5, 14, 12.5, 2, 12.5]]}
+    file: {poly: [[3.5, 14, 3.5, 2, 9.5, 2, 12.5, 5, 12.5, 14, 3.5, 14], [9.5, 2, 9.5, 5, 12.5, 5]]}
+    text: {poly: [[3.5, 14, 3.5, 2, 9.5, 2, 12.5, 5, 12.5, 14, 3.5, 14], [9.5, 2, 9.5, 5, 12.5, 5]], line: [[6, 8.5, 10, 8.5], [6, 11, 10, 11]]}
+    code: {poly: [[5, 4.5, 1.5, 8, 5, 11.5], [11, 4.5, 14.5, 8, 11, 11.5]], line: [[9, 3.5, 7, 12.5]]}
+    picture: {poly: [[2, 3, 14, 3, 14, 13, 2, 13, 2, 3], [2.5, 12, 6.5, 8.5, 9, 10.5, 11, 8.5, 13.5, 11]], ring: [[5.5, 6, 1]]}
+    page: {poly: [[3.5, 14, 3.5, 2, 9.5, 2, 12.5, 5, 12.5, 14, 3.5, 14], [9.5, 2, 9.5, 5, 12.5, 5], [6, 8, 10, 8, 10, 11.5, 6, 11.5, 6, 8]]}
+    app: {poly: [[2.5, 2.5, 13.5, 2.5, 13.5, 13.5, 2.5, 13.5, 2.5, 2.5]], line: [[2.5, 5.5, 13.5, 5.5]]}
+    action: {poly: [[3.5, 4, 7.5, 8, 3.5, 12]], line: [[8.5, 12, 13, 12]]}
+    emoji: {ring: [[8, 8, 6]], arc: [[8, 8, 3.2, 25, 155]], line: [[5.9, 6, 5.9, 6.4], [10.1, 6, 10.1, 6.4]]}
+    clipboard: {poly: [[5.5, 3.5, 3.5, 3.5, 3.5, 14, 12.5, 14, 12.5, 3.5, 10.5, 3.5], [5.5, 2, 10.5, 2, 10.5, 5, 5.5, 5, 5.5, 2]]}
+    enter: {poly: [[13, 3.5, 13, 9, 3.5, 9], [6.5, 6, 3.5, 9, 6.5, 12]]}
+    close: {line: [[4.5, 4.5, 11.5, 11.5], [11.5, 4.5, 4.5, 11.5]]}
+    chevron_down: {poly: [[4.5, 6.5, 8, 10, 11.5, 6.5]]}
+    chevron_right: {poly: [[6.5, 4.5, 10, 8, 6.5, 11.5]]}
+    check: {poly: [[3.5, 8.5, 6.5, 11.5, 12.5, 4.5]]}
+    plus: {line: [[8, 3.5, 8, 12.5], [3.5, 8, 12.5, 8]]}
+    reset: {poly: [[2.8, 2.6, 2.8, 5.8, 6, 5.8]], arc: [[8, 8, 5.5, -156, 165]]}
+    warn: {poly: [[8, 2.5, 14.5, 13.5, 1.5, 13.5, 8, 2.5]], line: [[8, 6.5, 8, 9.3], [8, 11.4, 8, 11.5]]}
+    stop: {poly: [[4.5, 4.5, 11.5, 4.5, 11.5, 11.5, 4.5, 11.5, 4.5, 4.5]]}
+    swap: {poly: [[10.5, 2.5, 13.5, 5.5, 10.5, 8.5], [5.5, 7.5, 2.5, 10.5, 5.5, 13.5]], line: [[4, 5.5, 13.5, 5.5], [2.5, 10.5, 12, 10.5]]}
+    working: {arc: [[8, 8, 5.5, -90, 180]]}
+    type_mark: {line: [[4.5, 2.5, 4.5, 13.5], [8, 13.5, 13.5, 13.5]]}
+  by_kind: {App: "the app's own picture, else app", Folder: folder, Action: action, Emoji: "the emoji's picture", Clip: clipboard, File: "picture for images and video, page for PDF and Office, code for source files, text for plain text and Markdown, else file"}
+  by_state: {problem: "warn in the warn role", failure: "warn in the danger role", done: "check in the ok role", busy: "working in text_quiet"}
+  pictures_budget: "Blood holds 255 uploaded pictures. Keep at most 32 app icons, 160 emoji, 4 previews, and 2 for the color picker. Drop the least recently drawn."
+
+states:
+  field:
+    empty: {glyph: search, text: "placeholder text in the placeholder role", right: "mode hints", rule: "Blood uses one color for the placeholder and the typed text. Set Style.color to placeholder while the value is empty and to text from the first letter on", caret_gap: "A thin space, U+2009, stands before the placeholder, so its first letter does not touch the caret"}
+    typing: {text: text role, right: "clear button. The mode word stands to its left in emoji, folder, and clipboard mode"}
+    searching: {when: "no answer after 150 ms", glyph: "working, one turn in 1,200 ms", list: "the earlier results stay until the new ones arrive, never an empty flash"}
+    no_results: {glyph: search, text: text role, change: "none. The panel says it"}
+    error: {glyph: "warn in the warn role", text: text role, panel: "results that are available stay, and the footer note names the problem"}
+    emoji_mode: {glyph: emoji, mode_word: Emoji}
+    folder_mode: {glyph: folder, mode_word: Folders}
+    clipboard_mode: {glyph: clipboard, mode_word: Clipboard, exists: "only while ClipSource.present() is true"}
+    clear_button: {rest: text_quiet, hover: "row_hover square of 28 with the row radius, glyph in text", pressed: row_pressed}
+    mode_hint: {rest: "key cap in raised, word in text_quiet", hover: "word in text", pressed: "types the character into the field"}
+    focus: "The field always has the focus while the panel is open. The caret shows it. No ring is drawn."
+  modes:
+    - {mode: All, prefix: none, shows: "apps, folders, files, emoji, and BloodType's own actions"}
+    - {mode: Emoji, prefix: ":", shows: "the emoji grid"}
+    - {mode: Path, prefix: "/ or ~", shows: "the content of that folder"}
+    - {mode: Clip, prefix: ";", shows: "clipboard history in the same two halves", exists: "only while ClipSource.present() is true. Otherwise no hint, no tray entry, no setting, and a semicolon is ordinary text"}
+  row:
+    lines: "Always two. Name, then the quiet line."
+    second_line: {App: "Entry.detail, or App", File: "folder with ~ for home", Folder: "parent folder with ~ for home", Emoji: Emoji, Action: BloodType, Clip: "source app and time"}
+    rest: {fill: none, name: text, second: text_quiet, icon: text_quiet, tail: empty}
+    hover: {fill: row_hover, note: "Follows the pointer only after it moved 2 points, so a list that scrolls under a resting pointer changes nothing"}
+    selected: {fill: selected, name: text, second: text_quiet, icon: text, tail: "action word and key cap"}
+    pressed: {fill: row_pressed, second: text}
+    running_app: {tail: "Running in text_quiet at rest. When selected: Switch, or Open where the app cannot be brought to the front"}
+    disabled: "No row is ever disabled. What cannot be opened is not listed."
+    click: "One click selects and does the action."
+    highlight_is_solid: "Hover, selected, and pressed fills are solid colors even on a translucent panel, so highlighted text has the contrast of an opaque panel."
+  action_word:
+    words: [Open, Switch, Insert, Copy, Run]
+    look: "meta_strong in text, then the enter glyph at 12 on a 20 key cap filled with accent. The only filled shape in the panel."
+    shown: "On the selected row only. In the emoji grid it stands at the right end of the footer."
+    done: "After Copy path: the check glyph and Path copied replace the hint for 1,200 ms. The panel stays open."
+  match:
+    names: "The caret rule under matched letters. Letters keep their color and weight."
+    second_line: "A match in the path is not marked."
+    source: "Hit.marks"
+  list:
+    first_open: "Running apps, then recently opened apps and files, newest first. The first row is selected."
+    selection: "The first row is selected whenever the text changes. It stays on the same entry when more rows load or the index updates."
+    scroll_edge: "No fade, because a fade would thicken a translucent panel. When rows are hidden above, a hairline runs across the list at y 1, right below the panel edge. Rows and emoji are clipped at y 1 and at the footer line, so nothing draws over the panel edge."
+    keep_visible: "The selected row is always fully visible, 6 from the edge."
+    thumb: {rect: "4 wide, right edge at x 399, at least 32 long", role: thumb, shown: "while scrolling and for 900 ms after. Wide target of 12"}
+    loading_more: {when: "20 rows before the end", row: "a 44 row with the working glyph at x 20 and Loading more in text_quiet, only when the next page takes longer than 150 ms"}
+    end: "The list just ends. No text."
+    failed_more: {row: "a 44 row: warn glyph, Could not load more, and Try again as a quiet button"}
+  message_block:
+    use: "No results, nothing indexed, a failed search, an empty folder, and an unreadable folder"
+    layout: "Centered on x 400 across both halves, without the divider. Glyph 24 in text_quiet, 12 gap, title in strong, 4 gap, one line in meta, 12 gap, one quiet button of 28. The block is centered in the 364 above the footer."
+    without_preview: "Panel height 200, centered on x 320"
+  preview:
+    timing: {start_after_rest: 60, glyph_at: 0, pulse_after: 150, slow_text_after: 2000, unit: ms}
+    frame: "Box, facts line, and path line keep their places in every state."
+    on_selection_change: "The facts and path lines change in the same frame. The box shows the new content at once when it is in the cache. Otherwise it clears to raised with the kind glyph of 32 in text_quiet, centered. The old picture never stays under a new name."
+    loading: "After 150 ms the glyph pulses between opacity 1 and 0.5 in 900 ms. After 2 seconds Still loading stands 12 below it."
+    ready: "The content fades in over 110 ms. Cached content does not fade."
+    facts_line: "Kind in meta_strong and text, then size, then date in text_quiet, 12 apart. What does not fit is left out from the right."
+    kinds:
+      Picture: "Fitted into the box without cropping, never enlarged over one image pixel per screen pixel. Radius 2. Facts add the pixel size."
+      Pdf: "Comes as Picture. 260 high, 8 from the box edge, centered, radius 2, and a hairline around the page in the light theme."
+      Text: "code type, 12 inside the box at the top, left, and right. No wrapping, long lines are clipped. The last visible line is cut by the box edge, which shows that there is more."
+      Code: "Same as Text, with code_colors"
+      Markdown: "body type, 16 inside the box, wrapped. Level 1 title, level 2 strong, deeper levels name. 8 between blocks. Bullets stand on the text edge, and every line of their text starts 16 to the right of it. Quotes stand 12 behind a 1 wide edge line. Code in code type."
+      Folder: "Rows of 24 from y 8: glyph 16 at x 12, name in body at x 40. Ten rows, then And 32 more in meta. Folders first."
+      App: "Centered: icon 64 at y 56, name in strong at y 136, summary in meta on at most 2 lines at y 160. Facts line: App, version, and source."
+      Emoji: "Centered: picture 96 at y 56, name in strong at y 168, keywords in meta at y 192. Below the box, six skin tone cells of 36, 8 apart, centered, when the emoji has tones."
+      Action: "Centered: glyph 32 at y 88, name in strong at y 136, what it does in meta at y 160"
+      Facts: "Centered: glyph 32 at y 24, sentence in body at y 68. From y 108 up to six rows of 24. Labels end 8 left of the box's center in text_quiet, values start 8 right of it in text."
+    failed: "Same place as Facts, with the warn glyph and the reason. The fact rows stay."
+    too_large: "Same place as Facts, with the kind glyph and the limit. The fact rows stay."
+    cut: "Facts line ends with First 256 KB when Preview.cut is true"
+    scroll: "Ctrl+Down and Ctrl+Up move Text, Code, Markdown, and Folder by 3 lines"
+  emoji_grid:
+    order: "Recent, then the Unicode groups. While searching: one flat grid without headings."
+    recent: "At most 30, newest first, headed Recent. The heading is hidden when there are none."
+    cell: {rest: none, hover: row_hover, selected: selected, pressed: row_pressed, radius: row_and_cell}
+    tones: "Tab moves to the next of the six tones and keeps it as the setting. The pictures of the visible cells change in the same frame."
+    missing_picture: "A cell that is still being drawn shows a raised square of 24 with radius 4."
+    footer: "Skin tone hint when the emoji has tones, then the action word with the filled key cap"
+  footer:
+    note_slot: "One note at a time: failure, then damaged settings, then index problem, then index progress, then empty."
+    settings_note: "copy.notes.settings_damaged with the warn glyph, from the start of BloodType until the panel closes for the first time"
+    note_look: "meta in text_quiet. Problems start with a 12 glyph in warn or danger. A note with a fix is a button of 24 with an underline on hover."
+    settings_glyph: {rest: text_quiet, hover: "row_hover square with text", pressed: row_pressed}
+  tooltip: {ground: raised, edge: edge, text: "meta in text", padding: [4, 8], radius: 6, max_width: 360, delay_ms: 500, place: "8 below the item, kept inside the window"}
+  tray:
+    icon: "type_mark, white on dark top bars, at 22 and 44 pixels. On macOS a template picture."
+    items: ["Open BloodType", separator, Settings, Quit]
+    clipboard_item: "Clipboard, after Open BloodType, only while a source is present"
+    drawn_by: "the desktop, not by BloodType"
+
+keyboard:
+  panel:
+    - {keys: "Up, Down", does: "Previous or next row. In the grid: previous or next line"}
+    - {keys: "Left, Right", does: "In the grid: previous or next emoji. Elsewhere they move the caret"}
+    - {keys: "Page Up, Page Down", does: "7 rows, or 6 grid lines"}
+    - {keys: "Ctrl+Home, Ctrl+End", does: "First row, or last loaded row"}
+    - {keys: "Down on an empty field", does: "Show running and recent"}
+    - {keys: Enter, does: "The action word. On a folder: browse it"}
+    - {keys: "Ctrl+Enter", does: "Show in folder. On a folder: open it in the file manager"}
+    - {keys: "Alt+Enter", does: "Copy path. In the grid, where Enter inserts: copy"}
+    - {keys: "Shift+F10", does: "Open the menu of the selected result. In the menu: Up, Down, Enter, and Escape"}
+    - {keys: Tab, does: "On a folder: browse it. In the grid: next skin tone. Elsewhere: complete the name in the field"}
+    - {keys: "Shift+Tab", does: "In folder mode: one folder up. In the grid: previous skin tone"}
+    - {keys: "Ctrl+Up, Ctrl+Down", does: "Scroll the preview"}
+    - {keys: Escape, does: "First press clears the text. With an empty field: close"}
+    - {keys: Backspace, does: "At the start of a mode: back to all results"}
+    - {keys: "Ctrl+Comma", does: "Open settings"}
+    - {keys: "Alt+Space", does: "Close, or open again"}
+  mac: "Cmd stands for Ctrl, and Option for Alt, in keys and in labels."
+  key_repeat: "Held arrows move at the system's rate. The preview waits for the rest."
+  hints:
+    File: ["Ctrl enter Show in folder", "Alt enter Copy path"]
+    Folder: ["Ctrl enter Open folder", "Alt enter Copy path"]
+    App: ["Ctrl enter Show in folder"]
+    Action: []
+    Emoji: ["Tab Skin tone", "Enter with the action word"]
+    draw: "enter is the enter glyph on a cap. Caps are raised with text in meta_strong. Words are meta in text_quiet. When the note needs the room, hints are left out from the left."
+  wrap: "The selection stops at both ends."
+
+settings:
+  window:
+    kind: "Standard window with the system's title bar, titled BloodType Settings"
+    size: [960, 680]
+    min: [960, 600]
+    fits: "Follows the interface size, with the same fitting rule as the panel"
+    theme: "Built-in Savant Dark or Savant Light, by the Theme setting. User colors never reach it"
+  layout:
+    rail: {width: 240, ground: rail, row: 36, inset: 4, top: 12, glyph_x: 12, text_x: 40, sections: [Appearance, Search, Index, Shortcut, About], glyphs: [sliders, search, folder, enter, text]}
+    canvas: {x: 240, ground: canvas, content_width: 672, margin: 24, when_wider: "the 672 column stays centered in the canvas"}
+    no_line: "Rail and canvas are told apart by tone."
+    title: {y: 24, type: title}
+    group: {gap_above: 24, title: strong, title_to_first_row: 8}
+    row: {height: 36, with_description: 52, label_y_in_52: 8, description_y_in_52: 28, line_below: "1 wide, border on canvas: #232426 dark, #e9e9e9 light", control_side: "right edge of the column"}
+    rail_item: {rest: "text label, text_quiet glyph", hover: "hover wash", selected: "row-selected wash and weight 500", focus: ring}
+    rail_note:
+      place: "At the bottom of the rail. The last line ends 12 above the window's lower edge, and more lines grow upward"
+      glyph: {what: "warn at 12 in the warn role, beside the first line", x: 14, why: "Its center is x 20, the center of the section glyphs"}
+      text: {type: meta, role: text_quiet, x: 40, width: 188, max_lines: 6}
+      states:
+        - {state: unsaved, words: copy.settings_window.unsaved, until: "the next save works"}
+        - {state: damaged, words: copy.notes.settings_damaged, until: "the panel closes for the first time"}
+      order: "One note at a time. Unsaved comes first"
+  controls:
+    focus_ring: "1.5 wide in focus, 2 outside the control, same radius plus 3.5. Drawn by BloodType on keyboard focus. Leave Blood's focus_for unset, or two rings appear."
+    disabled: "Label and glyph at opacity 0.45, no hover, and a tooltip that says why"
+    button: {height: 28, padding: 12, radius: 6, rest: "control ground, 1 edge in border, name type", hover: "over_srgb(ground, ink, 0.07)", pressed: "over_srgb(ground, ink, 0.12)", icon_button: "28 square, glyph 16"}
+    primary: {height: 32, padding: 16, radius: 6, rest: "accent fill, accent_contrast label", hover: accent-hover, pressed: "accent at 0.88 over canvas", limit: "One per page"}
+    destructive: "A quiet button with a danger label. The first press changes it to the confirm pair for 6 seconds."
+    segmented: {height: 28, inner: 24, inset: 2, radius: 6, inner_radius: 4, rest: "text_quiet", hover: text, selected: "selected wash on control ground, text at 500", keys: "Left and Right"}
+    switch: {size: [36, 20], target: [44, 28], "on": "accent track, 16 knob in accent_contrast at the right", "off": "no fill, 1.5 edge and 12 knob in text_quiet at the left", partly: "on, with a count beside it", keys: Space}
+    slider: {track: 240, track_height: 4, knob: 16, target_height: 28, filled: accent, empty: border-strong, value_box: [56, 28], keys: "Left and Right one step, Shift for five, Home and End for the ends", wheel: "none, so scrolling the page changes nothing"}
+    text_input: {height: 28, padding: 8, radius: 6, ground: control, edge: border-strong, focus: "edge becomes 1.5 in focus, no ring", invalid: "edge in danger and the reason below in meta", placeholder: "#b2b3b6 dark, #58595b light"}
+    tile: {height: 36, radius: 6, rest: control, hover: "hover wash", selected: "selected wash, weight 500, and the check glyph at the right"}
+    disclosure: "chevron_right at rest, chevron_down when open. The whole row is the target."
+    popover: {ground: popover, edge: border-strong, radius: 10, padding: 16, shadow: "both shadows of geometry.shadow, by the theme of the settings window", closes: "Escape, a press outside, or Tab past the last control"}
+
+  appearance:
+    header: {title: Appearance, right: "quiet button: Open panel"}
+    sample:
+      rect: [0, 64, 672, 196]
+      ground: "Left half #2b2f36, right half #d9dde3, radius 6. A dark and a light desktop side by side, so opacity can be judged"
+      content: "The real panel component without preview and footer, 640 wide, centered, 16 from the top: field with rep typed, 8 gap, then a panel of 100 with two rows, the second selected. Drawn by the same code as the launcher, with the live values"
+      pinned: "Sample and contrast strip stay at the top while the page scrolls, when the canvas is at least 600 high"
+      which_theme: "The theme that is being edited below"
+      real_panel: "Every change also reaches the real panel in the next frame. Open panel opens it. While the settings window is in front, the panel stays open and takes no keys."
+    contrast_strip: {rect: [0, 268, 672, 36], ground: control, radius: 6, glyph_x: 12, text_x: 36, button_right: 668, note: "Always present with one line, so nothing jumps"}
+    groups:
+      - title: Panel
+        rows:
+          - {label: Theme, description: "Auto follows the system. It is dark now.", control: "segmented 80 each", options: [Auto, Dark, Light], field: look.theme, default: Auto}
+          - {label: Interface size, description: "Everything in BloodType grows or shrinks together.", control: slider, range: [80, 160], step: 5, unit: "%", field: look.scale, default: 100, applies: "on release, so the slider does not move under the pointer"}
+          - {label: Opacity, description: "How solid the panel is. Text always stays solid.", control: slider, range: [70, 100], step: 1, shift_step: 5, unit: "%", field: look.opacity, default: 100}
+          - {label: Corner radius, control: slider, range: [0, 20], step: 1, field: look.radius, default: 12}
+      - title: Opening
+        control: "8 tiles, 4 across, 162 by 36, 8 apart in both directions"
+        order: ["None", Fade, Rise, Focus, Unfold, Settle, Sweep, Spring]
+        field: look.opening
+        default: Rise
+        below: "One line in meta that describes the selected one"
+        on_choose: "The sample plays it once"
+      - title: Colors
+        right: "segmented Dark and Light: which theme is edited. Starts on the theme in use"
+        grid: "2 columns of 328, 16 apart, 4 rows of 36"
+        order: [Panel, Text, Raised, Quiet text, Border, Accent, Selected row, Match mark]
+        fields: [background, text, raised, text_quiet, border, accent, selected, match_mark]
+        cell: {label: [0, 104], color_button: [104, 128], ratio_right: 296, reset: [304, 24]}
+        color_button: "28 high text input look: swatch 28 by 20 with radius 4 and an edge, then the hex value in code type. A press opens the color popover. Typing starts hex entry"
+        ratio: "For Text and Quiet text: the lowest ratio on the panel, such as 15.8 to 1. For Match mark and Accent: against the panel, floor 3. Empty for the others"
+        reset: "The reset glyph, only when the value differs from the theme. Its room is always kept"
+        footer: "quiet button: Reset colors"
+      - title: Gradient
+        rows:
+          - {label: Use a gradient, description: "Two colors, from one edge of the panel to the other.", control: switch, field: gradient, default: false}
+        editor:
+          when: "The switch is on. Otherwise the block is hidden and the group ends"
+          bar: "Two color wells of 36 at both ends and a bar of 584 by 36 between them, 8 apart. The bar has radius 6 and a 1 wide edge in border-strong, so an end in the color of the canvas stays visible. It shows the real gradient, always from left to right. A press on a well opens the color popover"
+          direction: "segmented 112 each: Top to bottom, Left to right"
+          swap: "quiet button with the swap glyph: Swap colors"
+          first_time: "The first color is the panel color. The second is the theme's background_to value"
+          live: "The sample and the real panel change while a color is dragged"
+      - title: Presets
+        grid: "Tiles of 162 by 64, 4 across, 8 apart"
+        tile: "A bar of 146 by 24 with radius 4 that shows fill, gradient, edge, and a 16 by 1.5 rule in the match color. Below it the name in meta_strong"
+        built_in: [Savant Dark, Savant Light]
+        saved: "Look.presets, at most 24. On hover and focus: a close glyph of 24 to delete, and F2 or a double click to rename"
+        choose: "Sets colors, opacity, and radius. The theme changes to the preset's base, unless Auto already shows that base"
+        save: "Text input of 240 and the button Save as preset. The same name replaces after a confirm pair"
+        empty: "One line in meta after the built-in tiles"
+      - title: none
+        rows: ["quiet button: Undo, with Ctrl+Z, for the last 20 changes since the window opened", "destructive button: Reset appearance, for every value on this page except saved presets"]
+    color_popover:
+      size: "280 wide, 16 padding, 248 inside. 360 high with the opacity bar and 336 without it"
+      place:
+        rule: "In the other column than the pressed button, near the lower edge of the window. The sample, the contrast strip, and the pressed button stay visible"
+        x_in_the_content_column: {left_column_color: 344, right_column_color: 0, first_gradient_color: 44, second_gradient_color: 348}
+        top_in_the_window: "312, when the window has room below for the popover and 8 more. That covers the whole Colors heading and not half of it"
+        shorter_window: "8 below the color button, or above it when there is no room"
+      parts:
+        - {part: field, rect: [0, 0, 248, 160], radius: 4, what: "Saturation from left to right, brightness from bottom to top, at the current hue", drawn: "one uploaded picture of 124 by 80, replaced when the hue changes, because layered gradients would blend in linear light and show wrong colors", knob: "ring of 14: 2 white with 1 black outside", keys: "Arrows 1 percent, Shift 10 percent"}
+        - {part: hue, rect: [0, 172, 248, 12], radius: 6, target_height: 24, what: "0 to 360 degrees", drawn: "one uploaded picture of 248 by 1", knob: "same ring", keys: "Left and Right 1 degree, Shift 10"}
+        - {part: opacity, rect: [0, 196, 248, 12], radius: 6, target_height: 24, shown_for: [Border, Selected row], panel_and_gradient: "Shows the Opacity setting, 70 to 100 percent, and changes it", not_for: [Text, Quiet text, Accent, Match mark, Raised], ground: "checkers of 6 in 2 grays"}
+        - {part: compare, rect: [0, 220, 56, 28], what: "Left half the earlier color, right half the new one. A press on the left half goes back"}
+        - {part: hex, rect: [64, 220, 104, 28], what: "Accepts 3, 6, or 8 digits, with or without the number sign. Applies while typing as soon as it is valid"}
+        - {part: ratio, rect: [176, 220, 72, 28], what: "The ratio in meta, right aligned, in warn with the warn glyph when it is too low"}
+        - {part: hex_reason, rect: [0, 252, 248, 16], what: "copy.appearance.hex_invalid in meta and danger, while the digits are not valid. Its room is always kept, so nothing moves"}
+        - {part: swatches, rect: [0, 272, 248, 56], what: "Two lines of 8 cells of 24, 8 apart. Saved colors, newest first, at most 16. The first free cell is a plus that saves the color. Delete removes the focused one"}
+      without_opacity: "The parts below move up by 24"
+      hue_and_saturation: "The task names a hue and saturation field plus a hue bar. Both together would set hue twice, so the field holds saturation and brightness and the bar holds hue. All three are covered"
+    contrast_guard:
+      floor: "4.5 to 1 for Text and Quiet text, 3 to 1 for Match mark and the edge of the accent cap"
+      measured_on: "The panel color, both gradient stops, the selected row, and Raised, at the chosen opacity, by opacity.measured_as. The lowest counts. A gradient never leaves the range between its two stops, so the stops are enough"
+      never_blocks: true
+      steps:
+        - {case: "A role the user did not choose", does: "It follows by itself. It moves to the nearest readable shade, toward white or black, whichever is closer. So one new panel color is enough for a whole look"}
+        - {case: "A color the user chose", does: "It is drawn as chosen. The strip says which text is hard to read, gives the ratio, and offers Use a readable shade. One press sets the nearest shade that passes, and Undo brings the old one back"}
+        - {case: "No shade can pass on both ends of a gradient", does: "The strip says so and offers Fix the second color, which moves it toward the first until one text color passes on both"}
+        - {case: "Only the opacity is to blame", does: "The strip offers the lowest opacity that passes"}
+      always_possible: "On any one solid color, black or white reaches at least 4.6 to 1"
+      saved_values: "The chosen color is stored, never the adjusted one"
+
+  search:
+    title: Search
+    groups:
+      - title: Results
+        rows:
+          - {label: Show a preview, description: "A picture or the first lines of the selected file.", control: switch, field: show_preview, default: true}
+          - {label: Learn from what you open, description: "Results you pick often move up. Stored on this computer only.", control: switch, field: learn, default: true}
+          - {label: Learned choices, description: "128 remembered.", control: "destructive button: Forget all", disabled_when: "There are none"}
+          - {label: Move the pointer to the opened window, control: switch, field: pointer_follows, default: true, shown: "macOS and Windows only"}
+      - title: Emoji
+        rows:
+          - {label: Skin tone, description: "Tab changes it in the emoji grid.", control: "6 cells of 36 with the raised hand, 4 apart", field: skin_tone, default: 0}
+          - {label: Recent emoji, description: "12 remembered.", control: "destructive button: Clear", disabled_when: "There are none"}
+      - title: Clipboard
+        shown: "Only while a clipboard source is present"
+        rows:
+          - {label: Clipboard history, description: "Type a semicolon to search it."}
+
+  index:
+    title: Index
+    order: [status strip, Cloud and network drives, Exclusion rules, Your own rules, "Ubuntu's index"]
+    status_strip: {look: "Same strip as the contrast strip, at y 64", states: "copy.index_status"}
+    drives:
+      from: "The drives that BloodType found, one row each. Copy in copy.index.drives_*"
+      row: {height: 36, name_x: 0, name_width: 192, folder_x: 200, folder_width: 292, state_right: 620, switch_right: 672}
+      state: "Off, Waiting, Reading names, the number of names, the number with a plus when the list was cut, or No answer in warn"
+      switch: "Cloud drives and synced folders start on, network drives start off. The choice is kept for each folder"
+      empty: "One line in meta, in the height of one row"
+    rules:
+      from: "domain/exclude.blood catalog(): groups, titles, globs, and reasons. The screen shows what catalog() returns and keeps no second list"
+      group_row: {height: 36, chevron: [0, 16], title_x: 24, examples_x: 200, examples: "The first three globs, then and 13 more, in meta", count_right: 620, count: "16 rules, or 14 of 16 on, or Off", switch_right: 672}
+      group_switch: "Turns the whole group on or off. The choices inside are kept"
+      open_group: {row: 28, glob_x: 24, glob: "code type", reason_x: 260, reason: "meta in text_quiet", switch_right: 672, note: "Rows are drawn as a virtual list. Several groups can be open"}
+      groups:
+        - {id: caches, title: Caches, default: true, examples: [.cache, GPUCache, .thumbnails]}
+        - {id: packages, title: Package folders, default: true, examples: [node_modules, .pnpm, .cargo]}
+        - {id: build_output, title: Build output, default: true, examples: [target, dist, .next]}
+        - {id: version_control, title: Version control, default: true, examples: [.git, .hg, .svn]}
+        - {id: scratch, title: Scratch and sync, default: true, examples: [.scratch, tmp, .stversions]}
+        - {id: app_data, title: Program data, default: true, examples: [snap, .var, .wine]}
+        - {id: cloud, title: Cloud drive leftovers, default: true, examples: [".git*", ".dropbox*", ".tmp.drive*"], only: "Inside cloud and network drives"}
+        - {id: trash, title: Trash and system folders, default: true, examples: [.Trash, $RECYCLE.BIN, .fseventsd]}
+        - {id: file_junk, title: Leftover files, default: true, examples: ["*~", .DS_Store, "*.part"]}
+        - {id: compiled_files, title: Compiled files, default: true, examples: ["*.o", "*.so", "*.pyc"]}
+        - {id: working_copies, title: Extra working copies, default: false, examples: [".*-wt", .worktrees]}
+        - {id: hidden, title: Hidden files and folders, default: false, examples: [".*"]}
+        - {id: disk_images, title: Disk images and models, default: false, examples: ["*.iso", "*.vmdk", "*.gguf"]}
+    own_rules:
+      input: {width: 584, type: code, placeholder: "*.log or Backups"}
+      button: {label: Add rule, width: 80, disabled_when: "Empty, not valid, or already in the list", key: Enter}
+      feedback_line: "Always 28 high, 4 below the input, so that Undo fits at its right end. The text is 16 high and centered in it. Shows the format help when the input is empty"
+      first_row: "10 below the feedback line, 16 below its text"
+      feedback: "120 ms after the last key: count the known names that the rule would newly leave out, in the background, and stop when the text changes. Show the count and one example. Over 200 ms: Counting"
+      row: {height: 28, glob_x: 0, glob: "code type, edited in place on a press or F2", count_right: 588, switch_right: 640, remove: [648, 24]}
+      removed: "The row goes at once. The feedback line offers Undo for 6 seconds"
+      empty: "One line in meta"
+    system_index:
+      shown: "Ubuntu. On macOS and Windows one line explains that the rules only filter what BloodType shows"
+      layout: "Two lines in meta, 12 gap, the button line of 32, 12 gap, and one line of 20 for progress or result. The heights stay the same in every state"
+      buttons: {primary: "Apply to Ubuntu's index", second: "Restore earlier settings", gap: 8, widths: [192, 184]}
+      changes: "A disclosure row, What Apply changes, opens three rows of 28 with the exact lists"
+      states:
+        - {state: idle, primary: enabled, second: "enabled when can_restore"}
+        - {state: counting, trigger: "The first press on Apply", line: "working glyph and the running count, at most 4 updates a second", primary: "Stop counting, as a quiet button", second: disabled}
+        - {state: counted, line: "How many files the index will hold", primary: Apply now, second: Cancel}
+        - {state: stopped, line: "Counting stopped, with the number so far", primary: "Apply to Ubuntu's index", second: "enabled when can_restore"}
+        - {state: applying, line: "working glyph", primary: disabled, second: disabled}
+        - {state: applied, line: "ok check. The status strip then follows the index", primary: "disabled until a rule changes", second: enabled}
+        - {state: changed, trigger: "A rule changed after the last apply", line: "warn glyph", primary: "Apply again", second: enabled}
+        - {state: failed, line: "danger glyph and the reason", primary: Try again, second: "enabled when can_restore"}
+        - {state: partly, trigger: "Reading back shows a difference", line: "warn glyph", primary: Try again, second: enabled}
+        - {state: restoring, line: "working glyph", primary: disabled, second: disabled}
+        - {state: restored, line: "ok check", primary: enabled, second: disabled}
+
+  shortcut:
+    title: Shortcut
+    groups:
+      - title: Open BloodType
+        rows:
+          - {label: Shortcut, control: "The keys as caps of 28 high, then the quiet button Change", field: shortcut, default: "Alt+Space"}
+          - {label: Start at login, description: "BloodType waits in the background and opens at once.", control: switch, field: start_at_login, default: false}
+        recording: "The caps give way to an input of 200 that says Press the new keys. Escape goes back. Keys show as they are held. A set without Ctrl, Alt, or Super is refused with a reason"
+        state_line:
+          look: "meta in text_quiet. A problem starts with the warn glyph at 12, and its text then starts at x 18"
+          measured_from: "The top of the Shortcut row. Change stands at y 4 and is 28 high"
+          order: "A set of keys that was refused, then a move that failed, then a taken shortcut, then ShortcutState"
+          plain: {text_y: 38, line_y: 59}
+          with_button: {when: "Alt+Space is taken", button: "quiet button: Use it for BloodType, right edge at 672", button_y: 44, text_y: 50, line_y: 79, why: "Text and button share one center, and 12 between the two buttons leaves room for a focus ring"}
+          move_failed: "copy.shortcut.move_failed takes the place of the text. While Alt+Space is still taken, the button stays for another try"
+      - title: Keys in the panel
+        table: "2 columns of 328, 16 apart, rows of 28: caps at the left, what they do at x 176"
+        rows: "The entries of keyboard.panel, in that order, with the words of copy.keys"
+  about:
+    title: About
+    layout: "Mark of 32 drawn from type_mark with the caret and the rule in match_mark, name in title, version in meta. Then rows of 36"
+    rows:
+      - {label: Settings file, value: "path with ~", control: "quiet button: Show in folder"}
+      - {label: Learned choices, value: "path with ~", control: "quiet button: Show in folder"}
+      - {label: Licenses, value: "Unicode data and the libraries in BloodType", control: "quiet button: Show licenses"}
+
+motion:
+  clock: "motion.curve_window from the time of opening. v.spring starts at its target on the first frame, so it cannot play an opening."
+  curves:
+    theme: "bezier(0.22, 1, 0.36, 1), the token ease"
+    leave: "bezier(0.70, 0, 0.84, 0), motion.Ease.exit()"
+    over: "motion.Ease.BackOut, 5.7 percent past the end"
+  anchor: "Scale is taken around the center of the field, x 400 and y 28, for the field and the panel together."
+  never_waits: "Typing works from the first frame. A key pressed during an opening goes into the field, and the animation runs to its end."
+  openings:
+    - {name: "None", total_ms: 0, changes: "Everything is there in the first frame"}
+    - {name: Fade, total_ms: 110, changes: "Field and panel: opacity 0 to 1, 110 ms, theme"}
+    - {name: Rise, total_ms: 220, default: true, changes: "Field: y +8 to 0 in 190 ms, opacity 0 to 1 in 110 ms, theme. Panel: y +12 to 0 in 190 ms, opacity 0 to 1 in 110 ms, theme, 30 ms later"}
+    - {name: Focus, total_ms: 190, changes: "Field and panel together: scale 1.03 to 1 in 190 ms, opacity 0 to 1 in 110 ms, theme"}
+    - {name: Unfold, total_ms: 340, changes: "Field: opacity 0 to 1 in 110 ms, theme. Panel: from 60 ms on, height 56 to full in 280 ms, theme, content clipped and standing still, opacity 0 to 1 in 110 ms"}
+    - {name: Settle, total_ms: 340, changes: "Field and panel together: y -16 to 0 in 340 ms, opacity 0 to 1 in 110 ms, theme"}
+    - {name: Sweep, total_ms: 300, changes: "Field: width 160 to full around the center line in 240 ms, theme, content clipped and standing still, opacity 0 to 1 in 60 ms. Panel: from 190 ms on, opacity 0 to 1 in 110 ms, theme"}
+    - {name: Spring, total_ms: 340, changes: "Field and panel together: scale 0.94 to 1 in 340 ms with over, opacity 0 to 1 in 110 ms, theme"}
+  closing: {total_ms: 110, changes: "Field and panel: opacity 1 to 0, y 0 to +4, 110 ms, leave. Then the window hides", on_open: "The action is sent in the first frame, not after the fade", with_opening_none: "0 ms"}
+  selection: {one_step: "The fill moves to the next row in 110 ms, theme. Text, icon, and action word change in the first frame", fast: "Steps less than 120 ms apart, page keys, and clicks: the fill jumps", grid: "jumps"}
+  scrolling: {keys: "The list moves with the fill, 110 ms, or jumps when fast", wheel: "Blood's own scrolling, unchanged"}
+  panel_height: "190 ms, theme. See geometry.growth"
+  preview: "110 ms opacity when content arrives late, none from the cache"
+  settings: {switch_knob: "110 ms, theme", popover: "opacity 110 ms", tile_and_hover: "none", section_change: "none"}
+  loops: ["working glyph: one turn in 1,200 ms, linear", "loading glyph: opacity 1 to 0.5 and back in 900 ms"]
+  reduced_motion:
+    source: "Signal.MotionReduced, and the system setting on macOS and Windows"
+    rule: "Every opening except None becomes Fade. Closing is opacity only. Fill, list, height, and knob jump. The working glyph stands still, and Loading or Counting is written beside it. The loading glyph does not pulse."
+    settings_note: "The Opening group says that the system asks for less motion. The choice is kept."
+
+copy:
+  rules: "American English. Short sentences. No exclamation marks. No dashes as punctuation. A list of three or more has a comma before and. Braces mark a value. A reason is a sentence with a capital letter and one period. On macOS and Windows, Ubuntu's index becomes Spotlight or Windows Search."
+  field:
+    placeholder: "Search apps, files, and emoji"
+    placeholder_emoji: "Search emoji"
+    placeholder_folder: "Type a folder path"
+    placeholder_clipboard: "Search the clipboard"
+    hint_emoji: "Emoji"
+    hint_folders: "Folders"
+    hint_clipboard: "Clipboard"
+    clear_tooltip: "Clear"
+  rows: {running: "Running", app: "App", emoji: "Emoji", type: "BloodType", loading_more: "Loading more", more_failed: "Could not load more.", again: "Try again"}
+  action_words: {Open: "Open", Browse: "Browse", Switch: "Switch", Insert: "Insert", Copy: "Copy", Run: "Run"}
+  hints: {reveal: "Show in folder", copy_path: "Copy path", copied: "Path copied", folder: "Open folder", tone: "Skin tone"}
+  menu:
+    file: [["Open", "Show in folder"], {heading: "Open with", items: "at most 4 other apps"}, ["Open in terminal", "Copy path", "Copy name"], ["Hide from results", "Move to Trash"]]
+    folder: [["Browse", "Open folder", "Show in folder"], {heading: "Open with", items: "at most 4 other apps"}, ["Open in terminal", "Copy path", "Copy name"], ["Hide from results", "Move to Trash"]]
+    app: [["Open or Switch"], {items: "at most 5 actions that the app names, such as New Window"}, ["Show in folder", "Copy name"]]
+    emoji: [["Insert or Copy"], ["Copy name"]]
+    trash_again: "Press again to move"
+    said: {name: "Name copied", hidden: "Hidden. See Settings, Index", trashed: "Moved to Trash"}
+  own_actions:
+    - {name: "Open settings", does: "Opens the settings window."}
+    - {name: "Set up file search", does: "Opens the Index settings."}
+    - {name: "Use the dark theme", does: "Changes the theme to Dark."}
+    - {name: "Use the light theme", does: "Changes the theme to Light."}
+    - {name: "Follow the system theme", does: "Changes the theme to Auto."}
+    - {name: "Reset colors", does: "Brings back the colors of the theme."}
+    - {name: "Quit BloodType", does: "Stops BloodType until you start it again."}
+  messages:
+    no_results: {title: "Nothing matches", line: "Check the spelling, or look at your exclusion rules.", button: "Open Index settings"}
+    no_emoji: {title: "No emoji matches", line: "Try another word, such as happy or food."}
+    empty_folder: {title: "This folder is empty", line: "Shift+Tab goes one folder up."}
+    no_folder: {title: "There is no such folder", line: "Check the path."}
+    locked_folder: {title: "This folder cannot be read", line: "Your account has no access to it."}
+    search_failed: {title: "The search failed", line: "{reason}", button: "Try again"}
+    clipboard_empty: {title: "Nothing copied yet", line: "What you copy appears here."}
+    not_opened: {title: "Nothing was opened", line: "Could not open {name}. {reason}", glyph: warn, shown: "only when the empty field has nothing to list. Otherwise the footer says it"}
+  notes:
+    index_working: "The index is updating. {files} files so far."
+    index_empty: "File search is not set up."
+    index_off: "File search is off in Ubuntu."
+    index_missing: "Ubuntu's file index is not installed."
+    index_fix: "Set up"
+    names_cap: "Only the newest 250,000 files are searched."
+    open_failed: "Could not open {name}. {reason}"
+    reveal_failed: "Could not show {name}. {reason}"
+    copy_failed: "Could not copy. {reason}"
+    settings_damaged: "Your settings were damaged. BloodType uses its defaults."
+    settings_newer: "Your settings come from a newer BloodType."
+  preview:
+    still_loading: "Still loading"
+    none: "There is no preview for this kind of file."
+    failed: "This file could not be shown. {reason}"
+    too_large: "This file is too large to preview. The limit is 64 MB."
+    no_access: "Your account cannot read this file."
+    cut: "First 256 KB"
+    more_items: "And {count} more"
+    items: "{count} items"
+    one_item: "1 item"
+    changed: "Changed {date}"
+    changed_today: "Changed today"
+    changed_yesterday: "Changed yesterday"
+    kinds: ["PDF document", "Picture", "Video", "Sound", "Text", "Source code", "Markdown", "Document", "Spreadsheet", "Slides", "Archive", "Folder", "App", "File"]
+    fact_labels: ["Kind", "Size", "Changed", "Folder", "Dimensions", "Version"]
+  emoji:
+    recent: "Recent"
+    groups: ["Smileys and emotion", "People and body", "Animals and nature", "Food and drink", "Travel and places", "Activities", "Objects", "Symbols", "Flags"]
+    tones: ["Default", "Light", "Medium light", "Medium", "Medium dark", "Dark"]
+  tray: {open: "Open BloodType", clipboard: "Clipboard", settings: "Settings", quit: "Quit"}
+  settings_window: {title: "BloodType Settings", sections: ["Appearance", "Search", "Index", "Shortcut", "About"], unsaved: "Your settings could not be saved. {reason}"}
+  confirm: {yes_reset: "Reset", yes_forget: "Forget", yes_clear: "Clear", yes_delete: "Delete", yes_replace: "Replace", "no": "Keep"}
+  appearance:
+    open_panel: "Open panel"
+    theme_now: {dark: "Auto follows the system. It is dark now.", light: "Auto follows the system. It is light now.", unknown: "The system gives no preference, so Auto is dark.", fixed: "BloodType keeps this theme."}
+    size: "Everything in BloodType grows or shrinks together."
+    size_limited: "This display has room for {percent}%."
+    opacity: "How solid the panel is. Text always stays solid."
+    opacity_ubuntu: "Ubuntu shows the desktop sharply through the panel. It cannot blur it."
+    openings:
+      "None": "Opens at once."
+      Fade: "Fades in."
+      Rise: "Moves up a little and fades in."
+      Focus: "Shrinks into place, like a lens that finds its focus."
+      Unfold: "The field appears, and the results roll down."
+      Settle: "Comes down from above and comes to rest."
+      Sweep: "The field opens from the middle to both sides."
+      Spring: "Grows a little too far and springs back."
+    opening_reduced: "Your system asks for less motion, so BloodType only fades."
+    color_names: ["Panel", "Text", "Raised", "Quiet text", "Border", "Accent", "Selected row", "Match mark"]
+    color_help:
+      Panel: "The field and the results."
+      Text: "What you type, and the names."
+      Raised: "The preview and the key caps."
+      Quiet text: "Paths, facts, and hints."
+      Border: "The edge and the lines."
+      Accent: "The filled key cap."
+      Selected row: "The highlight."
+      Match mark: "The caret and the line under matched letters."
+    reset_one: "Reset to the theme"
+    reset_colors: "Reset colors"
+    gradient: "Use a gradient"
+    gradient_help: "Two colors, from one edge of the panel to the other."
+    directions: ["Top to bottom", "Left to right"]
+    swap: "Swap colors"
+    first_color: "First color"
+    second_color: "Second color"
+    preset_name: "Preset name"
+    preset_save: "Save as preset"
+    preset_empty: "Save your look to use it again."
+    preset_full: "24 presets are saved. Delete one to add another."
+    preset_replace: "There is a preset with this name."
+    undo: "Undo"
+    reset_all: "Reset appearance"
+    hex_invalid: "Use 3, 6, or 8 digits from 0 to 9 and a to f."
+    save_swatch: "Save this color"
+    ratio: "{ratio} to 1"
+  contrast:
+    good: "All text is easy to read. The lowest contrast is {ratio} to 1."
+    followed: "The other colors followed your panel color, so text stays readable."
+    one_weak: "{name} is hard to read at {ratio} to 1. Good text has 4.5 or more."
+    several_weak: "{count} colors are hard to read. The lowest is {name} at {ratio} to 1."
+    fix: "Use a readable shade"
+    fix_all: "Fix all"
+    ends: "No text color is readable on both ends of this gradient."
+    fix_end: "Fix the second color"
+    thin: "The desktop shows through and makes {name} hard to read."
+    fix_thin: "Use {percent}% opacity"
+  search:
+    preview: ["Show a preview", "A picture or the first lines of the selected file."]
+    learn: ["Learn from what you open", "Results you pick often move up. Stored on this computer only."]
+    learned: ["Learned choices", "{count} remembered.", "Nothing remembered yet.", "Forget all"]
+    pointer: "Move the pointer to the opened window"
+    tone: ["Skin tone", "Tab changes it in the emoji grid."]
+    recents: ["Recent emoji", "{count} remembered.", "Nothing remembered yet.", "Clear"]
+    clipboard: ["Clipboard history", "Type a semicolon to search it."]
+  index_status:
+    ready: "Ubuntu's index holds {files} files."
+    working: "Ubuntu is reading your files. {files} files so far."
+    empty: "Ubuntu's index holds none of your files."
+    empty_git: "Your home folder holds a .git folder, so Ubuntu skips all of it."
+    "off": "Ubuntu's file index is turned off."
+    missing: "Ubuntu's file index is not installed. Install the package localsearch."
+    failed: "The index does not answer. {reason}"
+  index:
+    drives_title: "Cloud and network drives"
+    drives_help: "BloodType reads names, sizes, and dates from these drives. It downloads no file to do that."
+    drives_none: "No cloud or network drive is connected."
+    drives_failed: "BloodType cannot look for drives. {reason}"
+    drives_too_large: "BloodType shows files up to 8 MB from this drive, so it does not download large ones."
+    rules_title: "Exclusion rules"
+    rules_help: "BloodType leaves out every file and folder that matches a rule. Turn off what you want to find."
+    and_more: "and {count} more"
+    count_all: "{count} rules"
+    count_some: "{on} of {count} on"
+    count_one: "1 rule"
+    "off": "Off"
+    own_title: "Your own rules"
+    own_help: "A name matches at any depth. * is any part of a name, ** is any folders, and a leading ! keeps a match."
+    own_empty: "You have no rules of your own yet."
+    add: "Add rule"
+    counting: "Counting"
+    match: "Leaves out {count} more files. For example: {path}"
+    match_one: "Leaves out 1 more file: {path}"
+    match_none: "No known file matches. The rule still counts for new files."
+    match_keep: "Keeps {count} files that another rule leaves out."
+    match_covered: "Another rule already leaves these files out."
+    duplicate: "This rule is already in the list."
+    invalid: "{reason}."
+    removed: "Removed {glob}."
+    undo: "Undo"
+    remove: "Remove"
+    system_title: "Ubuntu's index"
+    system_help_1: "Ubuntu skips every folder that holds a .git folder, with everything in it."
+    system_help_2: "Apply tells Ubuntu to index your whole home folder, except what these rules leave out."
+    apply: "Apply to Ubuntu's index"
+    apply_again: "Apply again"
+    restore: "Restore earlier settings"
+    counting_files: "Counting your files. {files} so far."
+    stop: "Stop counting"
+    counted: "Ubuntu will index {kept} of {files} files. This can take a while, and you can keep working."
+    counted_partly: "Ubuntu will index at least {kept} files. Counting stopped after {files}."
+    apply_now: "Apply now"
+    cancel: "Cancel"
+    stopped: "Counting stopped at {files} files. Nothing was changed."
+    applying: "Changing Ubuntu's settings."
+    applied: "Done. Ubuntu is reading your files now."
+    changed: "Your rules changed. Ubuntu still uses the earlier ones."
+    failed: "Ubuntu's settings were not changed. {reason}"
+    partly: "Only some settings were changed. Restore brings all of them back."
+    try_again: "Try again"
+    restoring: "Bringing your earlier settings back."
+    restored: "Your earlier settings are back."
+    restore_off: "There is nothing to restore yet."
+    what_changes: "What Apply changes"
+    change_folders: ["Folders to index", "Your whole home folder"]
+    change_git: ["Folders that hold .git", "No longer skipped. The .git folder itself still is"]
+    change_skip: ["Names to skip", "{count} names from your rules are added"]
+    elsewhere: "{system} keeps its own list. These rules filter what BloodType shows."
+  shortcut:
+    label: "Shortcut"
+    change: "Change"
+    recording: "Press the new keys"
+    need_modifier: "Add Ctrl, Alt, or Super."
+    active: "BloodType opens with these keys."
+    waiting: "Ubuntu asks you to allow this shortcut. Look for its window."
+    refused: "Ubuntu did not allow the shortcut. Press Change to ask again."
+    taken: "Another app or Ubuntu itself uses these keys. Choose others."
+    taken_alt_space: "Ubuntu uses Alt+Space for the window menu. BloodType can take it over."
+    take_over: "Use it for BloodType"
+    move_failed: "The shortcut could not be moved. {reason}"
+    unsupported: "This desktop gives apps no shortcut. Add one in its keyboard settings that runs: blood-type toggle"
+    login: ["Start at login", "BloodType waits in the background and opens at once."]
+    login_failed: "Start at login could not be changed. {reason}"
+    keys_title: "Keys in the panel"
+  keys:
+    - ["Up, Down", "Move through the results"]
+    - ["Page Up, Page Down", "Move by a page"]
+    - ["Ctrl+Home, Ctrl+End", "First or last result"]
+    - ["Enter", "Open, or browse a folder"]
+    - ["Ctrl+Enter", "Show in folder, or open a folder"]
+    - ["Alt+Enter", "Copy path"]
+    - ["Shift+F10", "Menu of the result"]
+    - ["Tab", "Browse, or complete"]
+    - ["Shift+Tab", "One folder up"]
+    - ["Ctrl+Up, Ctrl+Down", "Scroll the preview"]
+    - ["Escape", "Clear, then close"]
+    - ["Ctrl+Comma", "Settings"]
+    - [":", "Emoji"]
+    - ["/ or ~", "Folders"]
+  about:
+    version: "Version {version}"
+    privacy: "Nothing leaves this computer."
+    ubuntu: "Checked on Ubuntu 26.04 with GNOME."
+    untested: "Built for this system, but not yet run on it."
+    settings_file: "Settings file"
+    choices_file: "Learned choices"
+    licenses: ["Licenses", "Unicode data and the libraries in BloodType", "Show licenses"]
+    show: "Show in folder"
+
+accessibility:
+  method: "WCAG 2 relative luminance on 8 bit sRGB, computed by script from the token values. Washes are mixed in sRGB. APCA Lc is given for the dark theme as an extra check."
+  dark:
+    grounds: {panel: "#17191c", panel_hover: "#27292c", panel_selected: "#313336", panel_pressed: "#3a3c3f", raised: "#1e2024", raised_hover: "#2e3033", raised_selected: "#37393d", canvas: "#121316", canvas_hover: "#232426", rail: "#0d0e10", rail_hover: "#1e1f21", rail_selected: "#28292b"}
+    text: {panel: 15.75, panel_hover: 13.05, panel_selected: 11.33, panel_pressed: 9.90, raised: 14.59, raised_hover: 11.84, raised_selected: 10.35, canvas: 16.62, canvas_hover: 13.89, rail: 17.27, rail_hover: 14.75, rail_selected: 13.02}
+    text_quiet: {panel: 12.35, panel_hover: 10.23, panel_selected: 8.88, panel_pressed: 7.76, raised: 11.44, raised_hover: 9.28, raised_selected: 8.11, canvas: 13.03, canvas_hover: 10.89, rail: 13.54, rail_hover: 11.57, rail_selected: 10.21}
+    placeholder: {panel: 8.21, raised_input: 7.78}
+    match_mark: {panel: 12.55, panel_hover: 10.39, panel_selected: 9.03, panel_pressed: 7.88, raised: 11.63}
+    focus: {canvas: 4.83, rail: 5.02, panel: 4.58, raised: 4.24, accent: 3.44}
+    ok: {panel: 12.46, raised: 11.54, canvas: 13.14}
+    warn: {panel: 12.41, raised: 11.49, canvas: 13.08}
+    danger: {panel: 12.48, raised: 11.56, canvas: 13.16}
+    accent_contrast: {accent: 16.62, accent_hover: 18.58}
+    code_on_raised: {Plain: 14.59, Keyword: 7.17, Text: 8.75, Number: 7.33, Comment: 11.44, Name: 7.15, BloodType: 7.83, Mark: 12.02}
+    apca: {text_on_panel: 98, text_quiet_on_panel: 82, text_quiet_on_selected: 77, placeholder_on_panel: 59, code_lowest: 55}
+  light:
+    grounds: {panel: "#ffffff", panel_hover: "#eeeeef", panel_selected: "#e3e3e4", panel_pressed: "#dadada", raised: "#f0f0f2", raised_hover: "#e0e0e2", raised_selected: "#d6d6d8", canvas: "#fcfcfc", canvas_hover: "#ebecec", rail: "#f3f3f4", rail_hover: "#e3e3e4", rail_selected: "#d9d9da"}
+    text: {panel: 17.77, panel_hover: 15.32, panel_selected: 13.85, panel_pressed: 12.71, raised: 15.61, raised_hover: 13.48, raised_selected: 12.24, canvas: 17.32, canvas_hover: 15.01, rail: 16.02, rail_hover: 13.85, rail_selected: 12.60}
+    text_quiet: {panel: 6.20, panel_hover: 5.34, panel_selected: 4.83, panel_pressed: 4.43, raised: 5.44, raised_hover: 4.70, raised_selected: 4.27, canvas: 6.04, canvas_hover: 5.23, rail: 5.59, rail_hover: 4.83, rail_selected: 4.39}
+    not_allowed: "text_quiet on panel_pressed, raised_selected, and rail_selected, where it is under 4.5. Use text there. The states above already do"
+    placeholder: {panel: 6.57, raised_input: 6.16}
+    match_mark: {panel: 6.48, panel_hover: 5.59, panel_selected: 5.05, panel_pressed: 4.63, raised: 5.69}
+    focus: {canvas: 4.42, rail: 4.09, panel: 4.54, raised: 3.99, accent: 3.92}
+    ok: {panel: 6.13, raised: 5.39, canvas: 5.97}
+    warn: {panel: 6.30, raised: 5.53, canvas: 6.14}
+    danger: {panel: 6.45, raised: 5.67, canvas: 6.29}
+    accent_contrast: {accent: 17.77, accent_hover: 13.79}
+    code_on_raised: {Plain: 15.61, Keyword: 5.74, Text: 5.39, Number: 4.67, Comment: 5.44, Name: 5.69, BloodType: 4.55, Mark: 7.09}
+  translucent_worst_case:
+    before_lift:
+      dark: {"100": {text: 15.75, text_quiet: 12.35, placeholder: 8.21, match_mark: 12.55}, "85": {text: 9.79, text_quiet: 7.67, placeholder: 5.10, match_mark: 7.80}, "70": {text: 5.63, text_quiet: 4.41, placeholder: 2.93, match_mark: 4.49}}
+      light: {"100": {text: 17.77, text_quiet: 6.20, placeholder: 6.56, match_mark: 6.48}, "85": {text: 12.56, text_quiet: 4.38, placeholder: 4.64, match_mark: 4.58}, "70": {text: 8.43, text_quiet: 2.94, placeholder: 3.11, match_mark: 3.07}}
+    after_lift: "Every text role is at 4.5 or better at 70 percent in both themes. Values in opacity.ink_lift."
+    worst_ground: {dark: "white window on GNOME, panel looks like #5e6063", light: "black window, normal mixing, panel looks like #b2b2b2"}
+  selection_not_by_color_alone: "The selected row also has the action word and the filled key cap."
+  state_not_by_color_alone: "Every problem has a glyph and a sentence. A switch shows its state by place and shape."
+  targets: {smallest: "24 by 24", rows: 44, cells: 48, footer_and_field_buttons: 28, settings_rows: 28, slider_knob: "16 seen, 28 to hit"}
+  focus:
+    panel: "The field keeps the focus. Every button in the panel also has a key"
+    settings_order: "Rail, header button, then the page from top to bottom and left to right. The popover keeps the focus inside while it is open and gives it back"
+    settings_keys: "Ctrl+1 to Ctrl+5 choose a section, Ctrl+W and Escape close the window"
+  screen_reader:
+    ubuntu: "None in Blood 0.0.26. Said openly in the documentation"
+    names:
+      field: "Search"
+      list: "Results, {count}"
+      row: "{name}, {kind}, {second line}, {position} of {count}. Running, when it runs"
+      row_action: "{action word}"
+      grid_cell: "{emoji name}"
+      preview: "Preview of {name}. {facts line}"
+      settings_button: "Settings"
+      clear_button: "Clear"
+      color_button: "{role}, {hex}, contrast {ratio} to 1"
+      color_field: "Saturation {percent}, brightness {percent}"
+      hue_bar: "Hue, {degrees} degrees"
+      opacity_bar: "Opacity, {percent} percent"
+      swatch: "Saved color {hex}"
+      slider: "{label}, {value}"
+      switch: "{label}, on or off"
+      group_row: "{title}, {count}, open or closed"
+      remove_rule: "Remove {glob}"
+      preset: "{name}, preset"
+    announced_politely: ["result count, 300 ms after the last key", "Nothing matches", "Path copied", "contrast strip changes", "count and result of Apply"]
+    not_announced: ["loading of a preview", "opening animation"]
+  text_size: "Interface size up to 160 percent makes the smallest text 19.2"
+
+requests_to_engineering:
+  - {id: C1, where: "contract.blood Look", need: "swatches: Vec<str>, at most 16", why: "Saved colors have no place to live"}
+  - {id: C2, where: "S6 settings range", need: "Opacity 0.70 to 1.0 instead of 0.6 to 1.0. A stored value below is raised", why: "At 0.6 no text color is readable on the dark panel over a white window on GNOME"}
+  - {id: C3, where: "S6 theme.blood contrast", need: "Measure with both mixing models in opacity.measured_as, and check the rounded color", why: "GNOME shows a dark panel brighter than normal mixing does"}
+  - {id: C4, where: "S1 query.blood", need: "Clip mode prefix is a semicolon, only while clips is true", why: "It keeps the place for the clipboard mode"}
+  - {id: C5, where: "S8 engine", need: "Count for one new glob over the names in memory, able to stop", why: "Instant feedback in own_rules"}
+  - {id: C6, where: "S2 or S8", need: "Turn off GNOME's window menu key when the user presses Use it for BloodType, and give it back when the shortcut changes or BloodType is removed", why: "Alt+Space is taken by org.gnome.desktop.wm.keybindings activate-window-menu"}
+  - {id: C7, where: "S8 scene command", need: "The scene names below", why: "Review evidence"}
+
+acceptance:
+  how: "blood-type scene NAME OUT.png with made-up data. Both themes each, at scale 2, unless a line says otherwise. The desktop behind a translucent panel is painted white, then black."
+  scenes:
+    - {name: field-empty, shows: "Caret 24 high and not 56. Placeholder clearly quieter than typed text. Two mode hints whose right edge is x 782. No clipboard hint"}
+    - {name: field-only, shows: "Only the field"}
+    - {name: field-hover, shows: "The grip at the left end of the bar"}
+    - {name: recent, shows: "Running and recent under an empty field"}
+    - {name: above, shows: "The results above the bar, 8 apart, footer nearest to the bar"}
+    - {name: menu-file, shows: "The menu of a file over the list, second item chosen, two other apps under Open with"}
+    - {name: menu-folder, shows: "The menu of a folder, Move to Trash after the first press"}
+    - {name: menu-app, shows: "The menu of an app with two of its own actions"}
+    - {name: results, shows: "8 rows, row 2 selected, solid highlight with radius 6 inside the 12 panel, action word Open, filled cap, caret rules below the descenders, one running app, and the divider on x 400"}
+    - {name: results-long, shows: "Names of 80 letters cut in the middle, paths cut at the start, nothing under the tail, and the same cut on the selected row"}
+    - {name: results-scrolled, shows: "Hairline at the top, thumb inside the inset, and the loading row"}
+    - {name: results-no-preview, shows: "640 wide panel with 3 rows, footer directly below"}
+    - {name: no-results, shows: "Message block centered on x 400, panel still 400 high"}
+    - {name: index-problem, shows: "Footer note with warn glyph and Set up, apps still listed"}
+    - {name: open-failed, shows: "Failure note as a whole sentence, not cut, panel still open"}
+    - {name: settings-note, shows: "Footer note with the warn glyph: the settings were damaged"}
+    - {name: row-states, shows: "Rest, hover, selected, pressed, and running side by side"}
+    - {name: preview-picture, shows: "Wide, tall, and small picture. The small one is not enlarged"}
+    - {name: preview-pdf, shows: "Page 260 high with a visible edge in the light theme"}
+    - {name: preview-code, shows: "All eight code colors, and the last line cut by the box"}
+    - {name: preview-markdown, shows: "Headings, list, quote, and code"}
+    - {name: preview-folder, shows: "Ten rows and And 32 more"}
+    - {name: preview-app, shows: "Icon, name, summary, version, and source"}
+    - {name: preview-facts, shows: "Sentence, labels and values on both sides of the box's center"}
+    - {name: preview-loading, shows: "Glyph, with facts and path in the same place as in preview-pdf"}
+    - {name: preview-failed, shows: "Reason and facts. Also the too large case"}
+    - {name: emoji, shows: "Color emoji, recents, one heading, 8 columns, six tones, and the action word in the footer"}
+    - {name: emoji-search, shows: "Flat grid, and the caret rule in the name below the picture"}
+    - {name: opacity-70, shows: "Panel at 70 percent on white and on black. Every text at 4.5 or better, measured on the picture. Selected row and preview box solid"}
+    - {name: user-gradient, shows: "One gradient across field and panel without a jump at the gap, down and across"}
+    - {name: user-panel-color, shows: "Only the panel color changed to a middle blue. All other text followed and is readable"}
+    - {name: radius-0-and-20, shows: "Inner and outer corners share one center at both ends"}
+    - {name: size-80-and-160, shows: "Everything scales, icons stay sharp, nothing is cut"}
+    - {name: settings-appearance, shows: "Sample on both desktops, contrast strip, all groups, columns aligned"}
+    - {name: settings-color-popover, shows: "All parts, for Border with opacity. Sample, contrast strip, and the pressed button stay visible"}
+    - {name: settings-color-popover-text, shows: "Text without opacity, in the left column, with digits that are not valid and the reason below them"}
+    - {name: settings-contrast-weak, shows: "Warning, ratio, and button. Also the gradient case"}
+    - {name: settings-search, shows: "Switches on and off, disabled button"}
+    - {name: settings-index, shows: "Status, four drives in different states, groups closed, one open, one partly on, and one off"}
+    - {name: settings-index-own, shows: "Valid glob with count, invalid glob, and duplicate"}
+    - {name: settings-index-apply, shows: "Counting, counted, applied, and failed, with buttons in the same place"}
+    - {name: settings-shortcut, shows: "Active, recording, and refused"}
+    - {name: settings-shortcut-taken, shows: "Use it for BloodType with the focus ring, which touches neither Change nor the line below"}
+    - {name: settings-shortcut-key-failed, shows: "The reason in the same place, and the button still there"}
+    - {name: settings-unsaved, shows: "Note at the bottom of the rail, on two lines"}
+    - {name: settings-damaged, shows: "Same place and look as settings-unsaved"}
+    - {name: settings-about, shows: "The mark, the version, and the paths"}
+    - {name: settings-focus, shows: "The ring on a button, switch, slider, tile, and text input. One ring, not two"}
+    - {name: opening-strip, shows: "Each opening at 0, 25, 50, 75, and 100 percent. One theme is enough"}
+  on_the_desktop:
+    - "Private GNOME session, 1600 by 900: the panel over a light and a dark window, no title bar, no visible box around the shadow, field top at 20 percent"
+    - "Tray icon and its menu"
+    - "Reduced motion on: a recording of open, move, and close shows only opacity"
+  measured:
+    - "Read the pixel at the panel edge: #37393c dark, #d9d9d9 light. #5d5d5e means the alpha went through Blood's linear blending"
+    - "Read the selected fill: #313336 dark, #e3e3e4 light"
+    - "Compare the frames of results and preview-loading: outside the preview box they are the same"
+  judged_by_eye:
+    - "Do names, paths, and facts read as three levels in the dark theme"
+    - "Is the caret rule the first thing that explains a row"
+    - "Does it look calm on a busy wallpaper"
+
+unverified:
+  - "The pictures of blood-type scene were checked in both themes. Live motion, tab order, and wheel scrolling in the running app were not."
+  - "The color popover of the two gradient colors. No scene shows it."
+  - "That Blood picks the medium and semibold weights from the variable Ubuntu Sans file."
+  - "Look on macOS and Windows, with and without blur."
+  - "The GNOME mixing model comes from reading Blood's shader and swapchain code. The opacity-70 scene on the real desktop confirms it."

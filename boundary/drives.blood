@@ -1,0 +1,42 @@
+namespace blood_type
+
+fn drives_trouble(what: str, kind: std.sys.IoKind) -> Trouble {
+    match kind {
+        .NotFound | .NotDir => .Missing { what: what.clone() }
+        .Denied | .NotPermitted => .Refused { why: "no permission to read $what" }
+        _ => .Broken { why: "$what cannot be read" }
+    }
+}
+
+fn folder_has_entries(path: str) -> bool needs { std.sys.Fs } {
+    let listed = try std.sys.Fs.list(path)
+    match listed {
+        .Ok(found) => found.len() > 0
+        .Err(_) => false
+    }
+}
+
+pub fn add_folders_of(parent: str, all: bool, mut drives: Vec<Drive>) needs { std.sys.Fs } fails { Trouble } {
+    let entries = std.sys.Fs.list(parent) catch { std.sys.IoError { kind, .. } => {
+        if all && kind is .NotFound { return }
+        fail drives_trouble(parent, kind)
+    } }
+    let found: Vec<str> = []
+    for entry in entries {
+        if entry.kind is .Dir && !entry.hidden && (all || is_synced_folder(entry.name)) { found.push("$parent/${entry.name}") }
+    }
+    found.sort()
+    for path in found {
+        let known = false
+        for drive in drives { if drive.path == path { known = true } }
+        if !known && folder_has_entries(path) { drive_add(mut drives, drive_from(path, .Folder)) }
+    }
+}
+
+pub layer blood_type.Drives.Folders(move home: str): blood_type.Drives needs { std.sys.Fs } {
+    fn list() -> Vec<Drive> fails { Trouble } {
+        let drives: Vec<Drive> = []
+        add_folders_of(home, false, mut drives)?
+        drives
+    }
+}

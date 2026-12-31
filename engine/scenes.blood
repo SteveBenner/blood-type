@@ -1,0 +1,104 @@
+namespace blood_type
+
+const SHOT_TURNS: u64 = 6
+const SHOT_FOCUS_TURN: u64 = 2
+const SHOT_USE: str = "blood-type scene NAME OUT.png [--theme dark|light] [--scale N] [--opacity N]"
+
+struct ShotWant {
+    name: str
+    out: str
+    dark: bool = true
+    scale: f64 = 1.0
+    opacity: Option<f64> = .None
+}
+
+fn shot_number(text: str, low: f64, high: f64) -> Option<f64> {
+    let n = std.num.parse_f64(text) ?? -1.0
+    if n >= low && n <= high { .Some(n) } else { .None }
+}
+
+fn shot_want(args: [str]) -> Option<ShotWant> {
+    if args.len() < 2 || args.len() % 2 != 0 { return .None }
+    let want = ShotWant { name: args[0].clone(), out: args[1].clone() }
+    let at: u64 = 2
+    while at < args.len() {
+        let value = args[at + 1].clone()
+        match args[at] {
+            "--theme" => {
+                if value != "dark" && value != "light" { return .None }
+                want.dark = value == "dark"
+            }
+            "--scale" => {
+                let .Some(n) = shot_number(value, THEME_SCALE_MIN, THEME_SCALE_MAX) else { return .None }
+                want.scale = n
+            }
+            "--opacity" => {
+                let .Some(n) = shot_number(value, THEME_OPACITY_MIN, 1.0) else { return .None }
+                want.opacity = .Some(n)
+            }
+            _ => return .None
+        }
+        at += 2
+    }
+    .Some(want)
+}
+
+fn shot_state(want: ShotWant) -> State {
+    let settings = Settings {}
+    settings.look.theme = if want.dark { ThemeChoice.Dark } else { ThemeChoice.Light }
+    settings.look.scale = want.scale
+    if want.opacity is .Some(n) { settings.look.opacity = n }
+    let at = Places { home: "/home/user", settings: "", data: "", cache: "", state: "", runtime: "" }
+    State.new(settings, at, .Linux, .Some(want.dark))
+}
+
+fn shot_declare(s: State, mut sh: ui.app.Shell<Win, Msg>) {
+    if s.settings.shown {
+        sh.window_with(.Settings, SETTINGS_TITLE, shell_look(s, shell_settings(s), s.shared.roles.dark))
+    } else {
+        sh.window_with(.Panel, PANEL_TITLE, shell_look(s, shell_panel(s), s.shared.roles.dark))
+    }
+}
+
+fn shot_paint(mut s: State, out: str) -> bool needs { ui.WindowHost } {
+    let r = ui.app.Runner.open_headless<Win, Msg>(ui.BackingScale.Retina2x)
+    defer r.close()
+    r.set_fonts(fonts())
+    let shot = if s.settings.shown { Win.Settings } else { Win.Panel }
+    let turns: u64 = 0
+    let done = false
+    while r.next(
+        mut s,
+        { s, mut sh => shot_declare(s, mut sh) },
+        { window, s, mut v => shell_draw(window, s, mut v) },
+        { _, move _, mut _ => {} },
+    ) {
+        turns += 1
+        let _ = r.with_window(shot) { mut w => if shot is .Settings { s.settings.pictures.settle(mut w) } else { s.panel.pictures.settle(mut w) } }
+        if turns == SHOT_FOCUS_TURN && !s.settings.shown {
+            let _ = r.send(mut s, .Panel, Msg.Panel { msg: .Keep }, { _, move _, mut cmds => cmds.focus(panel_field_id()) })
+        }
+        r.invalidate(shot)
+        r.wake_now()
+        if turns == SHOT_TURNS {
+            let _ = r.with_window(shot) { mut w => done = w.screenshot(out) }
+            r.request_quit()
+        }
+    }
+    done
+}
+
+pub fn scene_command(args: [str]) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+    let .Some(want) = shot_want(args) else {
+        std.sys.Stdio.eprintln(SHOT_USE)
+        return 2
+    }
+    let s = shot_state(want)
+    if !panel_scene(want.name, mut s) && !settings_scene(want.name, mut s) {
+        std.sys.Stdio.eprintln("blood-type: there is no scene named ${want.name}")
+        return 2
+    }
+    if shot_paint(mut s, want.out) { return 0 }
+    std.sys.Stdio.eprintln("blood-type: the picture could not be drawn")
+    1
+}

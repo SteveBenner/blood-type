@@ -1,0 +1,672 @@
+namespace blood_type.dbus
+
+pub const MESSAGE_MAX_BYTES: u64 = 1_048_576
+pub const DEPTH_MAX: u64 = 32
+const IO_WAIT_NS: u64 = 5_000_000_000
+const QUEUE_MAX: u64 = 64
+const READ_CHUNK_BYTES: u64 = 65_536
+const LINE_MAX_BYTES: u64 = 1_024
+const HEADER_BYTES: u64 = 16
+const HELLO_NAME: str = "org.freedesktop.DBus"
+const HELLO_PATH: str = "/org/freedesktop/DBus"
+
+pub const CALL: u8 = 1
+pub const RETURN: u8 = 2
+pub const ERROR: u8 = 3
+pub const SIGNAL: u8 = 4
+pub const NO_REPLY: u8 = 1
+
+pub enum Value {
+    Byte(u8)
+    Bool(bool)
+    Int16(i16)
+    Uint16(u16)
+    Int32(i32)
+    Uint32(u32)
+    Int64(i64)
+    Uint64(u64)
+    Double(f64)
+    Str(str)
+    Path(str)
+    Sig(str)
+    Handle(u32)
+    Bytes(Vec<u8>)
+    Array { of: str, items: Vec<Value> }
+    Struct(Vec<Value>)
+    Pair { key: Box<Value>, value: Box<Value> }
+    Variant(Box<Value>)
+}
+
+pub struct Message {
+    kind: u8 = 1
+    flags: u8 = 0
+    serial: u32 = 0
+    reply_serial: u32 = 0
+    path: str = ""
+    interface: str = ""
+    member: str = ""
+    error: str = ""
+    destination: str = ""
+    sender: str = ""
+    signature: str = ""
+    body: Vec<Value> = []
+}
+
+pub linear struct Bus {
+    fd: std.os.Fd
+    serial: u32
+    inbox: std.bytes.Bytes
+    queued: Vec<Message>
+    unique: str
+}
+
+@derive(Copy)
+struct Cursor {
+    at: u64
+    end: u64
+    little: bool
+}
+
+fn broken(why: str) -> blood_type.Trouble { blood_type.Trouble.Broken { why: "D-Bus: $why" } }
+
+fn io_trouble(e: std.sys.IoError) -> blood_type.Trouble { broken(e.kind.message()) }
+
+pub fn variant(value: Value) -> Value { Value.Variant(Box.new(value.clone())) }
+
+pub fn text(value: str) -> Value { Value.Str(value.clone()) }
+
+pub fn entry(key: str, value: Value) -> Value {
+    Value.Pair { key: Box.new(Value.Str(key.clone())), value: Box.new(variant(value)) }
+}
+
+pub fn dict(move entries: Vec<Value>) -> Value { Value.Array { of: "{sv}", items: move entries } }
+
+pub fn Value.as_text(v: Value) -> str {
+    match v {
+        .Str(s) => s.clone()
+        .Path(s) => s.clone()
+        .Sig(s) => s.clone()
+        .Variant(inner) => inner.view().as_text()
+        _ => ""
+    }
+}
+
+pub fn Value.as_number(v: Value) -> i64 {
+    match v {
+        .Byte(n) => n.to_i64()
+        .Bool(on) => if on { 1 } else { 0 }
+        .Int16(n) => n.to_i64()
+        .Uint16(n) => n.to_i64()
+        .Int32(n) => n.to_i64()
+        .Uint32(n) => n.to_i64()
+        .Int64(n) => n
+        .Uint64(n) => n.to_i64()
+        .Handle(n) => n.to_i64()
+        .Variant(inner) => inner.view().as_number()
+        _ => 0
+    }
+}
+
+pub fn Value.items(v: Value) -> Vec<Value> {
+    match v {
+        .Array { items, .. } => items.clone()
+        .Struct(items) => items.clone()
+        .Variant(inner) => inner.view().items()
+        _ => []
+    }
+}
+
+pub fn Value.lookup(v: Value, name: str) -> Option<Value> {
+    match v {
+        .Array { items, .. } => {
+            for item in items {
+                if item is .Pair { key, value } {
+                    if key.view().as_text() == name { return .Some(value.view().to_owned()) }
+                }
+            }
+            .None
+        }
+        .Variant(inner) => inner.view().lookup(name)
+        _ => .None
+    }
+}
+
+pub fn Message.arg(m: Message, at: u64) -> Value {
+    match m.body.get_view(at) {
+        .Some(v) => v.to_owned()
+        .None => Value.Str("")
+    }
+}
+
+pub fn Value.signature(v: Value) -> str {
+    match v {
+        .Byte(_) => "y"
+        .Bool(_) => "b"
+        .Int16(_) => "n"
+        .Uint16(_) => "q"
+        .Int32(_) => "i"
+        .Uint32(_) => "u"
+        .Int64(_) => "x"
+        .Uint64(_) => "t"
+        .Double(_) => "d"
+        .Str(_) => "s"
+        .Path(_) => "o"
+        .Sig(_) => "g"
+        .Handle(_) => "h"
+        .Bytes(_) => "ay"
+        .Array { of, .. } => "a$of"
+        .Struct(items) => {
+            let out = "("
+            for item in items { out.push(item.signature()) }
+            out.push(")")
+            out
+        }
+        .Pair { key, value } => "{${key.view().signature()}${value.view().signature()}}"
+        .Variant(_) => "v"
+    }
+}
+
+fn alignment(code: u8) -> u64 {
+    if code == 'y' || code == 'g' || code == 'v' { 1 }
+    else if code == 'n' || code == 'q' { 2 }
+    else if code == 'x' || code == 't' || code == 'd' || code == '(' || code == '{' { 8 }
+    else { 4 }
+}
+
+fn pad(mut out: Vec<u8>, to: u64) {
+    while out.len() % to != 0 { out.push(0) }
+}
+
+fn put_uint(mut out: Vec<u8>, value: u64, size: u64) {
+    pad(mut out, size)
+    for i in 0..size { out.push((value >> (8 * i)).to_u8()) }
+}
+
+fn put_string(mut out: Vec<u8>, value: str) {
+    put_uint(mut out, value.len, 4)
+    out.push_bytes(std.bytes.of_str(value))
+    out.push(0)
+}
+
+fn put_signature(mut out: Vec<u8>, value: str) {
+    out.push(value.len.to_u8())
+    out.push_bytes(std.bytes.of_str(value))
+    out.push(0)
+}
+
+fn put_value(mut out: Vec<u8>, v: Value) {
+    match v {
+        .Byte(n) => out.push(n)
+        .Bool(on) => put_uint(mut out, if on { 1 } else { 0 }, 4)
+        .Int16(n) => put_uint(mut out, n.to_u64(), 2)
+        .Uint16(n) => put_uint(mut out, n.to_u64(), 2)
+        .Int32(n) => put_uint(mut out, n.to_u64(), 4)
+        .Uint32(n) => put_uint(mut out, n.to_u64(), 4)
+        .Int64(n) => put_uint(mut out, n.to_u64(), 8)
+        .Uint64(n) => put_uint(mut out, n, 8)
+        .Double(n) => put_uint(mut out, std.f64.to_bits(n), 8)
+        .Str(s) => put_string(mut out, s)
+        .Path(s) => put_string(mut out, s)
+        .Sig(s) => put_signature(mut out, s)
+        .Handle(n) => put_uint(mut out, n.to_u64(), 4)
+        .Bytes(bytes) => {
+            put_uint(mut out, bytes.len(), 4)
+            out.push_bytes(bytes.view_of())
+        }
+        .Array { of, items } => {
+            put_uint(mut out, 0, 4)
+            let length_at = out.len() - 4
+            pad(mut out, alignment(of.byte(0)))
+            let start = out.len()
+            for item in items { put_value(mut out, item) }
+            let length = out.len() - start
+            for i in 0..4u64 { out[length_at + i] = (length >> (8 * i)).to_u8() }
+        }
+        .Struct(items) => {
+            pad(mut out, 8)
+            for item in items { put_value(mut out, item) }
+        }
+        .Pair { key, value } => {
+            pad(mut out, 8)
+            put_value(mut out, key.view())
+            put_value(mut out, value.view())
+        }
+        .Variant(inner) => {
+            put_signature(mut out, inner.view().signature())
+            put_value(mut out, inner.view())
+        }
+    }
+}
+
+fn put_field(mut out: Vec<u8>, code: u8, kind: str, value: str) {
+    if value.len == 0 { return }
+    pad(mut out, 8)
+    out.push(code)
+    put_signature(mut out, kind)
+    if kind == "g" { put_signature(mut out, value) } else { put_string(mut out, value) }
+}
+
+pub fn encode(m: Message, serial: u32) -> Vec<u8> {
+    let body: Vec<u8> = []
+    for value in m.body { put_value(mut body, value) }
+    let out: Vec<u8> = []
+    out.push('l')
+    out.push(m.kind)
+    out.push(m.flags)
+    out.push(1)
+    put_uint(mut out, body.len(), 4)
+    put_uint(mut out, serial.to_u64(), 4)
+    put_uint(mut out, 0, 4)
+    put_field(mut out, 1, "o", m.path)
+    put_field(mut out, 2, "s", m.interface)
+    put_field(mut out, 3, "s", m.member)
+    put_field(mut out, 4, "s", m.error)
+    if m.reply_serial != 0 {
+        pad(mut out, 8)
+        out.push(5)
+        put_signature(mut out, "u")
+        put_uint(mut out, m.reply_serial.to_u64(), 4)
+    }
+    put_field(mut out, 6, "s", m.destination)
+    let signature = ""
+    for value in m.body { signature.push(value.signature()) }
+    put_field(mut out, 8, "g", signature)
+    let fields = out.len() - HEADER_BYTES
+    for i in 0..4u64 { out[12 + i] = (fields >> (8 * i)).to_u8() }
+    pad(mut out, 8)
+    out.push_bytes(body.view_of())
+    out
+}
+
+fn type_end(signature: str, at: u64, depth: u64) -> u64 fails { blood_type.Trouble } {
+    if at >= signature.len || depth > DEPTH_MAX { fail broken("a bad signature") }
+    let code = signature.byte(at)
+    if code == 'a' { return type_end(signature, at + 1, depth + 1)? }
+    if code == '(' || code == '{' {
+        let close: u8 = if code == '(' { ')' } else { '}' }
+        let next = at + 1
+        loop {
+            if next >= signature.len { fail broken("an open signature") }
+            if signature.byte(next) == close { break }
+            next = type_end(signature, next, depth + 1)?
+        }
+        if next == at + 1 { fail broken("an empty container") }
+        return next + 1
+    }
+    for known in std.bytes.of_str("ybnqiuxtdhsogv") {
+        if known == code { return at + 1 }
+    }
+    fail broken("an unknown type")
+}
+
+fn align_cursor(mut c: Cursor, to: u64) {
+    while c.at % to != 0 { c.at += 1 }
+}
+
+fn read_uint(data: [u8], mut c: Cursor, size: u64) -> u64 fails { blood_type.Trouble } {
+    align_cursor(mut c, size)
+    if c.at + size > c.end { fail broken("a short message") }
+    let value: u64 = 0
+    for i in 0..size {
+        let shift = if c.little { i } else { size - 1 - i }
+        value |= data[c.at + i].to_u64() << (8 * shift)
+    }
+    c.at += size
+    value
+}
+
+fn read_text(data: [u8], mut c: Cursor, size: u64) -> str fails { blood_type.Trouble } {
+    if size >= MESSAGE_MAX_BYTES || c.at + size + 1 > c.end { fail broken("a short string") }
+    let out = std.text.from_utf8_slice(data[c.at..c.at + size]) catch { _ => fail broken("text that is not UTF-8") }
+    c.at += size + 1
+    out
+}
+
+fn read_value(data: [u8], mut c: Cursor, signature: str, at: u64, depth: u64) -> Value fails { blood_type.Trouble } {
+    if depth > DEPTH_MAX || at >= signature.len { fail broken("nesting too deep") }
+    let code = signature.byte(at)
+    if code == 'y' { return Value.Byte(read_uint(data, mut c, 1)?.to_u8()) }
+    if code == 'b' { return Value.Bool(read_uint(data, mut c, 4)? != 0) }
+    if code == 'n' { return Value.Int16(read_uint(data, mut c, 2)?.to_i16()) }
+    if code == 'q' { return Value.Uint16(read_uint(data, mut c, 2)?.to_u16()) }
+    if code == 'i' { return Value.Int32(read_uint(data, mut c, 4)?.to_i32()) }
+    if code == 'u' { return Value.Uint32(read_uint(data, mut c, 4)?.to_u32()) }
+    if code == 'h' { return Value.Handle(read_uint(data, mut c, 4)?.to_u32()) }
+    if code == 'x' { return Value.Int64(read_uint(data, mut c, 8)?.to_i64()) }
+    if code == 't' { return Value.Uint64(read_uint(data, mut c, 8)?) }
+    if code == 'd' { return Value.Double(std.f64.from_bits(read_uint(data, mut c, 8)?)) }
+    if code == 's' || code == 'o' {
+        let size = read_uint(data, mut c, 4)?
+        let out = read_text(data, mut c, size)?
+        return if code == 's' { Value.Str(out) } else { Value.Path(out) }
+    }
+    if code == 'g' {
+        let size = read_uint(data, mut c, 1)?
+        return Value.Sig(read_text(data, mut c, size)?)
+    }
+    if code == 'v' {
+        let size = read_uint(data, mut c, 1)?
+        let inner = read_text(data, mut c, size)?
+        if type_end(inner, 0, depth)? != inner.len { fail broken("a variant of several values") }
+        let value = read_value(data, mut c, inner, 0, depth + 1)?
+        return Value.Variant(Box.new(value))
+    }
+    if code == 'a' {
+        let size = read_uint(data, mut c, 4)?
+        let element = at + 1
+        let element_end = type_end(signature, element, depth)?
+        align_cursor(mut c, alignment(signature.byte(element)))
+        if size > MESSAGE_MAX_BYTES || c.at + size > c.end { fail broken("a short array") }
+        let stop = c.at + size
+        if signature.byte(element) == 'y' {
+            let bytes = data[c.at..stop].to_vec()
+            c.at = stop
+            return Value.Bytes(bytes)
+        }
+        let items: Vec<Value> = []
+        while c.at < stop {
+            items.push(read_value(data, mut c, signature, element, depth + 1)?)
+        }
+        let of = signature[element..element_end].clone()
+        return Value.Array { of, items }
+    }
+    if code == '(' || code == '{' {
+        align_cursor(mut c, 8)
+        let close: u8 = if code == '(' { ')' } else { '}' }
+        let items: Vec<Value> = []
+        let next = at + 1
+        while next < signature.len && signature.byte(next) != close {
+            items.push(read_value(data, mut c, signature, next, depth + 1)?)
+            next = type_end(signature, next, depth)?
+        }
+        if code == '(' { return Value.Struct(items) }
+        if items.len() != 2 { fail broken("a dictionary entry of the wrong size") }
+        let value = items.pop() catch { _ => fail broken("a dictionary entry without a value") }
+        let key = items.pop() catch { _ => fail broken("a dictionary entry without a key") }
+        return Value.Pair { key: Box.new(key), value: Box.new(value) }
+    }
+    fail broken("an unknown type")
+}
+
+pub fn frame_size(data: [u8]) -> Option<u64> fails { blood_type.Trouble } {
+    if data.len() < HEADER_BYTES { return .None }
+    if data[0] != 'l' && data[0] != 'B' { fail broken("a bad byte order mark") }
+    let little = data[0] == 'l'
+    let c = Cursor { at: 4, end: HEADER_BYTES, little }
+    let body = read_uint(data, mut c, 4)?
+    c.at = 12
+    let fields = read_uint(data, mut c, 4)?
+    if body > MESSAGE_MAX_BYTES || fields > MESSAGE_MAX_BYTES { fail broken("a message over 1 MiB") }
+    let total = (HEADER_BYTES + fields + 7) / 8 * 8 + body
+    if total > MESSAGE_MAX_BYTES { fail broken("a message over 1 MiB") }
+    .Some(total)
+}
+
+pub fn decode(data: [u8]) -> Message fails { blood_type.Trouble } {
+    let size = frame_size(data)?
+    let .Some(total) = size else { fail broken("a short header") }
+    if data.len() < total { fail broken("a short message") }
+    let c = Cursor { at: 8, end: total, little: data[0] == 'l' }
+    let m = Message { kind: data[1], flags: data[2], serial: read_uint(data, mut c, 4)?.to_u32() }
+    let fields = read_value(data, mut c, "a(yv)", 0, 1)?
+    for field in fields.items() {
+        let parts = field.items()
+        if parts.len() != 2 { continue }
+        let code = parts[0].as_number()
+        if code == 1 { m.path = parts[1].as_text() }
+        else if code == 2 { m.interface = parts[1].as_text() }
+        else if code == 3 { m.member = parts[1].as_text() }
+        else if code == 4 { m.error = parts[1].as_text() }
+        else if code == 5 { m.reply_serial = parts[1].as_number().to_u32() }
+        else if code == 6 { m.destination = parts[1].as_text() }
+        else if code == 7 { m.sender = parts[1].as_text() }
+        else if code == 8 { m.signature = parts[1].as_text() }
+    }
+    align_cursor(mut c, 8)
+    let next: u64 = 0
+    while next < m.signature.len {
+        m.body.push(read_value(data, mut c, m.signature, next, 1)?)
+        next = type_end(m.signature, next, 1)?
+    }
+    m
+}
+
+fn unescape(value: str) -> str fails { blood_type.Trouble } {
+    let bytes = std.bytes.of_str(value)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == '%' && i + 2 < bytes.len() {
+            out.push(hex_value(bytes[i + 1])? * 16 + hex_value(bytes[i + 2])?)
+            i += 3
+        } else {
+            out.push(bytes[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_slice(out.view_of()) catch { _ => fail broken("an address that is not UTF-8") }
+}
+
+fn hex_value(code: u8) -> u8 fails { blood_type.Trouble } {
+    if code >= '0' && code <= '9' { code - '0' }
+    else if code >= 'a' && code <= 'f' { code - 'a' + 10 }
+    else if code >= 'A' && code <= 'F' { code - 'A' + 10 }
+    else { fail broken("a bad escape in the address") }
+}
+
+pub fn socket_path(address: str) -> str fails { blood_type.Trouble } {
+    for part in address.split(";") {
+        if !part.starts_with("unix:") { continue }
+        for pair in part[5..part.len].clone().split(",") {
+            if pair.starts_with("path=") { return unescape(pair[5..pair.len].clone())? }
+        }
+    }
+    if address.len == 0 { fail blood_type.Trouble.Missing { what: "the session bus address" } }
+    fail blood_type.Trouble.Unsupported { what: "a session bus without a socket path" }
+}
+
+pub fn wait_readable(fd: i32, wait_ns: u64) -> bool needs { std.sys.Poll } fails { blood_type.Trouble } {
+    wait_for(fd, std.sys.Interest.of(.Readable), wait_ns)?
+}
+
+fn wait_for(fd: i32, interest: std.sys.Interest, wait_ns: u64) -> bool needs { std.sys.Poll } fails { blood_type.Trouble } {
+    let poller = try std.sys.Poll.open()
+    let .Ok(open) = move poller else { fail broken("no poller") }
+    let found = poll_once(mut open, fd, interest, wait_ns)
+    let closed = try std.sys.Poll.close(mut open)
+    if closed is .Err(e) { fail io_trouble(e) }
+    match found {
+        .Ok(n) => n > 0
+        .Err(e) => fail io_trouble(e)
+    }
+}
+
+fn poll_once(mut p: std.sys.Poller, fd: i32, interest: std.sys.Interest, wait_ns: u64) -> Result<u64, std.sys.IoError> needs { std.sys.Poll } {
+    try {
+        std.sys.Poll.register(mut p, fd, std.sys.Token { raw: 1 }, interest)?
+        let events: Vec<std.sys.PollEvent> = []
+        std.sys.Poll.wait(mut p, mut events, .Some(wait_ns))?
+    }
+}
+
+pub fn send_bytes(fd: std.os.Fd, bytes: [u8]) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    if !wait_for(fd.borrow().raw_fd(), std.sys.Interest.of(.Writable), IO_WAIT_NS)? { fail blood_type.Trouble.TimedOut { what: "sending to a socket" } }
+    let wrote = try std.sys.Net.send(fd, bytes)
+    match wrote {
+        .Ok(_) => {}
+        .Err(e) => fail io_trouble(e)
+    }
+}
+
+fn receive(mut b: Bus) -> bool needs { std.sys.Net } fails { blood_type.Trouble } {
+    let got = try std.sys.Net.recv_upto(b.fd, mut b.inbox, READ_CHUNK_BYTES)
+    match got {
+        .Ok(n) => {
+            if n == 0 { fail broken("the bus closed the connection") }
+            true
+        }
+        .Err(e) => {
+            if e.kind is .WouldBlock { false } else { fail io_trouble(e) }
+        }
+    }
+}
+
+fn take_message(mut b: Bus) -> Option<Message> fails { blood_type.Trouble } {
+    let size = frame_size(b.inbox.view_of())?
+    let .Some(total) = size else { return .None }
+    if b.inbox.len() < total { return .None }
+    let message = decode(b.inbox.view_range(0, total))?
+    b.inbox.consume(total)
+    .Some(message)
+}
+
+fn auth_line(mut b: Bus, budget_ns: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let began = std.sys.Clock.now()
+    loop {
+        let have = b.inbox.len()
+        let end = std.bytes.find_byte(b.inbox.view_of(), 0, have, '\n')
+        if end < have {
+            let line = std.text.from_utf8_lossy(b.inbox.view_range(0, end)).trim().clone()
+            b.inbox.consume(end + 1)
+            return line
+        }
+        if have > LINE_MAX_BYTES || std.sys.Clock.now() - began > budget_ns {
+            fail blood_type.Trouble.TimedOut { what: "signing in to the session bus" }
+        }
+        if wait_readable(b.fd.borrow().raw_fd(), budget_ns)? { let _ = receive(mut b)? }
+    }
+}
+
+fn greet(mut b: Bus, budget_ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    send_bytes(b.fd, std.bytes.of_str("\0AUTH EXTERNAL\r\n").view_of())?
+    let started = std.sys.Clock.now()
+    let challenge = auth_line(mut b, budget_ns)?
+    if !challenge.starts_with("DATA") { fail blood_type.Trouble.Refused { why: "the session bus refused the sign-in" } }
+    send_bytes(b.fd, std.bytes.of_str("DATA\r\n").view_of())?
+    let answer = auth_line(mut b, budget_ns)?
+    if !answer.starts_with("OK ") { fail blood_type.Trouble.Refused { why: "the session bus refused the sign-in" } }
+    send_bytes(b.fd, std.bytes.of_str("BEGIN\r\n").view_of())?
+    let spent = std.sys.Clock.now() - started
+    if spent >= budget_ns { fail blood_type.Trouble.TimedOut { what: "signing in to the session bus" } }
+    let reply = b.invoke(method(HELLO_NAME, HELLO_PATH, HELLO_NAME, "Hello"), budget_ns - spent)?
+    b.unique = reply.arg(0).as_text()
+}
+
+pub fn connect(address: str, budget_ns: u64) -> Bus needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let path = socket_path(address)?
+    let dialed = try std.sys.Unix.connect(path)
+    match move dialed {
+        .Err(e) => fail io_trouble(e)
+        .Ok(fd) => {
+            let bus = Bus { fd: move fd, serial: 0, inbox: std.bytes.Bytes.new(), queued: [], unique: "" }
+            let ready = try std.sys.Net.set_nonblocking(bus.fd, true)
+            if ready is .Err(e) {
+                bus.close()
+                fail io_trouble(e)
+            }
+            let greeted = try greet(mut bus, budget_ns)
+            match greeted {
+                .Ok(_) => move bus
+                .Err(e) => {
+                    bus.close()
+                    fail e
+                }
+            }
+        }
+    }
+}
+
+pub fn Bus.close(move b: Bus) needs { std.sys.Net } {
+    let Bus { fd, .. } = move b
+    std.sys.Net.close_quiet(move fd)
+}
+
+pub fn Bus.raw_fd(b: Bus) -> i32 { b.fd.borrow().raw_fd() }
+
+pub fn Bus.name(b: Bus) -> str { b.unique.clone() }
+
+pub fn method(destination: str, path: str, interface: str, member: str) -> Message {
+    Message { kind: CALL, destination: destination.clone(), path: path.clone(), interface: interface.clone(), member: member.clone() }
+}
+
+pub fn Message.with(move m: Message, value: Value) -> Message {
+    m.body.push(value.clone())
+    m
+}
+
+pub fn Bus.send(mut b: Bus, message: Message) -> u32 needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    b.serial += 1
+    let bytes = encode(message, b.serial)
+    if bytes.len() > MESSAGE_MAX_BYTES { fail blood_type.Trouble.TooLarge { bytes: bytes.len() } }
+    send_bytes(b.fd, bytes.view_of())?
+    b.serial
+}
+
+fn keep(mut b: Bus, move message: Message) {
+    if b.queued.len() >= QUEUE_MAX { b.queued.drop_front(1) }
+    b.queued.push(move message)
+}
+
+pub fn Bus.call(mut b: Bus, message: Message, wait_ns: u64) -> Message needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let serial = b.send(message)?
+    let began = std.sys.Clock.now()
+    loop {
+        let parsed = take_message(mut b)?
+        match move parsed {
+            .Some(got) => {
+                if (got.kind == RETURN || got.kind == ERROR) && got.reply_serial == serial { return got }
+                keep(mut b, move got)
+            }
+            .None => {
+                let spent = std.sys.Clock.now() - began
+                if spent >= wait_ns { fail blood_type.Trouble.TimedOut { what: "${message.interface}.${message.member}" } }
+                if wait_readable(b.raw_fd(), wait_ns - spent)? { let _ = receive(mut b)? }
+            }
+        }
+    }
+}
+
+pub fn refusal(reply: Message) -> blood_type.Trouble {
+    let name = reply.error.clone()
+    if name == "org.freedesktop.DBus.Error.ServiceUnknown" || name == "org.freedesktop.DBus.Error.UnknownMethod"
+        || name == "org.freedesktop.DBus.Error.UnknownInterface" || name == "org.freedesktop.DBus.Error.UnknownObject" {
+        blood_type.Trouble.Unsupported { what: name }
+    } else {
+        blood_type.Trouble.Refused { why: "$name: ${reply.arg(0).as_text()}" }
+    }
+}
+
+pub fn Bus.invoke(mut b: Bus, message: Message, wait_ns: u64) -> Message needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let reply = b.call(message, wait_ns)?
+    if reply.kind == ERROR { fail refusal(reply) }
+    reply
+}
+
+pub fn Bus.reply(mut b: Bus, to: Message, move body: Vec<Value>) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    if (to.flags & NO_REPLY) != 0 { return }
+    let _ = b.send(Message { kind: RETURN, flags: NO_REPLY, destination: to.sender.clone(), reply_serial: to.serial, body: move body })?
+}
+
+pub fn Bus.reply_error(mut b: Bus, to: Message, name: str, why: str) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    if (to.flags & NO_REPLY) != 0 { return }
+    let _ = b.send(Message { kind: ERROR, flags: NO_REPLY, destination: to.sender.clone(), reply_serial: to.serial, error: name.clone(), body: [text(why)] })?
+}
+
+pub fn Bus.pending(mut b: Bus) -> Option<Message> needs { std.sys.Net } fails { blood_type.Trouble } {
+    if b.queued.len() > 0 {
+        let first = b.queued.remove(0) catch { _ => fail broken("the queue lost a message") }
+        return .Some(first)
+    }
+    loop {
+        let parsed = take_message(mut b)?
+        if parsed.is_some() { return parsed }
+        if !receive(mut b)? { return .None }
+    }
+}
+
+pub fn Bus.answer_peer(mut b: Bus, m: Message) -> bool needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    if m.kind != CALL || m.interface != "org.freedesktop.DBus.Peer" { return false }
+    if m.member == "Ping" { b.reply(m, [])? }
+    else { b.reply_error(m, "org.freedesktop.DBus.Error.UnknownMethod", "not offered")? }
+    true
+}

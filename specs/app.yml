@@ -1,0 +1,144 @@
+schema: bstack.app/v1
+app: blood-type
+display_name: BloodType
+version: 0.2.1
+repository_environment: public
+launcher: blood-type
+language: "Blood 0.0.26. No C, Objective-C, or C++ source of its own; the ui package brings its native shell"
+purpose: "A keyboard launcher and omnibar: find and open apps, files, folders, and emoji from one search field, with document previews."
+decided_by_user_on: "2026-12-30"
+
+reference:
+  project: "https://github.com/davidpdrsn/blood-launcher at 7c5ad53"
+  license: "none, so no code, text, data table, or asset is copied. Ideas only."
+
+platforms:
+  ubuntu: "Run and checked on Ubuntu 26.04 with GNOME on Wayland, in a separate desktop session without a screen, drawn in software. Not yet checked on a real screen with a graphics card"
+  macos: "Built as BloodType.app on macOS 27.2 with Apple silicon and started there: the panel window and the names from Spotlight work, and the shortcut works since 0.1.9, checked on macOS 27.3. Typing, opening, and previews are not checked yet, and README and FEATURES say so"
+  windows: "The whole program compiles to IR from Linux. Not linked, not run, and labeled so in README and FEATURES"
+
+principles:
+  P1: "Raw Blood first. A system program or API is used only where Blood cannot do the job, and the list in native_use names each one with its reason."
+  P2: "The search field never waits. Matching, reading, decoding, and system queries run outside the UI thread, and a newer query replaces an older one."
+  P3: "Every store is bounded: entries, bytes, and time. No unbounded queue, cache, or walk."
+  P4: "BloodType runs alone and needs no other program of its author. A clipboard history comes only through a port that BloodType owns, with an empty default."
+  P5: "A system setting changes only after the user presses the button that says so, and the earlier value is saved first so it can be restored."
+  P6: "Files, searches, choices, and previews never leave the computer. No telemetry. BloodType connects only to GitHub, only to look for and fetch its own releases, through curl or wget. A switch and BLOOD_TYPE_NO_UPDATES stop that. A report leaves only when the person sends it in the browser. The manifest declares .Net only because Blood counts local Unix sockets under it: D-Bus, X11, and BloodType's own socket. The code may use std.sys.Unix, and of std.sys.Net only send, recv_upto, set_nonblocking, and close_quiet on those sockets. Never std.sys.Net.connect or listen, std.sys.Dns, TLS, or a tcp: address, not even when DISPLAY or DBUS_SESSION_BUS_ADDRESS names one."
+  P7: "State what happened. A failed read, a missing index, or a cut list is shown in plain words, never as an empty result."
+
+commands:
+  "blood-type": "Start BloodType in the background, or open the panel when it already runs. When macOS opens BloodType.app, the first start shows the panel too"
+  "blood-type toggle": "Open or close the panel. Starts BloodType when it does not run. The app icon uses this one"
+  "blood-type settings": "Open the settings window. Starts BloodType when it does not run"
+  "blood-type status": "Print version, shortcut state, index state, and counts as JSON"
+  "blood-type quit": "Stop the running BloodType"
+  "blood-type --version": "Print the version"
+  "blood-type scene NAME OUT.png [--theme dark|light] [--scale N] [--opacity N]": "Render one screen with made-up data to a picture, without a window. For documentation and visual review"
+  "blood-type draw-picture PATH PIXELS KIND": "Internal. BloodType starts itself this way to decode one picture, so that a broken file cannot end the launcher"
+  "blood-type take-over": "Internal. The new version starts itself this way after an update: it asks the old one to quit, waits for it, and starts"
+  "blood-type list-drive REQUEST": "Internal. BloodType starts itself this way to list one cloud or network drive, so that a drive that hangs cannot hang the launcher"
+  "blood-type probe-drive PATH": "Internal. Asks a drive for its top folder, to find out within ten seconds whether it answers"
+  "blood-type run": "Internal. The running program itself. blood-type starts it apart from the terminal, on GNOME without WAYLAND_DISPLAY, because a floating panel needs X11 there. The started apps still get the Wayland display"
+exit_status: {0: "done", 1: "failed", 2: "wrong usage", 3: "BloodType is not running, for status and quit"}
+
+requirements:
+  search:
+    R-S1: "Results come from apps, folders, files, emoji, and BloodType's own actions. Typing filters live, on every key."
+    R-S2: "Matching is fuzzy and shows which characters matched. Order: exact name, learned choice, prefix, word start, fuzzy score, recency, name. An app's keywords match only at the start of a word."
+    R-S3: "BloodType remembers which result was opened for which query, on this computer only, for the last 2,000 choices. A switch turns it off, and a button clears it."
+    R-S4: "The list scrolls without end: pages of 60 rows load as the list nears its end, until the source has no more. Only visible rows are drawn. The limits are the best 5,000 names, 20,000 entries of one folder, and 1,200 content matches in a row that the user's rules hide. The list says when it stops at one."
+    R-S5: "An empty field shows only the bar. The results open with the first letter and close when the field is empty again. Down on an empty field lists running and recently opened apps and files. A failed opening and a problem with the settings show at once."
+    R-S6: "':' starts emoji mode. '/' or '~' starts a path and lists that folder. A clipboard mode exists only while a clipboard source is present."
+    R-S7: "A system program's window is never read. BloodType matches file names and, through the system index, words inside documents."
+  open:
+    R-O1: "Enter opens. The action word on the selected row says what will happen: Open, Browse, Switch, Insert, Copy, or Run. On a folder the word is Browse: Enter and a click go inside, and its content becomes the results."
+    R-O2: "A running app is brought to the front where the system allows it. On GNOME Wayland that holds for apps with D-Bus activation and for X11 apps. Others get the word Open."
+    R-O3: "Ctrl+Enter (Cmd+Enter on macOS) shows the file in its folder, and opens a folder in the file manager. Alt+Enter copies its path."
+    R-O4: "The pointer moves to the opened app's window on macOS and Windows. On Wayland the switch is hidden."
+    R-O5: "A right click on a result, or Shift+F10 on the selected one, opens a menu of what can be done with it. Files: open, show in folder, open with another app, copy the path or the name, hide from the results, move to the Trash. Folders: browse, open, open in the terminal, show in folder, and the rest as for files. Apps: open or switch, the app's own actions, show the app file, copy the name. Emoji: copy or insert, copy the name. A right click anywhere else on the panel opens the settings."
+    R-O6: "Move to Trash asks for a second press in the same place and never deletes for good. A file that could not be moved stays in the list, and the footer says why."
+    R-O7: "Hide from results adds the path to the user's own exclusion rules, where it can be switched off. It is offered for paths under the home folder that need no escaping, and not while a folder is being listed."
+  files:
+    R-F1: "Files come from the system index: LocalSearch on Linux, Spotlight on macOS, Windows Search on Windows."
+    R-F2: "On Linux the settings can point the index at the whole home folder and remove .git from its skip rules, after the user presses Apply. The old values are saved first, and Restore puts them back."
+    R-F3: "BloodType has its own exclusion rules, as globs. They are prefilled from a catalog in groups; each group and each glob has a switch, and three groups start switched off, and the user adds, edits, and removes their own."
+    R-F4: "Exclusions filter BloodType's results on every system. On Linux, Apply also writes the rules that the index can express, so that excluded folders are never indexed."
+    R-F5: "Before Apply, BloodType counts files with and without the rules, in a bounded walk that can be stopped, and says how many the index will hold."
+    R-F7: "Cloud and network drives are searched by name too. BloodType lists them itself, in a separate short-lived process that reads names, sizes, and dates and opens no file, because a system index would download the files to read them. Cloud mounts such as pCloud, rclone, and google-drive-ocamlfuse, and synced folders such as Dropbox, OneDrive, and Nextcloud, start switched on. Network shares and FUSE programs that BloodType does not know start switched off. Disks, encrypted vaults, app images, and system mounts are not listed."
+    R-F8: "Inside a drive, the group Cloud drive leftovers leaves out Git files and the work files of sync programs. It starts switched on, and it changes nothing outside drives and nothing in the system index. All other rules hold in a drive too, below its own folder."
+    R-F9: "The list of a drive is kept in the cache folder, so its names are there at the next start. It is read again when the drive appears, when the rules change, and when the panel opens and the list is older than 30 minutes. It holds at most 400,000 names. A drive that does not answer keeps its old names, is marked in the settings, is asked again after five minutes, and holds up Quit for at most five seconds. The names of a drive that is gone disappear."
+    R-F6: "When the index is missing, off, empty, or still being built, the panel and the settings say so and name the next step. While it is being built, its state is asked every five seconds, and the names are read again when their number has grown: at most every 30 seconds, and at the end."
+  previews:
+    R-P1: "The selected file shows a preview: images, SVG, text and code with colors, Markdown, folders, PDF page 1, Office documents, video frames, and app details. Anything else shows its facts."
+    R-P2: "Blood decodes PNG, JPEG, GIF, BMP, WebP, SVG, text, code, Markdown, and folders. PDF, Office, video, audio art, HEIF, and JXL use the system thumbnailer, because Blood cannot draw them."
+    R-P3: "Previews are cached in memory (96 MiB) and on disk (256 MiB, oldest first), keyed by path, size, change time, and preview size."
+    R-P4: "A preview starts 60 ms after the selection rests, stops when the selection moves, and the next two rows are prepared when idle. On a cloud or network drive no row is prepared, and a file over 8 MiB shows its facts only, so that moving through a list downloads little."
+    R-P5: "A file over 64 MiB or a picture over 67 million pixels is not decoded by Blood. A text preview reads at most 256 KiB."
+    R-P6: "Pictures and SVG are decoded in a separate short-lived process, so a crash there is shown as a failed preview."
+  look:
+    R-L1: "Two built-in themes, Savant Dark and Savant Light, plus Auto, which follows the system. Without a system preference: dark."
+    R-L2: "The user can change interface size, panel opacity, corner radius, every color role, and a gradient for the panel, with drawn controls. Presets can be saved, named, and deleted."
+    R-L3: "A contrast guard reports text under 4.5:1 and offers the nearest readable color. It never blocks a choice."
+    R-L4: "At least six opening animations, None among them. The system's reduced-motion setting is respected."
+    R-L5: "The design follows specs/design/blood-type-surface.design.yml."
+    R-L6: "The bar moves when it is dragged by any part that is not text or a button. BloodType opens where the bar was last put, on the display with the pointer, always fully visible. The place is kept as a share of the display, so it fits every size."
+    R-L7: "While the bar moves, guide lines show a grid made from the size of the display: left, center, and right, by top, upper, middle, lower, and bottom. The bar snaps to a line when it comes close, and the center pulls the strongest. A double click on the bar brings it back to the first place."
+    R-L8: "The results open below the bar, or above it when there is no room below."
+  system:
+    R-Y1: "A global shortcut, Alt+Space by default. Linux uses the desktop's GlobalShortcuts portal, which asks the user once. A refusal or a conflict is shown with the way to change it. When GNOME itself uses the keys, a button frees them for BloodType and another gives them back. macOS and Windows get the number of the key on the keyboard, from BloodType's own table, never the number of the character."
+    R-Y7: "The shortcut's own keys never type into the field. On Linux the panel shows at once and takes the keyboard when the shortcut key is released, or after one second. A space typed into an empty field is ignored. While the keys are held, GNOME repeats the shortcut; the repeats count as one press."
+    R-Y2: "A tray icon with a menu: Open BloodType, Settings, Quit."
+    R-Y3: "One instance per user. A second start opens the first one's panel."
+    R-Y4: "Start at login is a switch, off by default."
+    R-Y6: "Settings that were damaged, unreadable, or written by a newer version are reported in the panel the first time it opens, and in the settings until BloodType is started again. A save that fails, or a shortcut that could not be moved, is reported in the settings with the reason."
+    R-Y5: "Memory stays under 250 MiB with 250,000 names loaded. A full list of 400,000 names from drives adds at most 100 MiB at rest. Idle use is under 0.5 percent of one core."
+  updates:
+    R-U1: "BloodType looks for a new release when it starts and every hour, moved by up to five minutes, and on Check now, at most once in ten seconds. A failed check waits for the next hour and is shown only in the settings."
+    R-U2: "A release is used only when its description carries a valid Ed25519 signature from a key built into the program, and its version is greater than the running one. The download must match the signed size and SHA-256, and the unpacked program must give the signed version. On macOS the app's own signature and id must be right too. Any failure leaves the running version in place and says why."
+    R-U3: "A new release is offered once in each run in a dialog over the settings window, never while the panel is open: both versions, date, size, signature, and notes by kind, with Install and restart, Later for one day, and Skip this version. Nothing is downloaded before Install."
+    R-U4: "The version that was replaced is kept. A copy that cannot replace itself says so and opens the release page."
+  reports:
+    R-I1: "An issue is written in the settings: kind, title, and description. Every attached fact is shown and can be left out. No path, file name, search, or name of a person or computer is attached."
+    R-I2: "The report is saved on the computer first, with at most 50 kept, then opened in the browser as a filled-in GitHub issue. Text that is too long for the address is copied to be pasted."
+  emoji:
+    R-E1: "Search emoji by name and keyword, recents first, skin tone kept as a setting and cycled with Tab. Enter inserts where the system allows it and copies otherwise."
+
+native_use:
+  linux:
+    - {what: "org.freedesktop.portal.GlobalShortcuts, over D-Bus spoken in Blood", why: "Wayland gives no app a global key"}
+    - {what: "org.freedesktop.portal.Settings, over D-Bus", why: "light or dark, and reduced motion"}
+    - {what: "org.kde.StatusNotifierWatcher and com.canonical.dbusmenu, over D-Bus", why: "tray icon and menu"}
+    - {what: "X11 protocol over its socket, in Blood", why: "no title bar, activation, startup notification, and the part of the window that takes the pointer, which the ui package does not send"}
+    - {what: "gio info, gio mime, and gio trash", why: "the type of a file, the apps that open it, and the Trash as the file manager keeps it"}
+    - {what: "xdg-terminal-exec", why: "opens the user's own terminal in a folder"}
+    - {what: "tinysparql query", why: "the index hands results through a passed file descriptor, which Blood's standard library cannot receive"}
+    - {what: "freedesktop thumbnailers", why: "PDF, Office, video, HEIF, and JXL. They run as separate programs with a time and memory limit"}
+    - {what: "gio launch and gio open", why: "starts apps by D-Bus, in a terminal, or in their sandbox as the desktop does"}
+    - {what: "gsettings", why: "reads the icon theme, and after a button press changes the index settings or frees the shortcut key. The settings service checks and announces the change"}
+    - {what: "gdbus", why: "asks a running app to come to the front, and shows a file in its folder"}
+  macos: [mdfind, qlmanage, open, osascript, defaults, "AEInstallEventHandler, because the ui package drops the event that a Dock click sends", "CoreText and CoreGraphics, because only they shape and draw Apple's emoji font", "objc_msgSend, to hide the solid backing that the ui package puts behind a panel"]
+  windows: ["Windows Search through a persistent PowerShell", "Start menu links", "cmd start", explorer]
+
+decouple:
+  ports:
+    clipboard_source: "ClipSource in contract.blood. Default ClipSource.None: the mode does not appear. An adapter is one configured command, built when a clipboard program has settled its contract."
+  wires_to_other_apps: none
+
+observability:
+  log: "$XDG_STATE_HOME/blood-type/blood-type.log, JSON lines, 1 MiB, one older file kept. Start, stop, index state changes, applied system settings, refusals, and errors. Never a query, a file name, or clipboard text."
+  status: "blood-type status"
+
+stores:
+  settings: "$XDG_CONFIG_HOME/blood-type/settings.json, with the place of the bar, mode 0600, written whole and renamed into place. A damaged file is kept as settings.json.bad, and the app says so"
+  choices: "$XDG_DATA_HOME/blood-type/choices.json, mode 0600, at most 2,000 entries"
+  system_backup: "$XDG_DATA_HOME/blood-type/index-before.json, the index settings before the first Apply"
+  key_backup: "$XDG_DATA_HOME/blood-type/key-before.json, the GNOME shortcut that used the same keys, before Use it for BloodType"
+  previews: "$XDG_CACHE_HOME/blood-type/previews, disposable"
+  reports: "$XDG_DATA_HOME/blood-type/reports, mode 0600, at most 50"
+  updates: "$XDG_CACHE_HOME/blood-type/updates, the last download and the version before it"
+  socket: "$XDG_RUNTIME_DIR/blood-type/blood-type.sock, folder 0700"
+
+roadmap:
+  "0.3.0":
+    title: "BloodType's own file indexer, in Blood"
+    file: ROADMAP.md

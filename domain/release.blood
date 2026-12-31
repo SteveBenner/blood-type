@@ -1,0 +1,132 @@
+namespace blood_type
+
+pub const RELEASE_SCHEMA: str = "blood-type.release/v1"
+pub const RELEASE_MANIFEST_BYTES: u64 = 262_144
+pub const RELEASE_SIGNATURE_BYTES: u64 = 64
+pub const RELEASE_PACKAGE_BYTES: u64 = 67_108_864
+const RELEASE_NOTES_MAX: u64 = 200
+const RELEASE_NOTE_BYTES: u64 = 1_000
+const RELEASE_NAME_BYTES: u64 = 100
+const RELEASE_PART_MAX: u64 = 1_000_000
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ReleaseNote {
+    kind: str
+    text: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ReleaseFile {
+    system: str
+    name: str
+    bytes: u64
+    sha256: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Release {
+    schema: str
+    version: str
+    published_at: str
+    security: bool = false
+    notes: Vec<ReleaseNote> = []
+    files: Vec<ReleaseFile> = []
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum ReleaseStage { Idle, Checking, Current, Offered, Downloading, Verifying, Installing, Failed }
+
+fn release_numbers(version: str) -> Option<[u64; 3]> {
+    let out: [u64; 3] = [0, 0, 0]
+    let at: u64 = 0
+    for part in std.text.split_views(version, ".") {
+        let text = part.to_owned()
+        if at == 3 || text.is_empty() || (text.len() > 1 && text.starts_with("0")) { return .None }
+        for i in 0..text.len() { if text.byte(i) < '0' || text.byte(i) > '9' { return .None } }
+        let n = std.num.parse_u64(text) ?? RELEASE_PART_MAX
+        if n >= RELEASE_PART_MAX { return .None }
+        out[at] = n
+        at += 1
+    }
+    if at == 3 { .Some(out) } else { .None }
+}
+
+pub fn release_is_newer(version: str, than: str) -> bool {
+    let .Some(new) = release_numbers(version) else { return false }
+    let .Some(old) = release_numbers(than) else { return false }
+    for i in 0..3u64 { if new[i] != old[i] { return new[i] > old[i] } }
+    false
+}
+
+fn release_name_is_plain(name: str) -> bool {
+    if name.is_empty() || name.len() > RELEASE_NAME_BYTES || name.starts_with(".") || name.starts_with("-") || name.contains("..") { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '_'
+        if !plain { return false }
+    }
+    true
+}
+
+fn release_sum_is_whole(sum: str) -> bool {
+    if sum.len() != 64 { return false }
+    for i in 0..sum.len() { if !std.enc.is_lower_hex_byte(sum.byte(i)) { return false } }
+    true
+}
+
+fn release_is_signed(bytes: [u8], signature: [u8], keys: [str]) -> bool {
+    for text in keys {
+        let key: [u8; 32] = [0u8; 32]
+        let filled = std.enc.hex_decode(text, mut key) catch { std.Malformed { .. } => 0u64 }
+        if filled == 32 && std.crypto.ed25519_verify_bytes(key, bytes, signature) == .Valid { return true }
+    }
+    false
+}
+
+pub fn release_read(bytes: [u8], signature: [u8], keys: [str]) -> Release fails { Trouble } {
+    if bytes.len > RELEASE_MANIFEST_BYTES { fail .TooLarge { bytes: bytes.len } }
+    if signature.len != RELEASE_SIGNATURE_BYTES || !release_is_signed(bytes, signature, keys) {
+        fail .Refused { why: "the release is not signed by BloodType's key, so it was not used" }
+    }
+    let release: Release = std.json.decode_bytes(bytes) catch { std.json.Bad { .. } => fail .Broken { why: "the description of the release cannot be read" } }
+    if release.schema != RELEASE_SCHEMA { fail .Unsupported { what: "this kind of release" } }
+    if release_numbers(release.version) is .None { fail .Broken { why: "the release has no proper version number" } }
+    release.notes.truncate(RELEASE_NOTES_MAX)
+    release.notes = [note.clone() for note in release.notes if note.text.len() <= RELEASE_NOTE_BYTES]
+    release
+}
+
+pub fn release_file(release: Release, system: str) -> ReleaseFile fails { Trouble } {
+    for file in release.files {
+        if file.system != system { continue }
+        if !release_name_is_plain(file.name) || !release_sum_is_whole(file.sha256) { fail .Broken { why: "the release describes its download wrongly" } }
+        if file.bytes == 0 || file.bytes > RELEASE_PACKAGE_BYTES { fail .TooLarge { bytes: file.bytes } }
+        return file.clone()
+    }
+    fail .Missing { what: "a build for this computer in the new release" }
+}
+
+pub fn release_day(published_at: str) -> str {
+    let at = std.time.parse_rfc3339(published_at) catch { std.Malformed { .. } => return "" }
+    release_date(std.time.utc(at))
+}
+
+pub fn release_moment(at: std.time.DateTime) -> str {
+    let hour = std.num.parse_u64(std.time.format_civil(at, "%H")) ?? 0
+    let shown = if hour % 12 == 0 { 12 } else { hour % 12 }
+    "${release_date(at)}, $shown:${std.time.format_civil(at, "%M")} ${if hour < 12 { "AM" } else { "PM" }}"
+}
+
+fn release_date(day: std.time.DateTime) -> str {
+    let months: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let month = std.num.parse_u64(std.time.format_civil(day, "%m")) ?? 0
+    let date = std.num.parse_u64(std.time.format_civil(day, "%d")) ?? 0
+    if month < 1 || month > 12 || date == 0 { return "" }
+    "${months[month - 1]} $date, ${std.time.format_civil(day, "%Y")}"
+}
+
+pub fn release_size(bytes: u64) -> str {
+    if bytes < 1_000_000 { return "${(bytes + 999) / 1_000} KB" }
+    let tenths = (bytes + 50_000) / 100_000
+    "${tenths / 10}.${tenths % 10} MB"
+}

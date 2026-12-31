@@ -1,0 +1,159 @@
+namespace blood_type
+
+const ASKS_MAX: u64 = 64
+const ICON_ASKS_MAX: u64 = 512
+const ANSWERS_MAX: u64 = 1024
+const RINGS_READ: u64 = 1024
+
+pub struct Mail {
+    search: std.sync.Channel<Ask>
+    deep: std.sync.Channel<Ask>
+    look: std.sync.Channel<Ask>
+    icon: std.sync.Channel<Ask>
+    system: std.sync.Channel<Ask>
+    index: std.sync.Channel<Ask>
+    drive: std.sync.Channel<Ask>
+    release: std.sync.Channel<Ask>
+    answers: std.sync.Channel<Answer>
+    ring: std.os.Fd
+    heard: std.os.Fd
+    newest_query: std.sync.Atomic<u64>
+    newest_look: std.sync.Atomic<u64>
+    newest_glob: std.sync.Atomic<u64>
+    newest_count: std.sync.Atomic<u64>
+    newest_drives: std.sync.Atomic<u64>
+    newest_release: std.sync.Atomic<u64>
+    lanes_left: std.sync.Atomic<u64>
+    closing: std.sync.Atomic<bool>
+}
+
+pub fn Mail.open() -> Mail needs { std.sys.Unix } fails { Trouble } {
+    let (ring, heard) = std.sys.Unix.pair_nonblocking() catch { e => fail Trouble.Broken { why: "the wake-up line cannot be opened: ${e.kind.message()}" } }
+    Mail {
+        search: std.sync.Channel.new<Ask>(ASKS_MAX)
+        deep: std.sync.Channel.new<Ask>(ASKS_MAX)
+        look: std.sync.Channel.new<Ask>(ASKS_MAX)
+        icon: std.sync.Channel.new<Ask>(ICON_ASKS_MAX)
+        system: std.sync.Channel.new<Ask>(ASKS_MAX)
+        index: std.sync.Channel.new<Ask>(ASKS_MAX)
+        drive: std.sync.Channel.new<Ask>(ASKS_MAX)
+        release: std.sync.Channel.new<Ask>(ASKS_MAX)
+        answers: std.sync.Channel.new<Answer>(ANSWERS_MAX)
+        ring: move ring
+        heard: move heard
+        newest_query: std.sync.Atomic.new(0)
+        newest_look: std.sync.Atomic.new(0)
+        newest_glob: std.sync.Atomic.new(0)
+        newest_count: std.sync.Atomic.new(0)
+        newest_drives: std.sync.Atomic.new(0)
+        newest_release: std.sync.Atomic.new(0)
+        lanes_left: std.sync.Atomic.new(0)
+        closing: std.sync.Atomic.new(false)
+    }
+}
+
+pub fn Mail.wake_fd(m: Mail) -> i32 { m.heard.borrow().raw_fd() }
+
+pub fn Mail.ask(m: Mail, move ask: Ask) -> Option<Ask> {
+    match ask {
+        .Find { query } => m.newest_query.store(query.serial, .Release)
+        .Preview { serial, .. } => m.newest_look.store(serial, .Release)
+        .TryGlob { serial, .. } => m.newest_glob.store(serial, .Release)
+        .CountFiles { serial, .. } => m.newest_count.store(serial, .Release)
+        .FindDrives { serial, .. } => m.newest_drives.store(serial, .Release)
+        .GetRelease { serial, .. } => m.newest_release.store(serial, .Release)
+        _ => {}
+    }
+    let sent = match lane_of(ask) {
+        .Search => m.search.try_send(move ask)
+        .Deep => m.deep.try_send(move ask)
+        .Look => m.look.try_send(move ask)
+        .Icon => m.icon.try_send(move ask)
+        .System => m.system.try_send(move ask)
+        .Index => m.index.try_send(move ask)
+        .Drive => m.drive.try_send(move ask)
+        .Release => m.release.try_send(move ask)
+    }
+    match move sent {
+        .Ok(_) => .None
+        .Err(.Full { item }) => .Some(move item)
+        .Err(.Closed { .. }) => .None
+    }
+}
+
+pub fn Mail.hand_names(m: Mail, move names: Names) -> bool { m.search.send(Ask.Take { names: move names }) is .Ok(_) }
+
+pub fn Mail.hand_recent(m: Mail, move entries: Vec<Entry>) -> bool { m.search.send(Ask.TakeRecent { entries: move entries }) is .Ok(_) }
+
+pub fn Mail.stop_release(m: Mail) { m.newest_release.store(0, .Release) }
+
+pub fn Mail.release_is_old(m: Mail, serial: u64) -> bool { m.is_closing() || m.newest_release.load(.Acquire) != serial }
+
+pub fn Mail.stop_count(m: Mail) { m.newest_count.store(0, .Release) }
+
+pub fn Mail.answer(m: Mail, move answer: Answer) needs { std.sys.Net } {
+    if m.answers.send(move answer) is .Ok(_) { let _ = try std.sys.Net.send(m.ring, "a") }
+}
+
+pub fn Mail.collect(m: Mail) -> Vec<Answer> needs { std.sys.Net } {
+    let rings = std.bytes.Bytes.new()
+    let _ = try std.sys.Net.recv_upto(m.heard, mut rings, RINGS_READ)
+    let out: Vec<Answer> = []
+    let _ = m.answers.drain(mut out)
+    out
+}
+
+pub fn Mail.is_closing(m: Mail) -> bool { m.closing.load(.Acquire) }
+
+pub fn Mail.query_is_old(m: Mail, serial: u64) -> bool { m.is_closing() || m.newest_query.load(.Acquire) != serial }
+
+pub fn Mail.look_is_old(m: Mail, serial: u64) -> bool { m.is_closing() || m.newest_look.load(.Acquire) != serial }
+
+pub fn Mail.glob_is_old(m: Mail, serial: u64) -> bool { m.is_closing() || m.newest_glob.load(.Acquire) != serial }
+
+pub fn Mail.count_is_old(m: Mail, serial: u64) -> bool { m.is_closing() || m.newest_count.load(.Acquire) != serial }
+
+pub fn Mail.drives_are_old(m: Mail, serial: u64) -> bool { m.is_closing() || m.newest_drives.load(.Acquire) != serial }
+
+pub fn Mail.lane_begins(m: Mail) { let _ = m.lanes_left.fetch_add(1, .AcqRel) }
+
+pub fn Mail.lane_ends(m: Mail) { let _ = m.lanes_left.fetch_sub(1, .AcqRel) }
+
+pub fn Mail.lanes_ended(m: Mail) -> bool { m.lanes_left.load(.Acquire) == 0 }
+
+pub fn Mail.close_asks(m: Mail) {
+    m.closing.store(true, .Release)
+    m.newest_query.store(std.u64.MAX, .Release)
+    m.search.close()
+    m.deep.close()
+    m.look.close()
+    m.icon.close()
+    m.system.close()
+    m.index.close()
+    m.drive.close()
+    m.release.close()
+    m.answers.close()
+}
+
+pub fn Mail.shut(move m: Mail) needs { std.sys.Net } {
+    let Mail { search, deep, look, icon, system, index, drive, release, answers, ring, heard, newest_query, newest_look, newest_glob, newest_count, newest_drives, newest_release, lanes_left, closing } = m
+    search.release()
+    deep.release()
+    look.release()
+    icon.release()
+    system.release()
+    index.release()
+    drive.release()
+    release.release()
+    answers.release()
+    std.sys.Net.close_quiet(move ring)
+    std.sys.Net.close_quiet(move heard)
+    let _ = std.sync.Atomic.into_inner(move newest_query)
+    let _ = std.sync.Atomic.into_inner(move newest_look)
+    let _ = std.sync.Atomic.into_inner(move newest_glob)
+    let _ = std.sync.Atomic.into_inner(move newest_count)
+    let _ = std.sync.Atomic.into_inner(move newest_drives)
+    let _ = std.sync.Atomic.into_inner(move newest_release)
+    let _ = std.sync.Atomic.into_inner(move lanes_left)
+    let _ = std.sync.Atomic.into_inner(move closing)
+}

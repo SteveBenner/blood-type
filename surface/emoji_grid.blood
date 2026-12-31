@@ -1,0 +1,49 @@
+namespace blood_type
+
+priv fn emoji_grid_picture(s: blood_type.State, entry: Entry) -> Option<ui.ImageId> {
+    if s.panel.pictures.shown(panel_picture_name(entry, panel_pixels(s, 32.0))) is .Some(found) {
+        let (image, _, _) = found
+        return .Some(image)
+    }
+    .None
+}
+
+priv fn emoji_grid_cell(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, at: u64) {
+    let slot = s.panel.slots[at]
+    let chosen = at == s.panel.chosen
+    let pressed = s.panel.pressed == .Some(at)
+    let hovered = s.panel.hover == .Some(at)
+    let ground: Option<ui.Color> = if pressed { .Some(k.row_pressed) } else if chosen { .Some(k.selected) } else if hovered { .Some(k.row_hover) } else { .None }
+    let size = k.u(PANEL_CELL)
+    let image = emoji_grid_picture(s, s.panel.hits[at].entry)
+    k.placed(mut v, "cell$at", ui.Rect.new(k.u(slot.x), k.u(slot.y), size, size), ui.Style { bg: ground, radius: k.row_radius() }, { mut v =>
+        if image is .Some(picture) {
+            let across = k.u(32.0)
+            k.place(mut v, "picture", ui.Rect.new(k.u(8.0), k.u(8.0), across, across), ui.Style {}) { mut v =>
+                v.image("image", ui.Size { w: across, h: across }, picture)
+            }
+        } else {
+            k.fill(mut v, ui.Rect.new(k.u(12.0), k.u(12.0), k.u(24.0), k.u(24.0)), k.raised, k.u(4.0))
+        }
+    }, { mut v => panel_listen_row(mut v, at) })
+}
+
+pub fn panel_emoji(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
+    let wide = s.shared.settings.show_preview
+    let across = k.u(if wide { 400.0 } else { 640.0 })
+    let view = panel_view_height(s)
+    let scroll = s.panel.scroll
+    k.cut_heard(mut v, "grid", ui.Rect.new(0.0, k.u(1.0), across, k.u(view - 1.0)), 0.0, k.u(scroll + 1.0), across, { mut v =>
+        let text_x = k.u(if wide { 18.0 } else { 40.0 })
+        for heading in s.panel.headings {
+            if heading.y + PANEL_HEADING <= scroll || heading.y >= scroll + view { continue }
+            k.ink(mut v, heading.title, .MetaStrong, k.text_quiet, ui.Rect.new(text_x, k.u(heading.y + 8.0), across - text_x * 2.0, k.u(16.0)), .Left, .Right)
+        }
+        for at in 0..s.panel.slots.len() {
+            let y = s.panel.slots[at].y
+            if y + PANEL_CELL <= scroll { continue }
+            if y >= scroll + view { break }
+            emoji_grid_cell(k, s, mut v, at)
+        }
+    }, { mut v => panel_wheel(mut v) })
+}

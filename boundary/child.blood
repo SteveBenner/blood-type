@@ -1,0 +1,194 @@
+namespace blood_type
+
+const CHILD_SLICE_NS: u64 = 20_000_000
+const CHILD_MS_NS: u64 = 1_000_000
+const CHILD_LINE_BYTES: u64 = 65_536
+
+pub struct Output {
+    exit: std.sys.Exit
+    bytes: Vec<u8>
+    stopped: bool
+}
+
+pub fn Output.ok(o: Output) -> bool {
+    !o.stopped && match o.exit {
+        .Code(code) => code == 0
+        .Signal { .. } => false
+        .Unknown => false
+    }
+}
+
+pub fn Output.text(o: Output) -> str { std.text.from_utf8_lossy(o.bytes.view_of()) }
+
+fn child_trouble(program: str, e: std.sys.IoError) -> Trouble {
+    match e.kind {
+        .NotFound => Trouble.Missing { what: program.clone() }
+        .TimedOut => Trouble.TimedOut { what: program.clone() }
+        .Denied => Trouble.Refused { why: "$program: ${e.kind.message()}" }
+        _ => Trouble.Broken { why: "$program: ${e.kind.message()}" }
+    }
+}
+
+fn child_command(argv: [str]) -> std.sys.Command {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    cmd
+}
+
+fn child_options() -> std.sys.SpawnOptions {
+    std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null
+        stdout: std.sys.Stream.Capture
+        stderr: std.sys.Stream.Null
+        own_group: true
+        reset_sigpipe: true
+    }
+}
+
+fn child_start(argv: [str], env: Option<Vec<str>>) -> std.sys.IoChild needs { std.sys.Process } fails { Trouble } {
+    if argv.len() == 0 { fail .Missing { what: "program" } }
+    let cmd = child_command(argv)
+    cmd.env = env.clone()
+    std.sys.spawn_io(cmd, child_options()) catch { e => fail child_trouble(argv[0], e) }
+}
+
+fn child_read(mut child: std.sys.IoChild, mut into: std.bytes.Bytes, deadline: u64, program: str) -> Option<u64> needs { std.sys.Clock } fails { Trouble } {
+    let now = std.sys.Clock.now()
+    if now >= deadline { fail .TimedOut { what: program.clone() } }
+    let wait = std.num.min(deadline - now, CHILD_SLICE_NS)
+    try {
+        Option<u64>.Some(child.read_stdout_within(mut into, wait)?)
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if !(kind is .TimedOut) { fail child_trouble(program, std.sys.IoError { kind, path }) }
+            Option<u64>.None
+        }
+    }
+}
+
+fn child_finish(move child: std.sys.IoChild, deadline: u64, program: str) -> std.sys.Exit needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let held = child
+    while true {
+        let now = std.sys.Clock.now()
+        if now >= deadline { break }
+        let seen: Result<Option<std.sys.Exit>, std.sys.IoError> = try held.wait_within(std.num.min(deadline - now, CHILD_SLICE_NS))
+        match seen {
+            .Ok(found) => {
+                if found is .Some(exit) {
+                    std.sys.IoChild.abort(move held)
+                    return exit
+                }
+            }
+            .Err(e) => {
+                std.sys.IoChild.abort(move held)
+                fail child_trouble(program, e)
+            }
+        }
+    }
+    std.sys.IoChild.abort(move held)
+    fail .TimedOut { what: program.clone() }
+}
+
+pub fn run(argv: [str], limit_bytes: u64, timeout_ms: u64, stop: () -> bool) -> Output needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    child_capture(argv, .None, limit_bytes, timeout_ms, stop)?
+}
+
+pub fn run_in(argv: [str], env: [str], limit_bytes: u64, timeout_ms: u64, stop: () -> bool) -> Output needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    child_capture(argv, .Some(env.to_vec()), limit_bytes, timeout_ms, stop)?
+}
+
+fn child_capture(argv: [str], env: Option<Vec<str>>, limit_bytes: u64, timeout_ms: u64, stop: () -> bool) -> Output needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let deadline = std.sys.Clock.now() + timeout_ms * CHILD_MS_NS
+    let child = child_start(argv, env)?
+    let got = std.bytes.Bytes.new()
+    let stopped = false
+    let trouble: Option<Trouble> = .None
+    while true {
+        if stop() {
+            stopped = true
+            break
+        }
+        let step: Result<Option<u64>, Trouble> = try child_read(mut child, mut got, deadline, argv[0])
+        match step {
+            .Ok(read) => {
+                if got.len() > limit_bytes {
+                    trouble = .Some(Trouble.TooLarge { bytes: limit_bytes })
+                    break
+                }
+                if read is .Some(count) {
+                    if count == 0 { break }
+                }
+            }
+            .Err(e) => {
+                trouble = .Some(e)
+                break
+            }
+        }
+    }
+    if trouble is .Some(why) {
+        std.sys.IoChild.abort(move child)
+        fail why.clone()
+    }
+    if stopped {
+        std.sys.IoChild.abort(move child)
+        return Output { exit: std.sys.Exit.Unknown, bytes: [], stopped: true }
+    }
+    let exit = child_finish(move child, deadline, argv[0])?
+    Output { exit, bytes: got.view_of().to_vec(), stopped: false }
+}
+
+fn child_hand(mut pending: std.bytes.Bytes, take: (str) -> bool) -> bool {
+    let at: u64 = 0
+    let more = true
+    while more {
+        let end = std.bytes.find_byte(pending.view_of(), at, pending.len(), '\n')
+        if end == pending.len() { break }
+        more = take(std.text.from_utf8_lossy(pending.view_range(at, end)))
+        at = end + 1
+    }
+    if at > 0 {
+        let rest = pending.view_range(at, pending.len()).to_vec()
+        pending.clear()
+        pending.push_bytes(rest.view_of())
+    }
+    more
+}
+
+pub fn lines(argv: [str], timeout_ms: u64, take: (str) -> bool) needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let deadline = std.sys.Clock.now() + timeout_ms * CHILD_MS_NS
+    let child = child_start(argv, .None)?
+    let pending = std.bytes.Bytes.new()
+    let wanted = true
+    let trouble: Option<Trouble> = .None
+    while wanted {
+        let step: Result<Option<u64>, Trouble> = try child_read(mut child, mut pending, deadline, argv[0])
+        match step {
+            .Ok(read) => {
+                wanted = child_hand(mut pending, take)
+                if pending.len() > CHILD_LINE_BYTES {
+                    trouble = .Some(Trouble.TooLarge { bytes: CHILD_LINE_BYTES })
+                    break
+                }
+                if read is .Some(count) {
+                    if count == 0 { break }
+                }
+            }
+            .Err(e) => {
+                trouble = .Some(e)
+                break
+            }
+        }
+    }
+    if trouble is .Some(why) {
+        std.sys.IoChild.abort(move child)
+        fail why.clone()
+    }
+    if !wanted {
+        std.sys.IoChild.abort(move child)
+        return
+    }
+    let exit = child_finish(move child, deadline, argv[0])?
+    let done = Output { exit, bytes: [], stopped: false }
+    if !done.ok() { fail .Broken { why: "${argv[0]} ended with $exit" } }
+    if pending.len() > 0 { let _ = take(std.text.from_utf8_lossy(pending.view_of())) }
+}

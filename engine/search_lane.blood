@@ -1,0 +1,105 @@
+namespace blood_type
+
+fn search_apps(mut f: Finder, at: Places) needs { Desk, std.sys.Fs, std.sys.Clock } {
+    let read: Result<AppList, Trouble> = try Desk.apps()
+    let said = ""
+    match move read {
+        .Ok(list) => {
+            if list.unreadable > 0 { said = "${list.unreadable} unreadable" }
+            f.apps = list.entries.clone()
+        }
+        .Err(why) => said = trouble_name(why)
+    }
+    if said == f.apps_trouble { return }
+    note(at, "apps", [("trouble", if said.is_empty() { "none" } else { said.clone() })])
+    f.apps_trouble = said
+}
+
+fn search_dig(mail: Mail, query: Query, from: u64, move seen: Vec<str>) needs { std.sys.Net } {
+    let back = mail.ask(.Dig { query: query.clone(), from, seen: move seen })
+    if back is .Some(_) { mail.answer(.Found { page: dig_failed(query, from, .TimedOut { what: "the search in files" }) }) }
+}
+
+fn search_find(mail: Mail, mut f: Finder, query: Query) needs { Desk, std.sys.Fs, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    if mail.query_is_old(query.serial) { return }
+    if !f.begin(query, mail.newest_query) { return }
+    if query.mode is .Clip {
+        search_dig(mail, query, 0, [])
+        return
+    }
+    let page = f.page()
+    if !mail.query_is_old(query.serial) { mail.answer(.Found { page }) }
+}
+
+fn search_more(mail: Mail, mut f: Finder, query: Query, from: u64) needs { Desk, std.sys.Fs, std.sys.Net } {
+    if mail.query_is_old(query.serial) || f.query.serial != query.serial { return }
+    if !f.is_spent() {
+        if from == f.total { mail.answer(.Found { page: f.page() }) }
+        return
+    }
+    if !f.can_dig() { return }
+    let seen: Vec<str> = []
+    for id in f.served.items() { seen.push(id.clone()) }
+    search_dig(mail, query, from, move seen)
+}
+
+fn search_take(mail: Mail, mut f: Finder, move names: Names) needs { Desk, std.sys.Fs, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    let first = f.names.len() == 0
+    f.names = move names
+    f.hidden = []
+    let query = f.query.clone()
+    if query.serial == 0 || mail.query_is_old(query.serial) { return }
+    if first { search_find(mail, mut f, query) } else { f.renew_files(mail.newest_query) }
+}
+
+fn search_learn(mail: Mail, mut f: Finder, at: Places, query: str, id: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    f.learned.record(query, id, finder_now())
+    search_keep(mail, f, at)
+}
+
+fn search_keep(mail: Mail, f: Finder, at: Places) needs { std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let choices = f.learned.choices()
+    let saved = try save_choices(at, choices.view_of())
+    if saved is .Err(why) { note(at, "choices_unsaved", [("why", "$why")]) }
+    mail.answer(.LearnedCount { count: choices.len() })
+}
+
+fn search_try_glob(mail: Mail, f: Finder, glob: str, serial: u64) needs { std.sys.Net } {
+    if mail.glob_is_old(serial) { return }
+    if f.count_dropped(glob, { => mail.glob_is_old(serial) }) is .Some(files) { mail.answer(.GlobCounted { serial, files }) }
+}
+
+pub fn search_lane(mail: Mail, at: Places) needs { Desk, std.sys.Fs, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    let loaded = load_choices(at)
+    if !loaded.trouble.is_empty() { note(at, "choices", [("trouble", loaded.trouble.clone())]) }
+    let f = Finder.new(at.home, Learned.from(loaded.choices.view_of()))
+    mail.answer(.LearnedCount { count: loaded.choices.len() })
+    search_apps(mut f, at)
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.search.recv()
+        let .Ok(ask) = move came else { return }
+        match move ask {
+            .Find { query } => search_find(mail, mut f, query)
+            .More { query, from } => search_more(mail, mut f, query, from)
+            .Take { names } => search_take(mail, mut f, move names)
+            .TakeRecent { entries } => f.recent = move entries
+            .Windows { classes } => f.windows = move classes
+            .RefreshApps => search_apps(mut f, at)
+            .Taste { tone, recent } => {
+                f.tone = tone
+                f.recent_emoji = move recent
+            }
+            .Learn { query, id } => search_learn(mail, mut f, at, query, id)
+            .ForgetChoices => {
+                f.learned = Learned.from([])
+                search_keep(mail, f, at)
+            }
+            .Forget { path, hidden } => {
+                f.forget(path, hidden)
+                if hidden { search_keep(mail, f, at) }
+            }
+            .TryGlob { glob, serial } => search_try_glob(mail, f, glob, serial)
+            _ => {}
+        }
+    }
+}

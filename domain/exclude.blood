@@ -1,0 +1,919 @@
+namespace blood_type
+
+priv const GLOB_MAX_BYTES: u64 = 256
+priv const GLOB_MAX_CHOICES: u64 = 64
+priv const OWN_GLOBS_MAX: u64 = 1_000
+priv const PATH_MAX_BYTES: u64 = 8_192
+
+pub fn catalog() -> Vec<CatalogGroup> {
+    [
+        catalog_group("caches", "Caches", true, .FolderName, [
+            (".cache", "Files that programs can build again"),
+            ("Cache", "Program cache folder"),
+            ("Caches", "Program cache folder"),
+            ("cache2", "Browser cache"),
+            ("GPUCache", "Graphics cache of browser based programs"),
+            ("Code Cache", "Compiled script cache of browser based programs"),
+            ("ShaderCache", "Compiled graphics shaders"),
+            (".thumbnails", "Small preview pictures"),
+            (".mypy_cache", "Python type check cache"),
+            (".pytest_cache", "Python test run cache"),
+            (".ruff_cache", "Python lint cache"),
+            (".sass-cache", "Sass compile cache"),
+            (".parcel-cache", "Parcel build cache"),
+            (".turbo", "Turborepo cache"),
+            (".nx", "Nx build cache"),
+            (".eslintcache", "ESLint result cache"),
+        ]),
+        catalog_group("packages", "Package folders", true, .FolderName, [
+            ("node_modules", "Installed JavaScript packages"),
+            (".pnpm", "pnpm package folder"),
+            (".pnpm-store", "pnpm shared store"),
+            (".npm", "npm cache"),
+            (".yarn", "Yarn cache and releases"),
+            ("bower_components", "Installed Bower packages"),
+            (".cargo", "Rust packages and tools"),
+            (".rustup", "Rust toolchains"),
+            (".m2", "Maven packages"),
+            (".gradle", "Gradle packages and cache"),
+            (".bundle", "Bundler settings and packages"),
+            (".gem", "Ruby packages"),
+            (".nuget", ".NET packages"),
+            (".composer", "PHP packages"),
+            (".venv", "Python virtual environment"),
+            ("venv", "Python virtual environment"),
+            (".tox", "tox environments"),
+            (".nox", "nox environments"),
+            ("__pycache__", "Compiled Python files"),
+            ("site-packages", "Installed Python packages"),
+            ("*.egg-info", "Python package metadata"),
+            (".ivy2", "Ivy packages"),
+            ("go/pkg/mod", "Downloaded Go modules"),
+            (".deno", "Deno packages"),
+            (".bun", "Bun packages"),
+        ]),
+        catalog_group("build_output", "Build output", true, .FolderName, [
+            ("target", "Rust and Maven build output"),
+            ("dist", "Built release files"),
+            ("build", "Build output"),
+            ("out", "Build output"),
+            (".next", "Next.js build output"),
+            (".nuxt", "Nuxt build output"),
+            (".svelte-kit", "SvelteKit build output"),
+            (".output", "Server build output"),
+            (".angular", "Angular build cache"),
+            (".vite", "Vite cache"),
+            ("CMakeFiles", "CMake work files"),
+            ("cmake-build-*", "CMake build folders"),
+            ("DerivedData", "Xcode build output"),
+            (".build", "Swift and other build output"),
+            ("coverage", "Coverage reports"),
+            (".nyc_output", "Coverage data"),
+            (".zig-cache", "Zig build cache"),
+            ("zig-out", "Zig build output"),
+            (".terraform", "Terraform providers and modules"),
+        ]),
+        catalog_group("version_control", "Version control", true, .FolderName, [
+            (".git", "Git data"),
+            (".hg", "Mercurial data"),
+            (".svn", "Subversion data"),
+            (".bzr", "Bazaar data"),
+            (".jj", "Jujutsu data"),
+            ("CVS", "CVS data"),
+        ]),
+        catalog_group("scratch", "Scratch and sync", true, .FolderName, [
+            (".scratch", "Throwaway work files"),
+            (".tmp", "Temporary files"),
+            ("tmp", "Temporary files"),
+            ("temp", "Temporary files"),
+            (".temp", "Temporary files"),
+            (".stversions", "Old versions kept by Syncthing"),
+            (".stfolder", "Syncthing marker"),
+        ]),
+        catalog_group("app_data", "Program data", true, .FolderName, [
+            ("snap", "Data of snap programs"),
+            (".var", "Data of Flatpak programs"),
+            (".local/share/Steam", "Steam games and data"),
+            (".steam", "Steam data"),
+            (".wine", "Wine system folder"),
+            (".local/share/containers", "Container images"),
+            (".docker", "Docker data"),
+            (".vagrant.d", "Vagrant boxes"),
+            ("VirtualBox VMs", "Virtual machines"),
+            (".android", "Android emulator data"),
+            (".ollama", "Downloaded language models"),
+            (".mozilla", "Firefox profiles"),
+            (".config", "Program settings"),
+            (".local", "Program data"),
+        ]),
+        drive_group("cloud", "Cloud drive leftovers", [
+            (".git*", "Git data and settings"),
+            (".dropbox*", "Dropbox work files"),
+            (".tmp.drive*", "Google Drive transfers"),
+            (".shortcut-targets-by-id", "Google Drive shortcut targets"),
+            (".debris", "Files that MEGA replaced"),
+            ("._sync_*", "Nextcloud sync data"),
+            (".sync_*.db*", "Nextcloud sync data"),
+            (".nextcloudsync.log*", "Nextcloud sync log"),
+            (".owncloudsync.log*", "ownCloud sync log"),
+            (".fuse_hidden*", "Deleted file that is still open"),
+            (".nfs*", "Deleted file that is still open"),
+            (".smbdelete*", "Deleted file that is still open"),
+            (".goutputstream-*", "Unfinished save"),
+            (".~lock.*", "LibreOffice lock file"),
+        ]),
+        catalog_group("trash", "Trash and system folders", true, .FolderName, [
+            (".Trash", "Deleted files"),
+            (".Trash-*", "Deleted files on another drive"),
+            ("$$RECYCLE.BIN", "Deleted files on a Windows drive"),
+            (".local/share/Trash", "Deleted files"),
+            ("System Volume Information", "Windows drive data"),
+            (".Spotlight-V100", "macOS search data"),
+            (".fseventsd", "macOS change log"),
+            (".TemporaryItems", "macOS temporary files"),
+        ]),
+        catalog_group("working_copies", "Extra working copies", false, .FolderName, [
+            (".*-wt", "Extra Git working copies"),
+            (".worktrees", "Extra Git working copies"),
+        ]),
+        hidden_group(),
+        catalog_group("file_junk", "Leftover files", true, .FileName, [
+            ("*~", "Editor backup copy"),
+            (".DS_Store", "macOS folder view data"),
+            ("Thumbs.db", "Windows picture cache"),
+            ("desktop.ini", "Windows folder settings"),
+            ("._*", "macOS resource copy"),
+            ("*.swp", "Editor swap file"),
+            ("*.swo", "Editor swap file"),
+            ("*.tmp", "Temporary file"),
+            ("*.temp", "Temporary file"),
+            ("*.bak", "Backup copy"),
+            ("*.part", "Unfinished download"),
+            ("*.crdownload", "Unfinished download"),
+            ("*.partial", "Unfinished download"),
+            ("*.lock", "Lock file"),
+            ("~$$*", "Office lock file"),
+        ]),
+        catalog_group("compiled_files", "Compiled files", true, .FileName, [
+            ("*.o", "Compiled object"),
+            ("*.a", "Static library"),
+            ("*.so", "Shared library"),
+            ("*.dylib", "Shared library"),
+            ("*.dll", "Shared library"),
+            ("*.lib", "Library"),
+            ("*.obj", "Compiled object"),
+            ("*.pdb", "Debug symbols"),
+            ("*.pyc", "Compiled Python"),
+            ("*.pyo", "Compiled Python"),
+            ("*.class", "Compiled Java"),
+            ("*.rlib", "Rust library"),
+            ("*.rmeta", "Rust metadata"),
+            ("*.wasm", "WebAssembly module"),
+            ("*.map", "Source map"),
+        ]),
+        catalog_group("disk_images", "Disk images and models", false, .FileName, [
+            ("*.iso", "Disc image"),
+            ("*.img", "Disk image"),
+            ("*.qcow2", "Virtual machine disk"),
+            ("*.vdi", "Virtual machine disk"),
+            ("*.vmdk", "Virtual machine disk"),
+            ("*.vhdx", "Virtual machine disk"),
+            ("*.gguf", "Language model weights"),
+            ("*.safetensors", "Model weights"),
+        ]),
+    ]
+}
+
+priv fn catalog_group(id: str, title: str, on: bool, shape: GlobShape, move rows: Vec<(str, str)>) -> CatalogGroup {
+    let globs: Vec<CatalogGlob> = []
+    for row in rows {
+        let glob = row.0.clone()
+        let actual = if has_byte(glob, '/') {
+            GlobShape.PathUnderHome
+        } else if glob == ".eslintcache" {
+            GlobShape.FileName
+        } else {
+            shape
+        }
+        globs.push(CatalogGlob { glob, shape: actual, reason: row.1.clone() })
+    }
+    CatalogGroup { id: id.clone(), title: title.clone(), on, globs }
+}
+
+priv fn drive_group(id: str, title: str, move rows: Vec<(str, str)>) -> CatalogGroup {
+    let base = catalog_group(id, title, true, .AnyName, move rows)
+    CatalogGroup { drives_only: true, ..base }
+}
+
+priv fn hidden_group() -> CatalogGroup {
+    CatalogGroup {
+        id: "hidden",
+        title: "Hidden files and folders",
+        on: false,
+        globs: [
+            CatalogGlob { glob: ".*", shape: .FolderName, reason: "Hidden folder" },
+            CatalogGlob { glob: ".*", shape: .FileName, reason: "Hidden file" },
+        ],
+    }
+}
+
+priv fn has_byte(text: str, byte: u8) -> bool {
+    let bytes: [u8] = text
+    std.bytes.find_byte(bytes, 0, bytes.len, byte) < bytes.len
+}
+
+@derive(Copy)
+priv struct Range {
+    low: u32
+    high: u32
+}
+
+priv enum Token {
+    Literal(u32)
+    One
+    Set { ranges: Vec<Range>, negate: bool }
+    Star
+    Deep
+    DirsStart
+    DirsRest
+}
+
+priv enum Shape {
+    Exact { text: str }
+    Affix { before: str, after: str }
+    General { tokens: Vec<Token> }
+}
+
+@derive(Copy)
+priv struct Rule {
+    at: u64
+    keep: bool
+    folders: bool
+    files: bool
+    drives_only: bool
+}
+
+priv struct Wild {
+    rule: Rule
+    absolute: bool
+    shape: Shape
+}
+
+priv struct Listed {
+    at: u64
+    text: str
+    wild: bool
+    folders: bool
+    files: bool
+    holdable: bool
+}
+
+priv struct Negated {
+    at: u64
+    leaf: str
+    wild: bool
+    tokens: Vec<Token>
+}
+
+pub struct Filter {
+    priv home: str
+    priv fold: bool
+    priv windows: bool
+    priv drives: Vec<str>
+    priv drives_off: Vec<str>
+    priv names: Map<str, Vec<Rule>>
+    priv wild: Vec<Wild>
+    priv paths: Vec<Wild>
+    priv folder_names: Vec<str>
+    priv file_names: Vec<str>
+    pub skipped: u64
+}
+
+priv struct Build {
+    filter: Filter
+    listed: Vec<Listed>
+    negated: Vec<Negated>
+    next: u64
+}
+
+pub fn Filter.compile(rules: Rules, home: str, drives: [Drive]) -> Filter {
+    let platform = std.os.target()
+    let fold = match platform {
+        .MacOs | .Windows => true,
+        .Linux | .Wasm => false,
+    }
+    let windows = match platform {
+        .Windows => true,
+        .Linux | .MacOs | .Wasm => false,
+    }
+    let build = Build {
+        filter: Filter {
+            home: "",
+            fold,
+            windows,
+            drives: [],
+            drives_off: [],
+            names: Map.new(),
+            wild: [],
+            paths: [],
+            folder_names: [],
+            file_names: [],
+            skipped: 0,
+        },
+        listed: [],
+        negated: [],
+        next: 0,
+    }
+    build.filter.home = plain_path(home, fold, windows)
+    for drive in drives {
+        let root = plain_path(drive.path, fold, windows)
+        if drive_is_on(rules, drive) { build.filter.drives.push(root) } else { build.filter.drives_off.push(root) }
+    }
+    let groups = catalog()
+    for group in groups {
+        if !(group.on && !rules.groups_off.contains(group.id) || rules.groups_on.contains(group.id)) {
+            continue
+        }
+        for entry in group.globs {
+            if rules.globs_off.contains(entry.glob) {
+                continue
+            }
+            let folders = match entry.shape {
+                .FolderName | .AnyName | .PathUnderHome => true,
+                .FileName => false,
+            }
+            let files = match entry.shape {
+                .FileName | .AnyName | .PathUnderHome => true,
+                .FolderName => false,
+            }
+            add_glob(mut build, entry.glob, folders, files, group.drives_only)
+        }
+    }
+    let own: u64 = 0
+    for glob in rules.own {
+        if !glob.on {
+            continue
+        }
+        own += 1
+        if own > OWN_GLOBS_MAX || glob_problem(glob.glob) is .Some(_) {
+            build.filter.skipped += 1
+            continue
+        }
+        add_glob(mut build, glob.glob, true, true, false)
+    }
+    index_lists(mut build)
+    let Build { filter, .. } = move build
+    filter
+}
+
+priv fn add_glob(mut build: Build, glob: str, folders: bool, files: bool, drives_only: bool) {
+    let bytes: [u8] = glob
+    let keep = bytes.len > 0 && bytes[0] == '!'
+    let body: str = if keep { glob[1..bytes.len].clone() } else { glob.clone() }
+    let source: str = if build.filter.windows { slashes(body) } else { body.clone() }
+    let choices: Vec<str> = []
+    if expand(source, mut choices) is .Some(_) {
+        build.filter.skipped += 1
+        return
+    }
+    for choice in choices {
+        add_choice(mut build, choice, keep, folders, files, drives_only)
+    }
+}
+
+priv fn add_choice(mut build: Build, choice: str, keep: bool, folders: bool, files: bool, drives_only: bool) {
+    let rule = Rule { at: build.next, keep, folders, files, drives_only }
+    build.next += 1
+    let text: str = if build.filter.fold { std.text.lower(choice) } else { choice.clone() }
+    let bytes: [u8] = text
+    let start: u64 = 0
+    let end = bytes.len
+    let pathed = has_byte(text, '/')
+    let absolute = bytes.len > 0 && bytes[0] == '/'
+    while end > start && bytes[end - 1] == '/' {
+        end -= 1
+    }
+    if end == 0 {
+        return
+    }
+    let trimmed: str = text[start..end].clone()
+    let tokens = tokenize(trimmed)
+    if pathed {
+        if keep {
+            let cut = last_slash(trimmed)
+            let leaf: str = trimmed[cut..trimmed.len()].clone()
+            let leaf_tokens = tokenize(leaf)
+            let wild = !all_literal(leaf_tokens)
+            build.negated.push(Negated { at: rule.at, leaf, wild, tokens: leaf_tokens })
+        }
+        let shape = if all_literal(tokens) {
+            Shape.Exact { text: trimmed }
+        } else {
+            Shape.General { tokens }
+        }
+        build.filter.paths.push(Wild { rule, absolute, shape })
+        return
+    }
+    let literal = all_literal(tokens)
+    if keep {
+        build.negated.push(Negated { at: rule.at, leaf: trimmed.clone(), wild: !literal, tokens: tokenize(trimmed) })
+    } else if !drives_only {
+        let original: str = choice.clone()
+        build.listed.push(Listed {
+            at: rule.at,
+            text: original,
+            wild: !literal,
+            folders,
+            files,
+            holdable: !has_byte(trimmed, '['),
+        })
+    }
+    if literal {
+        match build.filter.names.get_view_str(trimmed) {
+            .Some(_) => {
+                let rows = build.filter.names.get_cloned_str(trimmed) ?? []
+                rows.push(rule)
+                build.filter.names.insert(trimmed.clone(), rows)
+            },
+            .None => {
+                build.filter.names.insert(trimmed.clone(), [rule])
+            },
+        }
+        return
+    }
+    let shape = affix(trimmed, tokens) ?? Shape.General { tokens: tokenize(trimmed) }
+    build.filter.wild.push(Wild { rule, absolute: false, shape })
+}
+
+priv fn affix(text: str, tokens: [Token]) -> Option<Shape> {
+    let stars: u64 = 0
+    for token in tokens {
+        match token {
+            .Literal(_) => {},
+            .Star | .Deep => stars += 1,
+            .One | .Set { .. } | .DirsStart | .DirsRest => return .None,
+        }
+    }
+    if stars != 1 {
+        return .None
+    }
+    let bytes: [u8] = text
+    let first = std.bytes.find_byte(bytes, 0, bytes.len, '*')
+    let after = first
+    while after < bytes.len && bytes[after] == '*' {
+        after += 1
+    }
+    .Some(Shape.Affix { before: text[0..first].clone(), after: text[after..bytes.len].clone() })
+}
+
+priv fn index_lists(mut build: Build) {
+    for listed in build.listed {
+        if !listed.holdable {
+            continue
+        }
+        let plain: str = if build.filter.fold { std.text.lower(listed.text) } else { listed.text.clone() }
+        let undone = for negated in build.negated {
+            if negated.at <= listed.at {
+                continue
+            }
+            let overlaps = if negated.wild && listed.wild {
+                true
+            } else if negated.wild {
+                glob_matches(negated.tokens, plain)
+            } else if listed.wild {
+                glob_matches(tokenize(plain), negated.leaf)
+            } else {
+                negated.leaf == plain
+            }
+            if overlaps {
+                break true
+            }
+        } else {
+            false
+        }
+        if undone {
+            continue
+        }
+        if listed.folders && !build.filter.folder_names.contains(listed.text) {
+            build.filter.folder_names.push(listed.text.clone())
+        }
+        if listed.files && !build.filter.file_names.contains(listed.text) {
+            build.filter.file_names.push(listed.text.clone())
+        }
+    }
+}
+
+pub fn Filter.index_folders(f: Filter) -> Vec<str> {
+    f.folder_names.clone()
+}
+
+pub fn Filter.index_files(f: Filter) -> Vec<str> {
+    f.file_names.clone()
+}
+
+pub fn Filter.keeps_folder(f: Filter, path: str) -> bool {
+    let subject = plain_path(path, f.fold, f.windows)
+    is_home_or_above(f, subject) || judge(f, subject, true, drive_root(f.drives, subject) > 0)
+}
+
+pub fn Filter.keeps_file(f: Filter, path: str) -> bool {
+    let subject = plain_path(path, f.fold, f.windows)
+    is_home_or_above(f, subject) || judge(f, subject, false, drive_root(f.drives, subject) > 0)
+}
+
+priv fn drive_root(roots: [str], subject: str) -> u64 {
+    for root in roots {
+        if path_under(subject, root) { return root.len() }
+    }
+    0
+}
+
+pub fn Filter.keeps_entry(f: Filter, entry: Entry) -> bool {
+    f.keeps_path(entry.path) && (!(entry.kind is .Folder) || f.keeps_folder(entry.path))
+}
+
+pub fn Filter.keeps_path(f: Filter, path: str) -> bool {
+    let subject = plain_path(path, f.fold, f.windows)
+    if is_home_or_above(f, subject) {
+        return true
+    }
+    if f.drives_off.contains(subject) || drive_root(f.drives_off, subject) > 0 {
+        return false
+    }
+    let root = drive_root(f.drives, subject)
+    let cloud = root > 0
+    let bytes: [u8] = subject
+    let start: u64 = if cloud {
+        root + 1
+    } else if under_home(f, subject) {
+        f.home.len() + 1
+    } else if bytes.len > 0 && bytes[0] == '/' {
+        1
+    } else {
+        0
+    }
+    let at = start
+    while at < bytes.len {
+        if bytes[at] == '/' && at > start {
+            let folder: str = subject[0..at].clone()
+            if !judge(f, folder, true, cloud) {
+                return false
+            }
+        }
+        at += 1
+    }
+    judge(f, subject, false, cloud)
+}
+
+priv fn under_home(f: Filter, subject: str) -> bool {
+    let home: [u8] = f.home
+    let bytes: [u8] = subject
+    bytes.len > home.len + 1 && std.bytes.starts_with(bytes, home) && bytes[home.len] == '/'
+}
+
+priv fn is_home_or_above(f: Filter, subject: str) -> bool {
+    let home: [u8] = f.home
+    let bytes: [u8] = subject
+    if bytes.len == 0 || subject == f.home {
+        return true
+    }
+    home.len > bytes.len && std.bytes.starts_with(home, bytes) && (home[bytes.len] == '/' || bytes[bytes.len - 1] == '/')
+}
+
+priv fn applies(rule: Rule, folder: bool, cloud: bool) -> bool {
+    (cloud || !rule.drives_only) && (if folder { rule.folders } else { rule.files })
+}
+
+priv fn judge(f: Filter, subject: str, folder: bool, cloud: bool) -> bool {
+    let cut = last_slash(subject)
+    let leaf: str = subject[cut..subject.len()].clone()
+    let after: u64 = 0
+    let keep = true
+    if f.names.get_view_str(leaf) is .Some(rows) {
+        for rule in rows {
+            if applies(rule, folder, cloud) && rule.at + 1 > after {
+                after = rule.at + 1
+                keep = rule.keep
+            }
+        }
+    }
+    let left = f.wild.len()
+    while left > 0 {
+        left -= 1
+        let rule = f.wild[left].rule
+        if rule.at + 1 <= after {
+            break
+        }
+        if applies(rule, folder, cloud) && shape_matches(f.wild[left].shape, leaf) {
+            after = rule.at + 1
+            keep = rule.keep
+            break
+        }
+    }
+    let rest = f.paths.len()
+    if rest == 0 {
+        return keep
+    }
+    let inside = under_home(f, subject)
+    let relative: str = if inside { subject[f.home.len() + 1..subject.len()].clone() } else { "" }
+    while rest > 0 {
+        rest -= 1
+        let rule = f.paths[rest].rule
+        if rule.at + 1 <= after {
+            break
+        }
+        if !applies(rule, folder, cloud) {
+            continue
+        }
+        let hit = if f.paths[rest].absolute {
+            shape_matches(f.paths[rest].shape, subject)
+        } else {
+            inside && shape_matches(f.paths[rest].shape, relative)
+        }
+        if hit {
+            keep = rule.keep
+            break
+        }
+    }
+    keep
+}
+
+priv fn shape_matches(shape: Shape, text: str) -> bool {
+    match shape {
+        .Exact { text: want } => want == text,
+        .Affix { before, after } => {
+            let bytes: [u8] = text
+            bytes.len >= before.len() + after.len() && std.bytes.starts_with(bytes, before) && std.bytes.ends_with(bytes, after)
+        },
+        .General { tokens } => glob_matches(tokens, text),
+    }
+}
+
+priv fn plain_path(path: str, fold: bool, windows: bool) -> str {
+    let turned: str = if windows { slashes(path) } else { path.clone() }
+    let lowered: str = if fold { std.text.lower(turned) } else { turned.clone() }
+    let bytes: [u8] = lowered
+    let end = bytes.len
+    while end > 1 && bytes[end - 1] == '/' {
+        end -= 1
+    }
+    lowered[0..end].clone()
+}
+
+priv fn slashes(text: str) -> str {
+    let out: Vec<u8> = []
+    let bytes: [u8] = text
+    for byte in bytes {
+        out.push(if byte == '\\' { '/' } else { byte })
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn last_slash(text: str) -> u64 {
+    let bytes: [u8] = text
+    let at = bytes.len
+    while at > 0 && bytes[at - 1] != '/' {
+        at -= 1
+    }
+    at
+}
+
+pub fn glob_problem(glob: str) -> Option<str> {
+    let bytes: [u8] = glob
+    if bytes.len > GLOB_MAX_BYTES {
+        return .Some("A rule can be at most 256 bytes long")
+    }
+    let start: u64 = if bytes.len > 0 && bytes[0] == '!' { 1 } else { 0 }
+    if start >= bytes.len {
+        return .Some("The rule is empty")
+    }
+    for byte in bytes {
+        if byte == 0 || byte == '\n' || byte == '\r' {
+            return .Some("A rule cannot hold a line break or a zero byte")
+        }
+    }
+    let body: str = glob[start..bytes.len].clone()
+    let choices: Vec<str> = []
+    if expand(body, mut choices) is .Some(problem) {
+        return .Some(problem)
+    }
+    for choice in choices {
+        let part: [u8] = choice
+        let named = false
+        for byte in part {
+            if byte != '/' {
+                named = true
+            }
+        }
+        if !named {
+            return .Some("The rule names nothing")
+        }
+    }
+    .None
+}
+
+priv fn set_end(bytes: [u8], open: u64) -> Option<u64> {
+    let at = open + 1
+    if at < bytes.len && (bytes[at] == '!' || bytes[at] == '^') {
+        at += 1
+    }
+    let first = at
+    while at < bytes.len {
+        if bytes[at] == ']' && at > first {
+            return .Some(at)
+        }
+        at += 1
+    }
+    .None
+}
+
+priv fn expand(glob: str, mut out: Vec<str>) -> Option<str> {
+    let bytes: [u8] = glob
+    let at: u64 = 0
+    let open: u64 = 0
+    let depth: u64 = 0
+    let cuts: Vec<u64> = []
+    while at < bytes.len {
+        let byte = bytes[at]
+        if byte == '[' {
+            let .Some(end) = set_end(bytes, at) else {
+                return .Some("A [ has no matching ], or the set is empty")
+            }
+            at = end + 1
+            continue
+        }
+        if byte == '{' {
+            if depth == 0 {
+                open = at
+            }
+            depth += 1
+        } else if byte == '}' {
+            if depth == 0 {
+                return .Some("A } has no matching {")
+            }
+            depth -= 1
+            if depth == 0 {
+                cuts.push(at)
+                let from = open + 1
+                for cut in cuts {
+                    let whole: str = glob[0..open].clone()
+                    whole.push(glob[from..cut])
+                    whole.push(glob[at + 1..bytes.len])
+                    from = cut + 1
+                    if expand(whole, mut out) is .Some(problem) {
+                        return .Some(problem)
+                    }
+                }
+                return .None
+            }
+        } else if byte == ',' && depth == 1 {
+            cuts.push(at)
+        }
+        at += 1
+    }
+    if depth > 0 {
+        return .Some("A { has no matching }")
+    }
+    if out.len() >= GLOB_MAX_CHOICES {
+        return .Some("The rule has more than 64 alternatives")
+    }
+    out.push(glob.clone())
+    .None
+}
+
+priv fn tokenize(glob: str) -> Vec<Token> {
+    let bytes: [u8] = glob
+    let tokens: Vec<Token> = []
+    let at: u64 = 0
+    while at < bytes.len {
+        let byte = bytes[at]
+        if byte == '*' {
+            let end = at
+            while end < bytes.len && bytes[end] == '*' {
+                end += 1
+            }
+            if end - at == 1 {
+                tokens.push(.Star)
+            } else if end < bytes.len && bytes[end] == '/' && (at == 0 || bytes[at - 1] == '/') {
+                tokens.push(.DirsStart)
+                tokens.push(.DirsRest)
+                end += 1
+            } else {
+                tokens.push(.Deep)
+            }
+            at = end
+        } else if byte == '?' {
+            tokens.push(.One)
+            at += 1
+        } else if byte == '[' && set_end(bytes, at) is .Some(end) {
+            let inner = at + 1
+            let negate = bytes[inner] == '!' || bytes[inner] == '^'
+            if negate {
+                inner += 1
+            }
+            let ranges: Vec<Range> = []
+            while inner < end {
+                let low = std.text.scalar_at(glob, inner)
+                inner += std.text.scalar_len(bytes[inner])
+                let high = low
+                if inner + 1 < end && bytes[inner] == '-' {
+                    high = std.text.scalar_at(glob, inner + 1)
+                    inner += 1 + std.text.scalar_len(bytes[inner + 1])
+                }
+                ranges.push(Range { low, high })
+            }
+            tokens.push(.Set { ranges, negate })
+            at = end + 1
+        } else {
+            tokens.push(.Literal(std.text.scalar_at(glob, at)))
+            at += std.text.scalar_len(byte)
+        }
+    }
+    tokens
+}
+
+priv fn all_literal(tokens: [Token]) -> bool {
+    for token in tokens {
+        match token {
+            .Literal(_) => {},
+            .One | .Set { .. } | .Star | .Deep | .DirsStart | .DirsRest => return false,
+        }
+    }
+    true
+}
+
+priv fn reach(mut states: Vec<bool>, tokens: [Token], from: u64) {
+    let at = from
+    while !states[at] {
+        states[at] = true
+        if at >= tokens.len {
+            break
+        }
+        match tokens[at] {
+            .Star | .Deep => at += 1,
+            .DirsStart => at += 2,
+            .Literal(_) | .One | .Set { .. } | .DirsRest => break,
+        }
+    }
+}
+
+priv fn in_ranges(ranges: [Range], code: u32) -> bool {
+    for range in ranges {
+        if code >= range.low && code <= range.high {
+            return true
+        }
+    }
+    false
+}
+
+priv fn glob_matches(tokens: [Token], text: str) -> bool {
+    let bytes: [u8] = text
+    if bytes.len > PATH_MAX_BYTES {
+        return false
+    }
+    let now: Vec<bool> = Vec.filled(tokens.len + 1, false)
+    let next: Vec<bool> = Vec.filled(tokens.len + 1, false)
+    reach(mut now, tokens, 0)
+    let at: u64 = 0
+    while at < bytes.len {
+        let code = std.text.scalar_at(text, at)
+        let slash = code == 47
+        for state in 0..next.len() {
+            next[state] = false
+        }
+        let alive = false
+        for state in 0..tokens.len {
+            if !now[state] {
+                continue
+            }
+            alive = true
+            match tokens[state] {
+                .Literal(want) => if code == want { reach(mut next, tokens, state + 1) },
+                .One => if !slash { reach(mut next, tokens, state + 1) },
+                .Set { ranges, negate } => if !slash && in_ranges(ranges.view_of(), code) != negate {
+                    reach(mut next, tokens, state + 1)
+                },
+                .Star => if !slash { reach(mut next, tokens, state) },
+                .Deep => reach(mut next, tokens, state),
+                .DirsStart => {
+                    reach(mut next, tokens, state + 1)
+                    if slash {
+                        reach(mut next, tokens, state + 2)
+                    }
+                },
+                .DirsRest => {
+                    reach(mut next, tokens, state)
+                    if slash {
+                        reach(mut next, tokens, state + 1)
+                    }
+                },
+            }
+        }
+        if !alive {
+            return false
+        }
+        std.mem.swap(mut now, mut next)
+        at += std.text.scalar_len(bytes[at])
+    }
+    now[tokens.len]
+}

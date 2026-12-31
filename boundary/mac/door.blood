@@ -1,0 +1,71 @@
+namespace blood_type.mac
+
+const APP_EVENTS: u32 = 0x61657674
+const REOPEN_EVENT: u32 = 0x72617070
+const STARTED_BY: str = "XPC_SERVICE_NAME"
+const STARTED_AS_APP: str = "application.io.github.SteveBenner.BloodType"
+
+pub shareable extern service Door {
+    @c_symbol("blood_type_app_reopened")
+    fn reopened() -> std.ffi.CFn<fn(u64, u64, u64) -> i16>
+    @target(os: "macos")
+    fn install(class: u32, event: u32, handler: std.ffi.CFn<fn(u64, u64, u64) -> i16>, line: u64, system: u8) -> i16 = "AEInstallEventHandler"
+    @target(os: "macos")
+    fn text_new(maker: u64, @ptr bytes: [u8], count: i64, encoding: u32, outside: u8) -> u64 = "CFStringCreateWithBytes"
+    @target(os: "macos")
+    fn text_length(text: u64) -> i64 = "CFStringGetLength"
+    @target(os: "macos")
+    fn release(thing: u64) = "CFRelease"
+    @target(os: "macos")
+    fn font_new(name: u64, size: f64, matrix: u64) -> u64 = "CTFontCreateWithName"
+    @target(os: "macos")
+    fn styled_new(maker: u64, most: i64) -> u64 = "CFAttributedStringCreateMutable"
+    @target(os: "macos")
+    fn styled_put(styled: u64, move range: TextRange, text: u64) = "CFAttributedStringReplaceString"
+    @target(os: "macos")
+    fn styled_mark(styled: u64, move range: TextRange, key: u64, value: u64) = "CFAttributedStringSetAttribute"
+    @target(os: "macos")
+    fn line_new(styled: u64) -> u64 = "CTLineCreateWithAttributedString"
+    @target(os: "macos")
+    fn line_ink(line: u64, sheet: u64) -> InkRect = "CTLineGetImageBounds"
+    @target(os: "macos")
+    fn line_draw(line: u64, sheet: u64) = "CTLineDraw"
+    @target(os: "macos")
+    fn space_new() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    @target(os: "macos")
+    fn sheet_new(bytes: u64, wide: u64, tall: u64, bits: u64, row: u64, space: u64, layout: u32) -> u64 = "CGBitmapContextCreate"
+    @target(os: "macos")
+    fn sheet_scale(sheet: u64, x: f64, y: f64) = "CGContextScaleCTM"
+    @target(os: "macos")
+    fn sheet_pen(sheet: u64, x: f64, y: f64) = "CGContextSetTextPosition"
+    @target(os: "macos")
+    fn sheet_done(sheet: u64) = "CGContextFlush"
+    @target(os: "macos")
+    fn sheet_bytes(sheet: u64) -> u64 = "CGBitmapContextGetData"
+    @target(os: "macos")
+    fn sheet_row(sheet: u64) -> u64 = "CGBitmapContextGetBytesPerRow"
+    @target(os: "macos")
+    fn class_named(@ptr name: [u8]) -> u64 = "objc_getClass"
+    @target(os: "macos")
+    fn word_named(@ptr name: [u8]) -> u64 = "sel_registerName"
+    @target(os: "macos")
+    fn send(target: u64, word: u64, with: u64) -> u64 = "objc_msgSend"
+    fn copy(@ptr mut into: [u8], from: u64, count: u64) -> u64 = "memcpy"
+    fn ring(line: i32, @ptr byte: [u8], count: u64) -> i64 = "write"
+}
+
+@c_fn("blood_type_app_reopened")
+fn app_reopened(_event: u64, _reply: u64, line: u64) -> i16 needs { Door } {
+    let _ = Door.ring(line.to_i32(), [1u8], 1)
+    0
+}
+
+fn listen_for_reopen(line: i32) -> bool needs { Door } {
+    if std.os.target_os() != 1 { return true }
+    Door.install(APP_EVENTS, REOPEN_EVENT, Door.reopened(), line.to_u64(), 0) == 0
+}
+
+pub fn opened_as_app() -> bool needs { std.sys.Env } {
+    let by = std.sys.Env.snapshot().get(STARTED_BY) ?? ""
+    by.starts_with(STARTED_AS_APP)
+}

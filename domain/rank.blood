@@ -1,0 +1,311 @@
+namespace blood_type
+
+priv const WEIGHT_EXACT: i64 = 100_000_000_000
+priv const WEIGHT_LEARNED_SAME: i64 = 20_000_000_000
+pub const WEIGHT_LEARNED_PREFIX: i64 = 10_000_000_000
+pub const WEIGHT_PREFIX: i64 = 1_000_000_000
+pub const WEIGHT_WORD_START: i64 = 100_000_000
+priv const WEIGHT_FUZZY: i64 = 1_000
+priv const WEIGHT_NAME_MATCH: i64 = 4
+priv const WEIGHT_KEYWORD_LETTER: i64 = 16
+priv const RECENCY_TOP: i64 = 999
+priv const HALF_LIFE_OPEN_S: i64 = 604_800
+priv const HALF_LIFE_CHANGE_S: i64 = 2_592_000
+priv const QUERY_MAX_BYTES: u64 = 256
+priv const QUERY_MAX_WORDS: u64 = 16
+
+pub struct Learned {
+    priv rows: Vec<Choice>
+}
+
+@derive(Copy)
+priv struct Boost {
+    tier: i64
+    last: i64
+}
+
+priv struct Needle {
+    text: str
+    words: Vec<str>
+    mask: u64
+}
+
+pub fn Learned.from(choices: [Choice]) -> Learned {
+    let rows: Vec<Choice> = []
+    for choice in choices {
+        rows.push(Choice { query: normal_query(choice.query), id: choice.id.clone(), times: choice.times, last: choice.last })
+    }
+    if rows.len() > CHOICES_CAP {
+        rows.sort_by { a, b => b.last.cmp(a.last) }
+        rows.truncate(CHOICES_CAP)
+    }
+    Learned { rows }
+}
+
+pub fn Learned.record(mut l: Learned, query: str, id: str, now: i64) {
+    let normal = normal_query(query)
+    let oldest: u64 = 0
+    for at in 0..l.rows.len() {
+        if l.rows[at].id == id && l.rows[at].query == normal {
+            if l.rows[at].times < std.u32.MAX {
+                l.rows[at].times += 1
+            }
+            l.rows[at].last = now
+            return
+        }
+        if l.rows[at].last < l.rows[oldest].last {
+            oldest = at
+        }
+    }
+    let row = Choice { query: normal, id: id.clone(), times: 1, last: now }
+    if l.rows.len() >= CHOICES_CAP {
+        l.rows[oldest] = row
+    } else {
+        l.rows.push(row)
+    }
+}
+
+pub fn path_holds(path: str, other: str) -> bool { other == path || other.starts_with("$path/") }
+
+pub fn Learned.drop_path(mut l: Learned, path: str) {
+    l.rows = [row.clone() for row in l.rows if !path_holds(path, row.id)]
+}
+
+pub fn Learned.choices(l: Learned) -> Vec<Choice> {
+    l.rows.clone()
+}
+
+pub fn hit(entry: Entry, query: str, learned: Learned, now: i64) -> Option<Hit> {
+    let wanted = make_needle(query)
+    let boosts = boosts_for(learned, wanted.text)
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let name: [u8] = entry.name
+    let other = other_text(entry)
+    let .Some(base) = score_text(mut matcher, wanted, name, other, has_keywords(entry)) else {
+        return .None
+    }
+    let score = whole_score(base, boosts.get_cloned(id_hash(entry.id)), entry.modified, now)
+    .Some(Hit { entry: entry.clone(), score, marks: name_marks(mut matcher, wanted, name) })
+}
+
+priv fn normal_query(query: str) -> str {
+    let lowered = std.text.lower(query)
+    let words = std.text.split_whitespace(lowered)
+    let joined = std.text.join(words, " ")
+    if joined.len() <= QUERY_MAX_BYTES {
+        return joined
+    }
+    let cut = std.text.floor_char_boundary(joined, QUERY_MAX_BYTES)
+    joined[0..cut].clone()
+}
+
+priv fn make_needle(query: str) -> Needle {
+    let text = normal_query(query)
+    let words = std.text.split_whitespace(text)
+    words.truncate(QUERY_MAX_WORDS)
+    let mask: u64 = 0
+    for word in words {
+        mask = mask | char_mask(word)
+    }
+    Needle { text, words, mask }
+}
+
+priv fn boosts_for(learned: Learned, text: str) -> Map<u64, Boost> {
+    let out: Map<u64, Boost> = Map.new()
+    let typed: [u8] = text
+    for row in learned.rows {
+        let recorded: [u8] = row.query
+        let tier: i64 = if typed.len == 0 || recorded.len == 0 {
+            0
+        } else if row.query == text {
+            WEIGHT_LEARNED_SAME
+        } else if std.bytes.starts_with(typed, recorded) {
+            WEIGHT_LEARNED_PREFIX
+        } else {
+            0
+        }
+        let key = id_hash(row.id)
+        let old = out.get_cloned(key) ?? Boost { tier: 0, last: 0 }
+        out.insert(key, Boost { tier: std.num.max(old.tier, tier), last: std.num.max(old.last, row.last) })
+    }
+    out
+}
+
+priv fn id_hash(id: str) -> u64 {
+    let bytes: [u8] = id
+    std.hash.fnv1a(bytes)
+}
+
+priv fn parent_length(path: str) -> u64 {
+    let bytes: [u8] = path
+    let at = bytes.len
+    while at > 0 && bytes[at - 1] != '/' && bytes[at - 1] != '\\' {
+        at -= 1
+    }
+    at
+}
+
+priv fn other_text(entry: Entry) -> [u8] {
+    let words: [u8] = entry.words
+    if words.len > 0 {
+        return words
+    }
+    let path: [u8] = entry.path
+    match entry.kind {
+        .File | .Folder => path[0..parent_length(entry.path)],
+        .App | .Emoji | .Action | .Clip => path[0..0],
+    }
+}
+
+priv fn mask_bit(code: u32) -> u64 {
+    let bit: u32 = if code >= 97 && code <= 122 {
+        code - 97
+    } else if code >= 65 && code <= 90 {
+        code - 65
+    } else if code >= 48 && code <= 57 {
+        code - 22
+    } else if code == 46 {
+        36
+    } else if code == 95 {
+        37
+    } else if code == 45 {
+        38
+    } else if code == 32 {
+        39
+    } else if code == 47 {
+        40
+    } else if code < 128 {
+        41
+    } else {
+        42 + code % 22
+    }
+    1u64 << bit.to_u64()
+}
+
+priv fn char_mask(text: [u8]) -> u64 {
+    let mask: u64 = 0
+    let at: u64 = 0
+    while at < text.len {
+        let byte = text[at]
+        if byte < 128 {
+            mask = mask | mask_bit(byte.to_u32())
+            at += 1
+            continue
+        }
+        let .Some(found) = scalar_in(text, at) else {
+            at += 1
+            continue
+        }
+        mask = mask | mask_bit(std.text.fold_char(found.c))
+        at += found.len
+    }
+    mask
+}
+
+priv fn scalar_in(text: [u8], at: u64) -> Option<std.text.Decoded> {
+    try { .Some(std.bytes.decode_utf8_at(text, at)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn folded_prefix(text: [u8], from: u64, word: str) -> Option<u64> {
+    let wanted: [u8] = word
+    let at = from
+    let done: u64 = 0
+    while done < wanted.len {
+        if at >= text.len {
+            return .None
+        }
+        let have = scalar_in(text, at)?
+        let want = scalar_in(wanted, done)?
+        if std.text.lower_char(have.c) != std.text.lower_char(want.c) {
+            return .None
+        }
+        at += have.len
+        done += want.len
+    }
+    .Some(at)
+}
+
+priv fn starts_word(text: [u8], at: u64) -> bool {
+    if at == 0 {
+        return true
+    }
+    let before = text[at - 1]
+    if before == ' ' || before == '_' || before == '-' || before == '.' || before == '/' || before == '\\' || before == '(' {
+        return true
+    }
+    before >= 'a' && before <= 'z' && text[at] >= 'A' && text[at] <= 'Z'
+}
+
+priv fn word_at_start(name: [u8], word: str) -> bool {
+    for at in 0..name.len {
+        if starts_word(name, at) && folded_prefix(name, at, word) is .Some(_) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_keywords(entry: Entry) -> bool { !(entry.kind is .File) && !(entry.kind is .Folder) }
+
+priv fn score_text(mut matcher: fuzzy.Matcher, wanted: Needle, name: [u8], other: [u8], by_word: bool) -> Option<i64> {
+    let fuzzy_sum: i64 = 0
+    for word in wanted.words {
+        let needle: [u8] = word
+        if matcher.score_only(needle, name) is .Some(score) {
+            fuzzy_sum += score * WEIGHT_NAME_MATCH
+        } else if by_word {
+            if !word_at_start(other, word) {
+                return .None
+            }
+            fuzzy_sum += needle.len.to_i64() * WEIGHT_KEYWORD_LETTER
+        } else {
+            fuzzy_sum += matcher.score_only(needle, other)?
+        }
+    }
+    if wanted.words.len() == 0 {
+        return .Some(0)
+    }
+    let total = std.num.max(fuzzy_sum, 0) * WEIGHT_FUZZY
+    if folded_prefix(name, 0, wanted.text) is .Some(used) {
+        total += WEIGHT_PREFIX
+        if used == name.len {
+            total += WEIGHT_EXACT
+        }
+    }
+    let every = for word in wanted.words {
+        if !word_at_start(name, word) {
+            break false
+        }
+    } else {
+        true
+    }
+    if every {
+        total += WEIGHT_WORD_START
+    }
+    .Some(total)
+}
+
+priv fn decayed(then: i64, now: i64, half_life: i64) -> i64 {
+    if then <= 0 {
+        return 0
+    }
+    let age = if now > then { now - then } else { 0 }
+    let share = std.f64.pow(0.5, age.to_f64() / half_life.to_f64())
+    (share * RECENCY_TOP.to_f64()).to_i64()
+}
+
+priv fn whole_score(base: i64, boost: Option<Boost>, modified: i64, now: i64) -> i64 {
+    let found = boost ?? Boost { tier: 0, last: 0 }
+    base + found.tier + std.num.max(decayed(found.last, now, HALF_LIFE_OPEN_S), decayed(modified, now, HALF_LIFE_CHANGE_S))
+}
+
+priv fn name_marks(mut matcher: fuzzy.Matcher, wanted: Needle, name: [u8]) -> Vec<u32> {
+    let positions: Vec<u64> = []
+    for word in wanted.words {
+        let needle: [u8] = word
+        let _ = matcher.match_indices_folded_into(needle, name, .Fold, mut positions)
+    }
+    positions.sort_u64()
+    positions.dedup()
+    [at.to_u32() for at in positions]
+}

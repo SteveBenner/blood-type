@@ -1,0 +1,272 @@
+namespace blood_type
+
+priv const EMOJI_RECENTS_MAX: u64 = 30
+priv const EMOJI_QUERY_MAX_BYTES: u64 = 256
+priv const EMOJI_NONE: u64 = 4
+
+priv struct EmojiRecord {
+    emoji: str
+    name: str
+    words: str
+    mask: u64
+}
+
+priv struct EmojiRow {
+    record: EmojiRecord
+    group: str
+}
+
+priv struct EmojiChosen {
+    class: u64
+    row: u64
+    shown: str
+    recent: bool
+}
+
+priv fn emoji_width(c: u32) -> u64 {
+    if c < 0x80 { 1u64 } else if c < 0x800 { 2u64 } else if c < 0x10000 { 3u64 } else { 4u64 }
+}
+
+priv fn emoji_is_tone(c: u32) -> bool { c >= 0x1F3FB && c <= 0x1F3FF }
+
+priv fn emoji_bare(text: str) -> str {
+    let out = ""
+    let at: u64 = 0u64
+    for c in text.chars() {
+        let size = emoji_width(c)
+        if c != 0xFE0F && !emoji_is_tone(c) { out.push(text[at..at + size]) }
+        at += size
+    }
+    out
+}
+
+priv fn emoji_group_title(raw: str) -> str {
+    match raw {
+        "Smileys & Emotion" => "Smileys and emotion",
+        "People & Body" => "People and body",
+        "Animals & Nature" => "Animals and nature",
+        "Food & Drink" => "Food and drink",
+        "Travel & Places" => "Travel and places",
+        _ => raw.clone(),
+    }
+}
+
+priv fn emoji_record(line: str) -> Option<EmojiRecord> {
+    let parts = line.split("\t")
+    if parts.len() != 4u64 { return .None }
+    let mask = std.num.parse_u64(parts[3u64]) ?? 0u64
+    .Some(EmojiRecord { emoji: parts[0u64].clone(), name: parts[1u64].clone(), words: parts[2u64].clone(), mask })
+}
+
+priv fn emoji_rows() -> Vec<EmojiRow> {
+    let out: Vec<EmojiRow> = Vec.with_capacity(2048u64)
+    let group = ""
+    for line in EMOJI_DATA.lines() {
+        if line.starts_with("@") {
+            group = emoji_group_title(line[1u64..line.len()].clone())
+        } else if emoji_record(line) is .Some(record) {
+            out.push(EmojiRow { record: record.clone(), group: group.clone() })
+        }
+    }
+    out
+}
+
+priv fn emoji_line_at(start: u64) -> str {
+    let end: u64 = EMOJI_DATA.find_from("\n", start) ?? EMOJI_DATA.len()
+    EMOJI_DATA[start..end].clone()
+}
+
+priv fn emoji_lookup(emoji: str) -> Option<EmojiRecord> {
+    if emoji.is_empty() || emoji.len() > 64u64 || emoji.contains("\n") || emoji.contains("\t") { return .None }
+    let needle = "\n$emoji\t"
+    let found: u64 = EMOJI_DATA.find(needle) ?? std.u64.MAX
+    if found != std.u64.MAX { return emoji_record(emoji_line_at(found + 1u64)) }
+    let bare = emoji_bare(emoji)
+    if bare.is_empty() { return .None }
+    for line in EMOJI_DATA.lines() {
+        if line.starts_with("@") { continue }
+        if emoji_record(line) is .Some(record) {
+            if emoji_bare(record.emoji) == bare { return .Some(record.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn emoji_apply(base: str, mask: u64, tone: u8) -> str {
+    if mask == 0u64 || tone == 0u8 || tone > 5u8 { return base.clone() }
+    let texts = ["🏻", "🏼", "🏽", "🏾", "🏿"]
+    let mark = texts[tone.to_u64() - 1u64]
+    let out = ""
+    let at: u64 = 0u64
+    let index: u64 = 0u64
+    let replaced = false
+    for c in base.chars() {
+        let size = emoji_width(c)
+        if c == 0xFE0F {
+            if !replaced { out.push(base[at..at + size]) }
+        } else {
+            out.push(base[at..at + size])
+            replaced = index < 64u64 && (mask >> index) & 1u64 == 1u64
+            if replaced { out.push(mark) }
+            index += 1u64
+        }
+        at += size
+    }
+    out
+}
+
+pub fn with_tone(emoji: str, tone: u8) -> str {
+    let .Some(record) = emoji_lookup(emoji) else { return emoji.clone() }
+    if record.mask == 0u64 { return emoji.clone() }
+    emoji_apply(record.emoji, record.mask, tone)
+}
+
+pub fn has_tones(emoji: str) -> bool {
+    let .Some(record) = emoji_lookup(emoji) else { return false }
+    record.mask != 0u64
+}
+
+pub fn remember(mut recents: Vec<str>, emoji: str) {
+    if emoji.is_empty() { return }
+    let kept: Vec<str> = [emoji.clone()]
+    for old in recents {
+        if kept.len() == EMOJI_RECENTS_MAX { break }
+        if old != emoji { kept.push(old.clone()) }
+    }
+    recents = kept
+}
+
+priv fn emoji_words(text: str) -> Vec<str> {
+    let spaced = text
+        .replace(":", " ")
+        .replace(",", " ")
+        .replace("-", " ")
+        .replace("(", " ")
+        .replace(")", " ")
+        .replace(".", " ")
+        .replace("!", " ")
+        .replace("\"", " ")
+        .replace("“", " ")
+        .replace("”", " ")
+        .replace("|", " ")
+    let out: Vec<str> = []
+    for word in spaced.split(" ") {
+        if !word.is_empty() { out.push(word.clone()) }
+    }
+    out
+}
+
+priv fn emoji_begins(words: [str], prefix: str) -> bool {
+    for word in words {
+        if word.starts_with(prefix) { return true }
+    }
+    false
+}
+
+priv fn emoji_class(record: EmojiRecord, query: str, wanted: [str]) -> u64 {
+    let name = std.text.lower(record.name)
+    if name == query { return 0u64 }
+    if name.starts_with(query) { return 1u64 }
+    if wanted.len == 0u64 { return EMOJI_NONE }
+    let named = emoji_words(name)
+    let keyed = emoji_words(std.text.lower(record.words))
+    let all_named = for word in wanted {
+        if !emoji_begins(named, word) && !keyed.contains(word) { break false }
+    } else { true }
+    if all_named { return 2u64 }
+    for word in wanted {
+        if !emoji_begins(named, word) && !emoji_begins(keyed, word) { return EMOJI_NONE }
+    }
+    3u64
+}
+
+priv fn emoji_marks(name: str, query: str, wanted: [str]) -> Vec<u32> {
+    let lowered = std.text.lower(name)
+    let spots: Vec<u64> = []
+    if lowered.len() == name.len() && !query.is_empty() {
+        if lowered.starts_with(query) {
+            for at in 0..query.len() { spots.push(at) }
+        } else {
+            for word in wanted {
+                let from: u64 = 0u64
+                while from < lowered.len() {
+                    let found: u64 = lowered.find_from(word, from) ?? lowered.len()
+                    if found >= lowered.len() { break }
+                    let starts = found == 0u64 || lowered.byte(found - 1u64) == ' ' || lowered.byte(found - 1u64) == '-' || lowered.byte(found - 1u64) == '('
+                    if starts {
+                        for at in found..found + word.len() { spots.push(at) }
+                        break
+                    }
+                    from = found + 1u64
+                }
+            }
+        }
+    }
+    spots.sort_u64()
+    spots.dedup()
+    [at.to_u32() for at in spots]
+}
+
+priv fn emoji_row_of(rows: [EmojiRow], emoji: str) -> Option<u64> {
+    for at in 0..rows.len {
+        if rows[at].record.emoji == emoji { return .Some(at) }
+    }
+    let bare = emoji_bare(emoji)
+    for at in 0..rows.len {
+        if emoji_bare(rows[at].record.emoji) == bare { return .Some(at) }
+    }
+    .None
+}
+
+pub fn find(text: str, recents: [str], tone: u8, from: u64, limit: u64) -> blood_type.Page {
+    let rows = emoji_rows()
+    let held = text.trim()
+    let query = if held.len() > EMOJI_QUERY_MAX_BYTES { "" } else { std.text.lower(held) }
+    let too_long = held.len() > EMOJI_QUERY_MAX_BYTES
+    let wanted = emoji_words(query)
+    let chosen: Vec<EmojiChosen> = []
+    if too_long {
+    } else if query.is_empty() {
+        let shown: u64 = 0u64
+        for recent in recents {
+            if shown == EMOJI_RECENTS_MAX { break }
+            if emoji_row_of(rows, recent) is .Some(row) {
+                chosen.push(EmojiChosen { class: 0u64, row, shown: recent.clone(), recent: true })
+                shown += 1u64
+            }
+        }
+        for row in 0..rows.len() {
+            chosen.push(EmojiChosen { class: 0u64, row, shown: emoji_apply(rows[row].record.emoji, rows[row].record.mask, tone), recent: false })
+        }
+    } else {
+        let classes: Vec<u64> = [emoji_class(row.record, query, wanted) for row in rows]
+        for class in 0u64..EMOJI_NONE {
+            for row in 0..rows.len() {
+                if classes[row] == class {
+                    chosen.push(EmojiChosen { class, row, shown: emoji_apply(rows[row].record.emoji, rows[row].record.mask, tone), recent: false })
+                }
+            }
+        }
+    }
+    let total = chosen.len()
+    let start = std.num.min(from, total)
+    let end = start + std.num.min(limit, total - start)
+    let hits: Vec<blood_type.Hit> = []
+    for at in start..end {
+        let pick = chosen[at].row
+        let entry = blood_type.Entry {
+            kind: blood_type.Kind.Emoji,
+            id: chosen[at].shown.clone(),
+            name: rows[pick].record.name.clone(),
+            detail: if chosen[at].recent { "Recent" } else { rows[pick].group.clone() },
+            path: "",
+            icon: chosen[at].shown.clone(),
+            words: rows[pick].record.words.replace("|", ", "),
+            verb: blood_type.Verb.Insert,
+        }
+        let score = ((EMOJI_NONE - chosen[at].class) * 1_000_000u64).to_i64() - at.to_i64()
+        let marks = emoji_marks(rows[pick].record.name, query, wanted)
+        hits.push(blood_type.Hit { entry, score, marks })
+    }
+    blood_type.Page { serial: 0u64, hits, from: start, more: end < total, note: .None }
+}

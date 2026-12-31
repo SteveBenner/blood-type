@@ -1,0 +1,94 @@
+namespace blood_type
+
+const RELEASE_TELL_BYTES: u64 = 65_536
+
+fn release_folder(at: Places) -> str needs { std.sys.Fs } fails { Trouble } {
+    if at.cache.is_empty() { fail .Missing { what: "a cache folder" } }
+    let folder = "${at.cache}/updates"
+    std.sys.Fs.create_dir_mode(folder, 0o700) catch { std.sys.IoError { kind, .. } => if !(kind is .Exists) { fail .Broken { why: "the folder for updates cannot be made: ${kind.message()}" } } }
+    folder
+}
+
+fn release_look(mail: Mail, at: Places) -> Release needs { Setup, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if !Setup.allowed() { fail .Refused { why: "updates are switched off on this computer" } }
+    let folder = release_folder(at)?
+    let manifest = web_text(RELEASE_MANIFEST, folder, RELEASE_MANIFEST_BYTES, { => mail.is_closing() })?
+    let signature = web_text(RELEASE_SIGNATURE, folder, RELEASE_SIGNATURE_BYTES, { => mail.is_closing() })?
+    release_read(manifest.view_of(), signature.view_of(), release_keys())?
+}
+
+fn release_get(mail: Mail, at: Places, release: Release, serial: u64) needs { Setup, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } fails { Trouble } {
+    if !Setup.allowed() { fail .Refused { why: "updates are switched off on this computer" } }
+    if Setup.stands() is .Some(why) { fail .Refused { why } }
+    if !release_is_newer(release.version, VERSION) { fail .Refused { why: "the release is not newer than this version" } }
+    let file = release_file(release, Setup.system())?
+    let folder = release_folder(at)?
+    let package = "$folder/${file.name}"
+    let told: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    mail.answer(.ReleaseStep { serial, stage: .Downloading, bytes: 0 })
+    let got: Result<(), Trouble> = try web_file(release_address(release.version, file.name), package, file.bytes, { => mail.release_is_old(serial) }, { have =>
+        if have >= told.load(.Acquire) + RELEASE_TELL_BYTES {
+            told.store(have, .Release)
+            mail.answer(.ReleaseStep { serial, stage: .Downloading, bytes: have })
+        }
+    })
+    let _ = std.sync.Atomic.into_inner(move told)
+    if got is .Err(why) { fail why.clone() }
+    mail.answer(.ReleaseStep { serial, stage: .Verifying, bytes: file.bytes })
+    web_file_is_whole(package, file.bytes, file.sha256)?
+    let staged = Setup.unpack(package, folder, release.version)?
+    if mail.release_is_old(serial) { fail .Refused { why: "the update was stopped" } }
+    mail.answer(.ReleaseStep { serial, stage: .Installing, bytes: file.bytes })
+    Setup.install(staged, "$folder/previous${if std.os.target() is .MacOs { ".app" } else { "" }}")?
+    note(at, "updated", [("from", VERSION), ("to", release.version.clone())])
+}
+
+fn release_tidy(at: Places, release: Release) needs { Setup, std.sys.Fs } {
+    let folder = "${at.cache}/updates"
+    let file: Result<ReleaseFile, Trouble> = try release_file(release, Setup.system())
+    if file is .Ok(known) { web_clear("$folder/${known.name}") }
+    let _ = try setup_clear("$folder/new")
+}
+
+fn release_send(mail: Mail, at: Places, report: Report) needs { Setup, std.sys.Fs, std.sys.Clock, std.sys.Net } fails { Trouble } {
+    let now = std.sys.Clock.wall()
+    let kept = report.clone()
+    kept.created_at = std.time.format_rfc3339(now)
+    kept.id = "report-${now.ns}"
+    save_report(at, kept)?
+    let page = report_page(PROJECT_PAGE, kept)
+    Setup.open_page(page.address)?
+    mail.answer(.ReportOpened { paste: page.paste.clone() })
+}
+
+pub fn release_lane(mail: Mail, at: Places) needs { Setup, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.release.recv()
+        let .Ok(ask) = move came else { return }
+        match ask {
+            .CheckRelease => {
+                let looked: Result<Release, Trouble> = try release_look(mail, at)
+                match looked {
+                    .Ok(release) => mail.answer(.ReleaseSeen { release: release.clone() })
+                    .Err(why) => mail.answer(.ReleaseMissed { why: why.clone() })
+                }
+            }
+            .GetRelease { release, serial } => {
+                let placed: Result<(), Trouble> = try release_get(mail, at, release, serial)
+                release_tidy(at, release)
+                let got: Result<(), Trouble> = if placed is .Ok(_) { try Setup.begin_again() } else { placed.clone() }
+                if got is .Err(why) { mail.answer(.ReleaseFailed { serial, why: why.clone() }) }
+            }
+            .Describe => mail.answer(.Described { facts: Setup.describe(), system: Setup.system(), stuck: Setup.stands(), allowed: Setup.allowed() })
+            .SendReport { report } => {
+                let sent: Result<(), Trouble> = try release_send(mail, at, report)
+                if sent is .Err(why) { mail.answer(.ReportFailed { why: why.clone() }) }
+            }
+            .OpenPage { address } => {
+                let opened: Result<(), Trouble> = try Setup.open_page(address)
+                if opened is .Err(why) { mail.answer(.PageFailed { why: why.clone() }) }
+            }
+            _ => {}
+        }
+    }
+}

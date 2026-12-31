@@ -1,0 +1,25 @@
+namespace blood_type
+
+pub const ACTION_SETTINGS: str = "type.settings"
+pub const ACTION_INDEX: str = "type.index"
+pub const ACTION_DARK: str = "type.dark"
+pub const ACTION_LIGHT: str = "type.light"
+pub const ACTION_AUTO: str = "type.auto"
+pub const ACTION_RESET: str = "type.reset"
+pub const ACTION_QUIT: str = "type.quit"
+
+fn own_action(id: str, name: str, does: str, words: str) -> Entry {
+    Entry { kind: .Action, id: id.clone(), name: name.clone(), detail: does.clone(), path: "", icon: "", words: words.clone(), verb: .Run }
+}
+
+pub fn own_actions() -> Vec<Entry> {
+    [
+        own_action(ACTION_SETTINGS, "Open settings", "Opens the settings window.", "preferences options type")
+        own_action(ACTION_INDEX, "Set up file search", "Opens the Index settings.", "index exclude globs type")
+        own_action(ACTION_DARK, "Use the dark theme", "Changes the theme to Dark.", "appearance colors type")
+        own_action(ACTION_LIGHT, "Use the light theme", "Changes the theme to Light.", "appearance colors type")
+        own_action(ACTION_AUTO, "Follow the system theme", "Changes the theme to Auto.", "appearance colors automatic type")
+        own_action(ACTION_RESET, "Reset colors", "Brings back the colors of the theme.", "appearance theme type")
+        own_action(ACTION_QUIT, "Quit BloodType", "Stops BloodType until you start it again.", "exit stop close")
+    ]
+}

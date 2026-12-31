@@ -1,0 +1,104 @@
+namespace blood_type
+
+priv const TEXT_MAX_LINES: u64 = 400u64
+priv const TEXT_MAX_CHARS: u64 = 400u64
+
+priv struct TextMade {
+    lines: Vec<Line>
+    cut: bool
+}
+
+priv fn text_mark_length(bytes: [u8]) -> u64 {
+    if bytes.len >= 3u64 && bytes[0u64] == 239u8 && bytes[1u64] == 187u8 && bytes[2u64] == 191u8 { 3u64 } else { 0u64 }
+}
+
+priv fn text_clean(raw: [u8]) -> str {
+    let end = raw.len
+    if end > 0u64 && raw[end - 1u64] == '\r' { end -= 1u64 }
+    let out = std.bytes.Bytes.with_capacity(end)
+    let i: u64 = 0u64
+    while i < end {
+        let c = raw[i]
+        if c == '\t' {
+            out.push_str("    ")
+        } else if c < 32u8 || c == 127u8 {
+            out.push_byte(32u8)
+        } else {
+            out.push_byte(c)
+        }
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn text_cut_at(line: str, max_chars: u64) -> u64 {
+    let b: [u8] = line
+    let chars: u64 = 0u64
+    let i: u64 = 0u64
+    while i < b.len {
+        if (b[i] & 192u8) != 128u8 {
+            if chars == max_chars { return i }
+            chars += 1u64
+        }
+        i += 1u64
+    }
+    b.len
+}
+
+priv fn text_shade(tone: syntax.Tone) -> Shade {
+    match tone {
+        .Keyword => .Keyword,
+        .StringLit => .Text,
+        .Comment => .Comment,
+        .Number | .Constant => .Number,
+        .Type => .Type,
+        .Function | .Property => .Name,
+        .Addition | .Deletion | .Info => .Mark,
+        .Plain | .Space | .Parameter | .Variable | .Operator | .Punctuation => .Plain,
+    }
+}
+
+priv fn text_add_run(mut runs: Vec<blood_type.Run>, from: u64, to: u64, shade: Shade) {
+    if shade is .Plain || to <= from { return }
+    let n = runs.len()
+    if n > 0u64 && runs[n - 1u64].to == from.to_u32() && runs[n - 1u64].shade == shade {
+        runs[n - 1u64].to = to.to_u32()
+    } else {
+        runs.push(blood_type.Run { from: from.to_u32(), to: to.to_u32(), shade })
+    }
+}
+
+priv fn text_line(mut lexer: syntax.Lexer, mut spans: Vec<syntax.Span>, clean: str, limit: u64) -> (Line, bool) {
+    spans.clear()
+    syntax.lex_line(mut lexer, clean, mut spans)
+    let end = text_cut_at(clean, limit)
+    let runs: Vec<blood_type.Run> = []
+    for span in spans {
+        if span.start >= end { break }
+        let to = std.num.min(span.end, end)
+        text_add_run(mut runs, span.start, to, text_shade(span.tone))
+    }
+    let shown: str = clean[0u64..end].clone()
+    (Line { text: shown, runs: move runs }, end < clean.len())
+}
+
+priv fn text_lines(body: [u8], language: str, more: bool) -> TextMade {
+    let lexer = syntax.start(language)
+    let spans: Vec<syntax.Span> = []
+    let lines: Vec<Line> = []
+    let cut = more
+    let at = text_mark_length(body)
+    while at < body.len {
+        if lines.len() == TEXT_MAX_LINES {
+            cut = true
+            break
+        }
+        let end = std.bytes.find_byte(body, at, body.len, 10u8)
+        let clean = text_clean(body[at..end])
+        let (line, shortened) = text_line(mut lexer, mut spans, clean, TEXT_MAX_CHARS)
+        if shortened { cut = true }
+        lines.push(move line)
+        at = end + 1u64
+    }
+    TextMade { lines: move lines, cut }
+}

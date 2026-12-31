@@ -1,0 +1,370 @@
+namespace blood_type
+
+priv const CONTROLS_KNOB_NS: u64 = 110_000_000
+priv const CONTROLS_TURN_NS: u64 = 1_200_000_000
+
+@derive(std.Eq, Copy)
+pub enum ButtonKind { Quiet, Primary, Danger }
+
+pub fn settings_msg(move msg: SettingsMsg) -> Msg { Msg.Settings { msg: move msg } }
+
+pub fn settings_press(act: Act) -> Msg { settings_msg(SettingsMsg.Press { act }) }
+
+pub fn settings_rect(k: Kit, x: f32, y: f32, w: f32, h: f32) -> ui.Rect {
+    ui.Rect.new(k.u(x), k.u(y), k.u(w), k.u(h))
+}
+
+pub fn settings_place(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, x: f32, y: f32, w: f32, h: f32, style: ui.Style, body: (mut ui.View<blood_type.Msg>) -> ()) {
+    let outer = v.open_col(key, ui.Box { w: ui.Sizing.Hug, h: ui.Sizing.Hug, pad: ui.Insets { left: k.u(x), top: k.u(y) } })
+    defer v.end(move outer)
+    let shape = v.style(style)
+    let inner = v.open_stack("at", ui.Box { w: ui.Sizing.Fixed { pt: k.u(w) }, h: ui.Sizing.Fixed { pt: k.u(h) }, style: shape })
+    defer v.end(move inner)
+    body(mut v)
+}
+
+pub fn settings_path(parts: [str]) -> ui.Id {
+    let id = ui.key("settings")
+    for part in parts { id = id.child(part).child("at") }
+    id
+}
+
+pub fn settings_content_path(parts: [str]) -> ui.Id {
+    let id = settings_path(["scroll"]).child("x").child("y").child("in").child("content").child("at")
+    for part in parts { id = id.child(part).child("at") }
+    id
+}
+
+pub fn settings_hover_ink(k: Kit) -> ui.Color {
+    if k.dark { ui.Color.from_rgb(0xffffff, 1.0) } else { ui.Color.from_rgb(0x0f1114, 1.0) }
+}
+
+pub fn settings_hovered_ground(k: Kit, ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground, settings_hover_ink(k), 0.07) }
+
+pub fn settings_selected_ground(k: Kit, ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground, k.selected_ink, k.selected_alpha) }
+
+pub fn settings_line_color(k: Kit) -> ui.Color { ui.Color.over_srgb(k.canvas, k.border_ink, k.border_alpha / 2.0) }
+
+pub fn settings_quiet_edge(k: Kit, ground: ui.Color) -> ui.Color { ui.Color.over_srgb(ground, k.border_ink, k.border_alpha / 2.0) }
+
+pub fn settings_fade(ground: ui.Color, ink: ui.Color, disabled: bool) -> ui.Color {
+    if disabled { ui.Color.over_srgb(ground, ink, 0.45) } else { ink }
+}
+
+pub fn settings_hint_ink(k: Kit) -> ui.Color {
+    if k.dark { ui.Color.from_rgb(0xb2b3b6, 1.0) } else { ui.Color.from_rgb(0x58595b, 1.0) }
+}
+
+pub fn settings_fill(k: Kit, mut v: ui.View<blood_type.Msg>, x: f32, y: f32, w: f32, h: f32, color: ui.Color, radius: f32) {
+    settings_box(k, mut v, x, y, w, h, color, ui.Color.clear(), 0.0, radius)
+}
+
+pub fn settings_box(k: Kit, mut v: ui.View<blood_type.Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, edge: ui.Color, width: f32, radius: f32) {
+    if w <= 0.0 || h <= 0.0 { return }
+    let at = settings_rect(k, x, y, w, h)
+    if v.paint_rect(ui.PaintRect { at: at, fill: fill, radius: k.u(radius), border_w: k.u(width), border_color: edge }) { return }
+    let count = v.node_count()
+    k.place(mut v, "paint $count", at, ui.Style {}) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, at.w, at.h), fill: fill, radius: k.u(radius), border_w: k.u(width), border_color: edge })
+    }
+}
+
+pub fn settings_text(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face, color: ui.Color, x: f32, y: f32, w: f32, align: ui.TextAlign) {
+    k.ink(mut v, text, face, color, ui.Rect.new(k.u(x), k.u(y), k.u(w), k.line(face)), align, ui.tokens.Cut.Right)
+}
+
+pub fn settings_path_text(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face, color: ui.Color, x: f32, y: f32, w: f32, align: ui.TextAlign) {
+    k.ink(mut v, text, face, color, ui.Rect.new(k.u(x), k.u(y), k.u(w), k.line(face)), align, ui.tokens.Cut.Left)
+}
+
+pub fn settings_width(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face) -> f32 {
+    k.width(mut v, text, face) / k.scale
+}
+
+pub fn settings_icon(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, glyph: Glyph, x: f32, y: f32, size: f32, color: ui.Color) {
+    settings_place(k, mut v, key, x, y, size, size, ui.Style {}) { mut v =>
+        k.glyph(mut v, "glyph", glyph, k.u(size), color)
+    }
+}
+
+pub fn settings_working(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, key: str, x: f32, y: f32) {
+    let turn = if s.shared.reduced { 0.0 } else { (s.shared.now_ns % CONTROLS_TURN_NS).to_f32() * 360.0 / CONTROLS_TURN_NS.to_f32() }
+    settings_place(k, mut v, key, x, y, 16.0, 16.0, ui.Style {}) { mut v =>
+        k.glyph_turned(mut v, "glyph", .Working, k.u(16.0), k.text_quiet, turn)
+    }
+}
+
+pub fn settings_focused(s: State, act: Act) -> bool {
+    let .Some(focus) = s.settings.focus else { return false }
+    focus == act
+}
+
+pub fn settings_ringed(s: State, act: Act) -> bool { s.settings.ring && settings_focused(s, act) }
+
+pub fn settings_ring(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    if !settings_ringed(s, act) { return }
+    settings_box(k, mut v, x - 3.5, y - 3.5, w + 7.0, h + 7.0, ui.Color.clear(), k.focus, 1.5, radius + 3.5)
+}
+
+pub fn settings_sense(k: Kit, mut v: ui.View<blood_type.Msg>, w: f32, h: f32) {
+    v.rect("sense", ui.Box { w: ui.Sizing.Fixed { pt: k.u(w) }, h: ui.Sizing.Fixed { pt: k.u(h) } })
+}
+
+pub fn settings_tooltip(k: Kit, mut v: ui.View<blood_type.Msg>, tip: str, w: f32, h: f32, act: Act) {
+    settings_sense(k, mut v, w, h)
+    if act != .Nothing { v.on_click(settings_press(act)) }
+    let mask = ui.InputMask.of(ui.InputMask.Flag.Move).with(ui.InputMask.Flag.Leave)
+    v.on_input_masked(mask) { move event =>
+        match event.kind {
+            .Move => .Send(settings_msg(SettingsMsg.Hover { tip: tip.clone(), at: event.rect })),
+            .Leave => .Send(settings_msg(SettingsMsg.Leave { tip: tip.clone() })),
+            _ => .Pass,
+        }
+    }
+}
+
+pub fn settings_hit(mut v: ui.View<blood_type.Msg>, act: Act) -> bool {
+    v.on_click(settings_press(act))
+    let id = v.scope_id()
+    v.hover_within(id)
+}
+
+pub fn settings_button_width(k: Kit, mut v: ui.View<blood_type.Msg>, label: str, kind: ButtonKind) -> f32 {
+    let pad: f32 = match kind {
+        .Primary => 32.0,
+        .Quiet | .Danger => 24.0,
+    }
+    std.f32.ceil(settings_width(k, mut v, label, .Name)) + pad
+}
+
+pub fn settings_button_height(kind: ButtonKind) -> f32 {
+    match kind {
+        .Primary => 32.0,
+        .Quiet | .Danger => 28.0,
+    }
+}
+
+pub fn settings_button(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, label: str, x: f32, y: f32, w: f32, kind: ButtonKind, disabled: bool, ground: ui.Color, why: str) {
+    let h = settings_button_height(kind)
+    settings_ring(s, k, mut v, act, x, y, w, h, 6.0)
+    settings_place(k, mut v, "$act", x, y, w, h, ui.Style {}) { mut v =>
+        let hovered = if disabled {
+            false
+        } else {
+            settings_hit(mut v, act)
+        }
+        match kind {
+            .Primary => {
+                let fill = if hovered { k.accent_hover } else { k.accent }
+                settings_fill(k, mut v, 0.0, 0.0, w, h, settings_fade(ground, fill, disabled), 6.0)
+                settings_text(k, mut v, label, .Name, settings_fade(ground, k.accent_contrast, disabled), 0.0, (h - 20.0) / 2.0, w, .Center)
+            },
+            .Quiet | .Danger => {
+                let fill = if hovered { settings_hovered_ground(k, ground) } else { k.control }
+                settings_box(k, mut v, 0.0, 0.0, w, h, settings_fade(ground, fill, disabled), settings_quiet_edge(k, ground), 1.0, 6.0)
+                let ink = if kind == .Danger { k.danger } else { k.text }
+                settings_text(k, mut v, label, .Name, settings_fade(ground, ink, disabled), 0.0, (h - 20.0) / 2.0, w, .Center)
+            },
+        }
+        if disabled && !why.is_empty() { settings_tooltip(k, mut v, why, w, h, .Nothing) }
+    }
+}
+
+pub fn settings_quiet_right(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, label: str, right: f32, y: f32, kind: ButtonKind, disabled: bool, ground: ui.Color, why: str) -> f32 {
+    let w = settings_button_width(k, mut v, label, kind)
+    settings_button(s, k, mut v, act, label, right - w, y, w, kind, disabled, ground, why)
+    right - w
+}
+
+pub fn settings_confirm_pair(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, yes: str, right: f32, y: f32, ground: ui.Color) -> f32 {
+    let left = settings_quiet_right(s, k, mut v, .ConfirmNo, "Keep", right, y, .Quiet, false, ground, "")
+    settings_quiet_right(s, k, mut v, .ConfirmYes, yes, left - 8.0, y, .Danger, false, ground, "")
+}
+
+pub fn settings_segments(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, which: SettingsSeg, labels: [str], selected: u64, x: f32, y: f32, each: f32, ground: ui.Color) {
+    let w = each * labels.len.to_f32() + 4.0
+    let stop = Act.Segment { which, ix: 0 }
+    settings_ring(s, k, mut v, stop, x, y, w, 28.0, 6.0)
+    settings_box(k, mut v, x, y, w, 28.0, k.control, settings_quiet_edge(k, ground), 1.0, 6.0)
+    for i in 0..labels.len {
+        let act = Act.Segment { which, ix: i }
+        let chosen = i == selected
+        settings_place(k, mut v, "$act", x + 2.0 + each * i.to_f32(), y + 2.0, each, 24.0, ui.Style {}) { mut v =>
+            let hovered = settings_hit(mut v, act)
+            if chosen { settings_fill(k, mut v, 0.0, 0.0, each, 24.0, settings_selected_ground(k, k.control), 4.0) }
+            let face = if chosen { Face.Name } else { Face.Body }
+            let ink = if chosen || hovered { k.text } else { k.text_quiet }
+            settings_text(k, mut v, labels[i], face, ink, 0.0, 2.0, each, .Center)
+        }
+    }
+}
+
+priv fn controls_slide(s: State, act: Act, on: bool) -> f32 {
+    let target: f32 = if on { 1.0 } else { 0.0 }
+    let .Some(moving) = s.settings.anim else { return target }
+    if moving != act || s.shared.reduced || s.shared.now_ns >= s.settings.anim_ns + CONTROLS_KNOB_NS { return target }
+    let part = motion.curve_window(s.shared.now_ns, s.settings.anim_ns, CONTROLS_KNOB_NS, motion.Ease.Bezier { x1: 0.22, y1: 1.0, x2: 0.36, y2: 1.0 })
+    if on { part } else { 1.0 - part }
+}
+
+pub fn settings_switch(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, on: bool, x: f32, y: f32, disabled: bool, ground: ui.Color) {
+    settings_ring(s, k, mut v, act, x, y, 36.0, 20.0, 10.0)
+    let part = controls_slide(s, act, on)
+    settings_place(k, mut v, "$act", x - 4.0, y - 4.0, 44.0, 28.0, ui.Style {}) { mut v =>
+        if !disabled { let _ = settings_hit(mut v, act) }
+        if on {
+            settings_fill(k, mut v, 4.0, 4.0, 36.0, 20.0, settings_fade(ground, k.accent, disabled), 10.0)
+            settings_fill(k, mut v, 6.0 + 16.0 * part, 6.0, 16.0, 16.0, settings_fade(ground, k.accent_contrast, disabled), 8.0)
+        } else {
+            let quiet = settings_fade(ground, k.text_quiet, disabled)
+            settings_box(k, mut v, 4.0, 4.0, 36.0, 20.0, ui.Color.clear(), quiet, 1.5, 10.0)
+            settings_fill(k, mut v, 8.0 + 16.0 * part, 8.0, 12.0, 12.0, quiet, 6.0)
+        }
+    }
+}
+
+pub fn settings_slider(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, which: SettingsSlider, part: f32, shown: str, right: f32, y: f32) {
+    let act = Act.Slide { which }
+    let box_x = right - 56.0
+    let track_x = box_x - 16.0 - 240.0
+    let at = std.f32.clamp(part, 0.0, 1.0)
+    settings_ring(s, k, mut v, act, track_x - 8.0, y, 256.0, 28.0, 6.0)
+    settings_place(k, mut v, "$act", track_x - 8.0, y, 256.0, 28.0, ui.Style {}) { mut v =>
+        v.on_drag({ event =>
+            let rx = std.f32.clamp((event.x - event.rect.x - event.rect.w / 32.0) / (event.rect.w * 15.0 / 16.0), 0.0, 1.0)
+            match event.kind {
+                .Start => .Some(settings_msg(SettingsMsg.Drag { act, rx, ry: 0.0, phase: .Start })),
+                .Move => .Some(settings_msg(SettingsMsg.Drag { act, rx, ry: 0.0, phase: .Move })),
+                .End | .Cancel => .Some(settings_msg(SettingsMsg.Drag { act, rx, ry: 0.0, phase: .End })),
+            }
+        })
+        settings_fill(k, mut v, 8.0, 12.0, 240.0, 4.0, k.control_edge, 2.0)
+        settings_fill(k, mut v, 8.0, 12.0, 240.0 * at, 4.0, k.accent, 2.0)
+        settings_fill(k, mut v, 240.0 * at, 6.0, 16.0, 16.0, k.accent, 8.0)
+    }
+    settings_box(k, mut v, box_x, y, 56.0, 28.0, k.control, k.control_edge, 1.0, 6.0)
+    settings_text(k, mut v, shown, .Body, k.text, box_x, y + 4.0, 48.0, .Right)
+}
+
+pub fn settings_tile(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, label: str, chosen: bool, x: f32, y: f32, w: f32) {
+    settings_ring(s, k, mut v, act, x, y, w, 36.0, 6.0)
+    settings_place(k, mut v, "$act", x, y, w, 36.0, ui.Style {}) { mut v =>
+        let hovered = settings_hit(mut v, act)
+        let fill = if chosen { settings_selected_ground(k, k.control) } else if hovered { settings_hovered_ground(k, k.control) } else { k.control }
+        settings_fill(k, mut v, 0.0, 0.0, w, 36.0, fill, 6.0)
+        let face = if chosen { Face.Name } else { Face.Body }
+        settings_text(k, mut v, label, face, k.text, 12.0, 8.0, w - 40.0, .Left)
+        if chosen { settings_icon(k, mut v, "check", .Check, w - 26.0, 11.0, 14.0, k.text) }
+    }
+}
+
+pub fn settings_input(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, field: ui.TextField, placeholder: str, x: f32, y: f32, w: f32, face: Face, invalid: bool, path: str) {
+    let focused = settings_focused(s, act)
+    let edge = if focused { k.focus } else if invalid { k.danger } else { k.control_edge }
+    let width: f32 = if focused { 1.5 } else { 1.0 }
+    settings_box(k, mut v, x, y, w, 28.0, k.control, edge, width, 6.0)
+    let ink = if field.value.is_empty() { settings_hint_ink(k) } else { k.text }
+    settings_place(k, mut v, path, x + 8.0, y, w - 16.0, 28.0, ui.Style {}) { mut v =>
+        let clear = ui.Color.clear()
+        let style = v.style(ui.Style { pad: ui.Insets.zero(), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), color: .Some(ink), caret_ink: .Some(k.text) })
+        v.text_field("input", placeholder, field, ui.FieldSpec { w: ui.Sizing.Fixed { pt: k.u(w - 16.0) }, h: ui.Sizing.Fixed { pt: k.u(28.0) }, font: .Some(k.font(face)), style: style }) { move change =>
+            settings_msg(SettingsMsg.Typed { act, change: move change })
+        }
+        v.on_input_masked(ui.InputMask.focus_change()) { move event =>
+            match event.kind {
+                .Focus => .Send(settings_msg(SettingsMsg.FieldFocus { act, on: true })),
+                .Blur => .Send(settings_msg(SettingsMsg.FieldFocus { act, on: false })),
+                _ => .Pass,
+            }
+        }
+    }
+}
+
+pub fn settings_cap_width(k: Kit, mut v: ui.View<blood_type.Msg>, label: str, height: f32) -> f32 {
+    std.f32.max(height, std.f32.ceil(settings_width(k, mut v, label, .MetaStrong)) + 16.0)
+}
+
+pub fn settings_cap(k: Kit, mut v: ui.View<blood_type.Msg>, label: str, x: f32, y: f32, height: f32) -> f32 {
+    let w = settings_cap_width(k, mut v, label, height)
+    settings_fill(k, mut v, x, y, w, height, k.control, std.f32.min(4.0, k.radius))
+    settings_text(k, mut v, label, .MetaStrong, k.text, x, y + (height - 16.0) / 2.0, w, .Center)
+    w
+}
+
+pub fn settings_wrapped(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face, width: f32, most: u64) -> Vec<str> {
+    let font = k.font(face)
+    let out: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        let next = if line.is_empty() { word.clone() } else { "$line $word" }
+        if v.measure_text(next, font) <= k.u(width) || line.is_empty() || out.len() + 1u64 >= most {
+            line = next
+            continue
+        }
+        out.push(line.clone())
+        line = word.clone()
+    }
+    if !line.is_empty() { out.push(line) }
+    out
+}
+
+pub fn settings_strip(k: Kit, mut v: ui.View<blood_type.Msg>, y: f32, text: str, text_width: f32) {
+    settings_fill(k, mut v, 0.0, y, 672.0, 36.0, k.control, 6.0)
+    settings_text(k, mut v, text, .Body, k.text, 36.0, y + 8.0, text_width, .Left)
+}
+
+pub fn settings_row(k: Kit, mut v: ui.View<blood_type.Msg>, y: f32, label: str, description: str, text_width: f32) -> f32 {
+    let tall: f32 = if description.is_empty() { 36.0 } else { 52.0 }
+    settings_text(k, mut v, label, .Body, k.text, 0.0, y + 8.0, text_width, .Left)
+    if !description.is_empty() { settings_text(k, mut v, description, .Meta, k.text_quiet, 0.0, y + 28.0, text_width, .Left) }
+    settings_fill(k, mut v, 0.0, y + tall - 1.0, 672.0, 1.0, settings_line_color(k), 0.0)
+    y + tall
+}
+
+pub fn settings_group(k: Kit, mut v: ui.View<blood_type.Msg>, y: f32, title: str) -> f32 {
+    settings_text(k, mut v, title, .Strong, k.text, 0.0, y + 24.0, 400.0, .Left)
+    y + 52.0
+}
+
+pub fn settings_number(n: u64) -> str {
+    let digits = "$n"
+    let bytes: [u8] = digits
+    let out = ""
+    for i in 0..bytes.len {
+        if i > 0 && (bytes.len - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+pub fn settings_fill_in(template: str, mark: str, value: str) -> str {
+    let out = ""
+    let whole: [u8] = template
+    let want: [u8] = mark
+    let at: u64 = 0
+    let from: u64 = 0
+    while want.len > 0 && at + want.len <= whole.len {
+        let same = true
+        for i in 0..want.len {
+            if whole[at + i] != want[i] { same = false }
+        }
+        if same {
+            out.push(template[from..at])
+            out.push(value)
+            at += want.len
+            from = at
+        } else {
+            at += 1
+        }
+    }
+    out.push(template[from..whole.len])
+    out
+}
+
+pub fn settings_tilde(path: str, home: str) -> str {
+    if home.is_empty() || !path.starts_with(home) { return path.clone() }
+    let out = "~"
+    out.push(path[home.len()..path.len()])
+    out
+}

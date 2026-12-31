@@ -1,0 +1,61 @@
+namespace blood_type
+
+const SETUP_TOOL_MS: u64 = 120_000
+const OS_RELEASE: str = "/etc/os-release"
+const OS_RELEASE_BYTES: u64 = 65_536
+
+fn setup_own_program(env: std.sys.EnvMap) -> str { "${env.get("HOME") ?? ""}/.local/bin/blood-type" }
+
+fn setup_distribution() -> str needs { std.sys.Fs } {
+    let held = std.sys.Fs.read_regular_bounded(std.sys.Fs.resolve(OS_RELEASE) ?? OS_RELEASE, OS_RELEASE_BYTES) catch { std.sys.IoError { .. } => return "Linux" }
+    for line in std.text.split_views(std.text.from_utf8_lossy(held.view_of()), "\n") {
+        let text = line.to_owned()
+        if text.starts_with("PRETTY_NAME=\"") && text.len() > 14 {
+            let name = text[13..text.len() - 1].clone()
+            return name
+        }
+    }
+    "Linux"
+}
+
+pub layer blood_type.Setup.Linux(move env: std.sys.EnvMap): blood_type.Setup needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn allowed() -> bool { setup_allowed(env) }
+
+    fn system() -> str { "linux-x64" }
+
+    fn describe() -> Vec<Fact> {
+        [
+            Fact { label: "System", value: setup_distribution() },
+            Fact { label: "Desktop", value: "${env.get("XDG_CURRENT_DESKTOP") ?? "unknown"}, ${env.get("XDG_SESSION_TYPE") ?? "unknown"}" },
+        ]
+    }
+
+    fn stands() -> Option<str> {
+        let program: Result<str, Trouble> = try setup_program()
+        if program is .Ok(path) && path == setup_own_program(env) { return .None }
+        .Some("This copy was not put in place by BloodType's installer, so it does not replace itself.")
+    }
+
+    fn unpack(package: str, folder: str, version: str) -> str fails { Trouble } {
+        let tree = "$folder/new"
+        setup_clear(tree)?
+        std.sys.Fs.create_dir_mode(tree, 0o700) catch { std.sys.IoError { kind, .. } => fail .Broken { why: "the download cannot be unpacked: ${kind.message()}" } }
+        let _ = setup_run([linux_tool("tar"), "--extract", "--gzip", "--no-same-owner", "--file", package.clone(), "--directory", tree.clone()], SETUP_TOOL_MS, "the download cannot be unpacked")?
+        let staged = "$tree/blood-type-$version-linux-x64"
+        setup_answers("$staged/blood-type", version)?
+        staged
+    }
+
+    fn install(staged: str, kept: str) fails { Trouble } {
+        let own = setup_own_program(env)
+        setup_clear(kept)?
+        let _ = std.sys.Fs.copy_file_with(own, kept, std.sys.CopyOptions {}) catch { std.sys.IoError { kind, .. } => fail .Broken { why: "the present version cannot be kept: ${kind.message()}" } }
+        let _ = setup_run(["/usr/bin/bash", "$staged/packaging/linux/install.sh", "$staged/blood-type"], SETUP_TOOL_MS, "the new version could not be put in place")?
+    }
+
+    fn begin_again() fails { Trouble } { setup_start([setup_own_program(env), TAKE_OVER_COMMAND], setup_env(env))? }
+
+    fn open_page(address: str) fails { Trouble } {
+        desk_launch([linux_tool("gio"), "open", address.clone()], desk_env(desk_place(env), .None), "opening the page", "no browser opened the page")?
+    }
+}

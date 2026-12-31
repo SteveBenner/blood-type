@@ -1,0 +1,333 @@
+namespace blood_type.mac
+
+const OPEN: str = "/usr/bin/open"
+const OSASCRIPT: str = "/usr/bin/osascript"
+const PLUTIL: str = "/usr/bin/plutil"
+const APPS_MAX: u64 = 4_000
+const FOLDER_MAX: u64 = 4_000
+const TOOL_TIMEOUT_MS: u64 = 10_000
+const PLUTIL_TIMEOUT_MS: u64 = 5_000
+const TOOL_BYTES: u64 = 65_536
+const ALLOWED_FRESH_NS: u64 = 5_000_000_000
+const LOGIN_LABEL: str = "io.github.SteveBenner.BloodType"
+const POINTER_TIMEOUT_MS: u64 = 4_000
+const POINTER_SCRIPT: str = r#"
+ObjC.import('CoreGraphics')
+function run(argv) {
+  const own = Number(argv[0])
+  const until = Date.now() + 2000
+  while (true) {
+    const listed = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID)
+    const front = ObjC.deepUnwrap(ObjC.castRefToObject(listed)).find(w => w.kCGWindowLayer === 0)
+    if (front && front.kCGWindowOwnerPID !== own) {
+      const area = front.kCGWindowBounds
+      const at = $.CGEventGetLocation($.CGEventCreate($()))
+      if (at.x >= area.X && at.x < area.X + area.Width && at.y >= area.Y && at.y < area.Y + area.Height) return
+      if ($.CGWarpMouseCursorPosition($.CGPointMake(area.X + area.Width / 2, area.Y + area.Height / 2)) !== 0) throw new Error('warp')
+      return
+    }
+    if (Date.now() >= until) return
+    delay(0.15)
+  }
+}
+"#
+
+@derive(Copy)
+struct Allowed {
+    asked: u64
+    yes: bool
+    known: bool
+}
+
+fn home_folder(env: std.sys.EnvMap) -> str fails { blood_type.Trouble } {
+    let .Some(home) = env.get("HOME") else { fail .Missing { what: "HOME" } }
+    if home.len == 0 { fail .Missing { what: "HOME" } }
+    home
+}
+
+fn file_trouble(what: str, e: std.sys.IoError) -> blood_type.Trouble {
+    match e.kind {
+        .NotFound => blood_type.Trouble.Missing { what: what.clone() }
+        .Denied => blood_type.Trouble.Refused { why: "$what: ${e.kind.message()}" }
+        _ => blood_type.Trouble.Broken { why: "$what: ${e.kind.message()}" }
+    }
+}
+
+fn read_bounded(path: str, most: u64, what: str) -> Vec<u8> needs { std.sys.Fs } fails { blood_type.Trouble } {
+    let resolved = std.sys.Fs.resolve(path) catch { e => fail file_trouble(what, e) }
+    let found = std.sys.Fs.stat(resolved) catch { e => fail file_trouble(what, e) }
+    if !(found.kind is .File) { fail .Unsupported { what: "$what that is not a plain file" } }
+    if found.len > most { fail .TooLarge { bytes: found.len } }
+    std.sys.Fs.read(resolved) catch { e => fail file_trouble(what, e) }
+}
+
+fn ran(argv: [str], limit: u64, timeout_ms: u64) -> blood_type.Output needs { std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    let out = blood_type.run(argv, limit, timeout_ms, { => false })?
+    if !out.ok() { fail .Broken { why: "${argv[0]} ended with ${out.exit}" } }
+    out
+}
+
+pub fn read_plist(path: str) -> Plist needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    let bytes = read_bounded(path, PLIST_BYTES, "property list")?
+    if is_binary_plist(bytes.view_of()) {
+        let text = ran([PLUTIL, "-convert", "xml1", "-o", "-", path.clone()], PLIST_BYTES, PLUTIL_TIMEOUT_MS)?
+        return parse_plist(text.bytes.view_of())?
+    }
+    parse_plist(bytes.view_of())?
+}
+
+fn folder_entries(folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { blood_type.Trouble } {
+    try {
+        std.sys.Fs.list(folder)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if !(kind is .NotFound) { fail file_trouble("application folder", std.sys.IoError { kind, path }) }
+            []
+        }
+    }
+}
+
+fn gather_bundles(folder: str, mut found: Vec<str>, mut unreadable: u64) needs { std.sys.Fs } fails { blood_type.Trouble } {
+    let entries = folder_entries(folder)?
+    let count = std.num.min(entries.len(), FOLDER_MAX)
+    for i in 0..count {
+        if found.len() >= APPS_MAX { return }
+        let entry = entries[i]
+        let path = "$folder/${entry.name}"
+        if std.text.ends_with(entry.name, ".app") {
+            if !(entry.kind is .File) { found.push(path) }
+        } else if entry.kind is .Dir && !std.text.starts_with(entry.name, ".") {
+            gather_inner(path, mut found, mut unreadable)?
+        }
+    }
+}
+
+fn gather_inner(folder: str, mut found: Vec<str>, mut unreadable: u64) needs { std.sys.Fs } fails { blood_type.Trouble } {
+    let entries: Vec<std.sys.DirEntry> = try {
+        folder_entries(folder)?
+    } catch {
+        blood_type.Trouble.Refused { .. } => {
+            unreadable += 1
+            []
+        }
+        _ => ?
+    }
+    let count = std.num.min(entries.len(), FOLDER_MAX)
+    for i in 0..count {
+        if found.len() >= APPS_MAX { return }
+        let entry = entries[i]
+        if std.text.ends_with(entry.name, ".app") && !(entry.kind is .File) {
+            found.push("$folder/${entry.name}")
+        }
+    }
+}
+
+fn bundle_stem(path: str) -> str {
+    let parts = std.text.split(path, "/")
+    let name = parts[parts.len() - 1].clone()
+    std.text.strip_suffix(name, ".app") ?? name.clone()
+}
+
+fn icon_path(bundle: str, file: str) -> str {
+    if file.len == 0 { return "" }
+    let name = if std.text.ends_with(file, ".icns") { file.clone() } else { "$file.icns" }
+    "$bundle/Contents/Resources/$name"
+}
+
+fn filled(value: Option<str>, other: str) -> str {
+    if value is .Some(text) { if text.len > 0 { return text.clone() } }
+    other.clone()
+}
+
+pub fn bundle_entry(path: str, info: Option<Plist>, modified: i64) -> blood_type.Entry {
+    let stem = bundle_stem(path)
+    let id = path.clone()
+    let name = stem.clone()
+    let icon = ""
+    let words = ""
+    if info is .Some(plist) {
+        id = filled(plist.get("CFBundleIdentifier"), path)
+        name = filled(plist.get("CFBundleDisplayName"), filled(plist.get("CFBundleName"), stem))
+        icon = icon_path(path, plist.get("CFBundleIconFile") ?? "")
+        words = plist.get("CFBundleExecutable") ?? ""
+    }
+    blood_type.Entry { kind: blood_type.Kind.App, id, name, detail: "", path: path.clone(), icon, words, modified }
+}
+
+fn seconds_of(path: str) -> i64 needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.stat(path)?.modified.ns / 1_000_000_000
+    } catch {
+        std.sys.IoError { .. } => 0
+    }
+}
+
+fn installed_apps(env: std.sys.EnvMap) -> blood_type.AppList needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    let bundles: Vec<str> = []
+    let unreadable: u64 = 0
+    let home = home_folder(env)?
+    let roots: Vec<str> = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "$home/Applications"]
+    for i in 0..roots.len() {
+        gather_bundles(roots[i], mut bundles, mut unreadable)?
+    }
+    let apps: Vec<blood_type.Entry> = []
+    let seen: std.Set<str> = std.Set.new()
+    for i in 0..bundles.len() {
+        let bundle = bundles[i].clone()
+        let info: Option<Plist> = try {
+            Option<Plist>.Some(read_plist("$bundle/Contents/Info.plist")?)
+        } catch {
+            blood_type.Trouble.Missing { .. } | blood_type.Trouble.Refused { .. } | blood_type.Trouble.Broken { .. } | blood_type.Trouble.TooLarge { .. } | blood_type.Trouble.TimedOut { .. } | blood_type.Trouble.Unsupported { .. } => Option<Plist>.None
+        }
+        let entry = bundle_entry(bundle, info, seconds_of(bundle))
+        if !seen.contains(entry.id) {
+            seen.insert(entry.id.clone())
+            apps.push(move entry)
+        }
+    }
+    std.Vec.sort_by(mut apps, { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) })
+    blood_type.AppList { entries: apps, unreadable }
+}
+
+pub fn login_text(program: str) -> str {
+    let escaped = std.text.replace(std.text.replace(std.text.replace(program, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    out.push("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
+    out.push("<plist version=\"1.0\">\n<dict>\n")
+    out.push("  <key>Label</key>\n  <string>$LOGIN_LABEL</string>\n")
+    out.push("  <key>ProgramArguments</key>\n  <array>\n    <string>$escaped</string>\n  </array>\n")
+    out.push("  <key>RunAtLoad</key>\n  <true/>\n</dict>\n</plist>\n")
+    out
+}
+
+fn set_login(env: std.sys.EnvMap, on: bool) needs { std.sys.Fs, std.sys.Process } fails { blood_type.Trouble } {
+    let home = home_folder(env)?
+    let folder = "$home/Library/LaunchAgents"
+    let path = "$folder/$LOGIN_LABEL.plist"
+    if on {
+        let program = std.sys.Process.self_path() catch { e => fail file_trouble("own program", e) }
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(login_text(program))
+        std.sys.Fs.make_dir_all(folder) catch { e => fail file_trouble("LaunchAgents folder", e) }
+        std.sys.Fs.write_atomic(path, bytes.view_of()) catch { e => fail file_trouble("login item", e) }
+    } else {
+        try {
+            std.sys.Fs.remove(path)?
+        } catch {
+            std.sys.IoError { kind, path: at } => {
+                if !(kind is .NotFound) { fail file_trouble("login item", std.sys.IoError { kind, path: at }) }
+            }
+        }
+    }
+}
+
+fn ask_allowed() -> bool needs { std.sys.Process, std.sys.Clock } {
+    try {
+        let out = blood_type.run([OSASCRIPT, "-e", "tell application \"System Events\" to return UI elements enabled"], TOOL_BYTES, TOOL_TIMEOUT_MS, { => false })?
+        out.ok() && std.text.trim(out.text()) == "true"
+    } catch {
+        blood_type.Trouble.Missing { .. } | blood_type.Trouble.Refused { .. } | blood_type.Trouble.Broken { .. } | blood_type.Trouble.TooLarge { .. } | blood_type.Trouble.TimedOut { .. } | blood_type.Trouble.Unsupported { .. } => false
+    }
+}
+
+fn may_insert(held: std.sync.Mutex<Allowed>) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let fresh: Option<bool> = std.sync.Mutex.with(held, |mut a: Allowed| -> Option<bool> {
+        if a.known && now - a.asked < ALLOWED_FRESH_NS { Option<bool>.Some(a.yes) } else { Option<bool>.None }
+    })
+    if fresh is .Some(yes) { return yes }
+    let yes = ask_allowed()
+    std.sync.Mutex.with(held, |mut a: Allowed| {
+        a.asked = now
+        a.yes = yes
+        a.known = true
+    })
+    yes
+}
+
+pub fn open_command(entry: blood_type.Entry) -> Vec<str> fails { blood_type.Trouble } {
+    match entry.kind {
+        .App => if std.text.starts_with(entry.id, "/") {
+            [OPEN, entry.path.clone()]
+        } else {
+            [OPEN, "-b", entry.id.clone()]
+        }
+        .Folder | .File => {
+            if !std.text.starts_with(entry.path, "/") { fail .Refused { why: "not an absolute path" } }
+            [OPEN, entry.path.clone()]
+        }
+        .Emoji | .Action | .Clip => fail .Unsupported { what: "opening this kind of result" }
+    }
+}
+
+pub layer blood_type.Desk.Mac(move env: std.sys.EnvMap): blood_type.Desk needs { Door, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let allowed: std.sync.Mutex<Allowed> = std.sync.Mutex.new(Allowed { asked: 0, yes: false, known: false })
+
+    fn platform() -> blood_type.Platform { blood_type.Platform.MacOs }
+
+    fn apps() -> blood_type.AppList fails { blood_type.Trouble } { installed_apps(env)? }
+
+    fn running(_apps: [blood_type.Entry]) -> Vec<str> { [] }
+
+    fn emoji(text: str, pixels: u32) -> blood_type.Picture fails { blood_type.Trouble } { emoji_draw(text, pixels)? }
+
+    fn icon(app: blood_type.Entry, pixels: u32) -> blood_type.Picture fails { blood_type.Trouble } {
+        if app.icon.len == 0 { fail .Missing { what: "icon" } }
+        let bytes = read_bounded(app.icon, ICNS_BYTES, "icon")?
+        icns_picture(bytes.view_of(), pixels)?
+    }
+
+    fn open(entry: blood_type.Entry, verb: blood_type.Verb, _startup: Option<str>) fails { blood_type.Trouble } {
+        if !(verb is .Open | .Switch) { fail .Unsupported { what: "this action" } }
+        let argv = open_command(entry)?
+        let _ = ran(argv.view_of(), TOOL_BYTES, TOOL_TIMEOUT_MS)?
+    }
+
+    fn alternate(entry: blood_type.Entry, act: blood_type.Alternate) fails { blood_type.Trouble } {
+        if !std.text.starts_with(entry.path, "/") { fail .Refused { why: "not an absolute path" } }
+        match act {
+            .Reveal => {
+                let _ = ran([OPEN, "-R", entry.path.clone()], TOOL_BYTES, TOOL_TIMEOUT_MS)?
+            }
+            .CopyPath => {
+                let _ = ran([OSASCRIPT, "-e", "on run argv", "-e", "set the clipboard to (item 1 of argv)", "-e", "end run", "--", entry.path.clone()], TOOL_BYTES, TOOL_TIMEOUT_MS)?
+            }
+            .CopyName => fail .Unsupported { what: "copying a name from the desktop layer" }
+            .Trash => {
+                let _ = ran([OSASCRIPT, "-e", "on run argv", "-e", "tell application \"Finder\" to delete (POSIX file (item 1 of argv) as alias)", "-e", "end run", "--", entry.path.clone()], TOOL_BYTES, TOOL_TIMEOUT_MS)?
+            }
+        }
+    }
+
+    fn choices(entry: blood_type.Entry) -> Vec<blood_type.Entry> {
+        if !(entry.kind is .File || entry.kind is .Folder) { return [] }
+        [blood_type.Entry { kind: .App, id: blood_type.CHOICE_TERMINAL, name: "Open in terminal", detail: "", path: "", icon: "", words: "" }]
+    }
+
+    fn choose(entry: blood_type.Entry, choice: blood_type.Entry, _startup: Option<str>) fails { blood_type.Trouble } {
+        if choice.id != blood_type.CHOICE_TERMINAL { fail .Unsupported { what: "opening with another app" } }
+        if !std.text.starts_with(entry.path, "/") { fail .Refused { why: "not an absolute path" } }
+        let cut = entry.path.rfind("/") ?? 0
+        let folder = if entry.kind is .Folder { entry.path.clone() } else if cut == 0 { "/" } else { entry.path[0..cut].clone() }
+        let _ = ran([OPEN, "-a", "Terminal", folder], TOOL_BYTES, TOOL_TIMEOUT_MS)?
+    }
+
+    fn pointer_to_front() fails { blood_type.Trouble } {
+        let _ = ran([OSASCRIPT, "-l", "JavaScript", "-e", POINTER_SCRIPT, "${std.sys.Process.pid()}"], TOOL_BYTES, POINTER_TIMEOUT_MS)?
+    }
+
+    fn can_insert() -> bool { may_insert(allowed) }
+
+    fn insert(text: str) fails { blood_type.Trouble } {
+        if !may_insert(allowed) { fail .Refused { why: "System Events is not allowed to type for BloodType" } }
+        let _ = ran([OSASCRIPT, "-e", "on run argv", "-e", "set the clipboard to (item 1 of argv)", "-e", "tell application \"System Events\" to keystroke \"v\" using command down", "-e", "end run", "--", text.clone()], TOOL_BYTES, TOOL_TIMEOUT_MS)?
+    }
+
+    fn start_at_login(on: bool) fails { blood_type.Trouble } { set_login(env, on)? }
+
+    fn key_rival(_want: blood_type.Shortcut) -> Option<str> { .None }
+
+    fn take_key(_want: blood_type.Shortcut) fails { blood_type.Trouble } { fail .Unsupported { what: "taking a shortcut over on macOS" } }
+
+    fn give_key_back() fails { blood_type.Trouble } {}
+}

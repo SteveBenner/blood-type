@@ -1,0 +1,56 @@
+namespace blood_type
+
+const MOUNTS_FILE: str = "/proc/self/mountinfo"
+
+fn mount_text(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < raw.len() {
+        let b = raw.byte(at)
+        if b == '\\' && at + 3 < raw.len() {
+            let high = raw.byte(at + 1)
+            let middle = raw.byte(at + 2)
+            let low = raw.byte(at + 3)
+            if high >= '0' && high <= '3' && middle >= '0' && middle <= '7' && low >= '0' && low <= '7' {
+                out.push_byte((high - '0') * 64 + (middle - '0') * 8 + (low - '0'))
+                at += 4
+                continue
+            }
+        }
+        out.push_byte(b)
+        at += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn mount_drive(line: str, home: str) -> Option<Drive> {
+    let cut = line.find(" - ") ?? line.len()
+    if cut + 3 >= line.len() { return .None }
+    let front = std.text.split_views(line[0..cut].clone(), " ")
+    let back = std.text.split_views(line[cut + 3..].clone(), " ")
+    if front.len() < 5 || back.len() < 2 { return .None }
+    let path = mount_text(front[4].to_owned())
+    if !drive_place_fits(path, home) { return .None }
+    let .Some(kind) = drive_kind(back[0].to_owned(), mount_text(back[1].to_owned())) else { return .None }
+    .Some(drive_from(path, kind))
+}
+
+pub fn mounted_drives(text: str, home: str) -> Vec<Drive> {
+    let found: Vec<Drive> = []
+    for line in std.text.split_views(text, "\n") {
+        if mount_drive(line.to_owned(), home) is .Some(drive) { found.push(drive.clone()) }
+    }
+    found.sort_by { a, b => a.path.cmp(b.path) }
+    let drives: Vec<Drive> = []
+    for drive in found { drive_add(mut drives, drive.clone()) }
+    drives
+}
+
+pub layer blood_type.Drives.Linux(move home: str): blood_type.Drives needs { std.sys.Fs } {
+    fn list() -> Vec<Drive> fails { Trouble } {
+        let held = std.sys.Fs.read(MOUNTS_FILE) catch { std.sys.IoError { kind, .. } => fail drives_trouble("the list of mounted drives", kind) }
+        let drives = mounted_drives(std.text.from_utf8_lossy(held.view_of()), home)
+        add_folders_of(home, false, mut drives)?
+        drives
+    }
+}

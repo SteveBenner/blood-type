@@ -1,0 +1,43 @@
+namespace blood_type.mac
+
+const WINDOWS_MAX: u64 = 64
+const VIEWS_MAX: u64 = 32
+
+fn mac_class(name: str) -> u64 needs { Door } { Door.class_named("$name\0") }
+
+fn mac_send(target: u64, word: str, with: u64) -> u64 needs { Door } {
+    if target == 0 { return 0 }
+    Door.send(target, Door.word_named("$word\0"), with)
+}
+
+fn mac_yes(answer: u64) -> bool { answer % 256 != 0 }
+
+fn clear_backing(window: u64) -> bool needs { Door } {
+    let plain = mac_class("NSView")
+    let views = mac_send(mac_send(window, "contentView", 0), "subviews", 0)
+    let count = std.num.min(mac_send(views, "count", 0), VIEWS_MAX)
+    let cleared = false
+    for i in 0..count {
+        let view = mac_send(views, "objectAtIndex:", i)
+        if mac_yes(mac_send(view, "isMemberOfClass:", plain)) {
+            let _ = mac_send(view, "setHidden:", 1)
+            cleared = true
+        }
+    }
+    if cleared { let _ = mac_send(window, "setHasShadow:", 0) }
+    cleared
+}
+
+fn clear_panels() -> bool needs { Door } {
+    if std.os.target_os() != 1 { return true }
+    let app = mac_send(mac_class("NSApplication"), "sharedApplication", 0)
+    let panel = mac_class("NSPanel")
+    let windows = mac_send(app, "windows", 0)
+    let count = std.num.min(mac_send(windows, "count", 0), WINDOWS_MAX)
+    let cleared = false
+    for i in 0..count {
+        let window = mac_send(windows, "objectAtIndex:", i)
+        if mac_yes(mac_send(window, "isKindOfClass:", panel)) && clear_backing(window) { cleared = true }
+    }
+    cleared
+}

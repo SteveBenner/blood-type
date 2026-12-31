@@ -1,0 +1,80 @@
+namespace blood_type
+
+fn system_open(mail: Mail, entry: Entry, verb: Verb, startup: Option<str>, query: str) needs { Desk, ClipSource, std.sys.Net } {
+    let opened: Result<(), Trouble> = match entry.kind {
+        .Emoji => try Desk.insert(entry.id)
+        .Clip => try ClipSource.put(entry.id)
+        _ => try Desk.open(entry, verb, startup)
+    }
+    match opened {
+        .Ok(_) => mail.answer(.Opened { entry: entry.clone(), query: query.clone(), copied: false })
+        .Err(why) => mail.answer(.OpenFailed { name: entry.name.clone(), why })
+    }
+}
+
+fn system_choose(mail: Mail, entry: Entry, choice: Entry, startup: Option<str>, query: str) needs { Desk, std.sys.Net } {
+    let chosen = try Desk.choose(entry, choice, startup)
+    match chosen {
+        .Ok(_) => mail.answer(.Opened { entry: entry.clone(), query: query.clone(), copied: false })
+        .Err(why) => mail.answer(.OpenFailed { name: entry.name.clone(), why })
+    }
+}
+
+fn system_alternate(mail: Mail, entry: Entry, act: Alternate) needs { Desk, std.sys.Net } {
+    let done = try Desk.alternate(entry, act)
+    match done {
+        .Ok(_) => mail.answer(.Alternated { act, path: entry.path.clone() })
+        .Err(why) => if act is .Trash {
+            mail.answer(.TrashFailed { name: entry.name.clone(), why })
+        } else {
+            mail.answer(.OpenFailed { name: entry.name.clone(), why })
+        }
+    }
+}
+
+fn system_save(mail: Mail, at: Places, settings: Settings) needs { std.sys.Fs, std.sys.Net } {
+    let saved = try save_settings(at, settings)
+    match saved {
+        .Ok(_) => mail.answer(.Saved)
+        .Err(why) => mail.answer(.SaveFailed { why })
+    }
+}
+
+fn system_login(mail: Mail, on: bool) needs { Desk, std.sys.Net } {
+    let changed = try Desk.start_at_login(on)
+    match changed {
+        .Ok(_) => mail.answer(.LoginChanged { on })
+        .Err(why) => mail.answer(.LoginFailed { on, why })
+    }
+}
+
+fn system_key(mail: Mail, move moved: Result<(), Trouble>, taken: bool) needs { std.sys.Net } {
+    match move moved {
+        .Ok(_) => mail.answer(.KeyMoved { taken })
+        .Err(why) => mail.answer(.KeyMoveFailed { why })
+    }
+}
+
+fn system_pointer(at: Places) needs { Desk, std.sys.Fs, std.sys.Clock } {
+    let moved = try Desk.pointer_to_front()
+    if moved is .Err(why) { note(at, "pointer_not_moved", [("why", trouble_name(why))]) }
+}
+
+pub fn system_lane(mail: Mail, at: Places) needs { Desk, ClipSource, std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.system.recv()
+        let .Ok(ask) = move came else { return }
+        match ask {
+            .Open { entry, verb, startup, query } => system_open(mail, entry, verb, startup, query)
+            .Choose { entry, choice, startup, query } => system_choose(mail, entry, choice, startup, query)
+            .Alternate { entry, act } => system_alternate(mail, entry, act)
+            .Save { settings } => system_save(mail, at, settings)
+            .Login { on } => system_login(mail, on)
+            .FollowPointer => system_pointer(at)
+            .KeyRival { want } => mail.answer(.KeyRivalled { name: Desk.key_rival(want) })
+            .TakeKey { want } => system_key(mail, try Desk.take_key(want), true)
+            .GiveKeyBack => system_key(mail, try Desk.give_key_back(), false)
+            _ => {}
+        }
+    }
+}

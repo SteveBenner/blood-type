@@ -1,0 +1,61 @@
+namespace blood_type
+
+pub const REPORT_TITLE_CHARS: u64 = 200
+pub const REPORT_WORDS_BYTES: u64 = 8_000
+const REPORT_ADDRESS_BYTES: u64 = 7_000
+
+@derive(std.Json, std.Eq, Copy, std.Show)
+pub enum ReportKind { Bug, Feature, General }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Report {
+    schema: str = "blood-type.report/v1"
+    id: str = ""
+    created_at: str = ""
+    kind: ReportKind
+    title: str
+    words: str
+    attached: Vec<Fact> = []
+}
+
+pub struct ReportPage {
+    address: str
+    paste: Option<str>
+}
+
+pub fn report_kind_name(kind: ReportKind) -> str {
+    match kind {
+        .Bug => "Problem"
+        .Feature => "Idea"
+        .General => "Something else"
+    }
+}
+
+pub fn report_problem(title: str, words: str) -> str {
+    let heading = title.trim().clone()
+    let text = words.trim().clone()
+    if heading.is_empty() { return "Give the report a title." }
+    if std.text.char_count(heading) > REPORT_TITLE_CHARS { return "The title is longer than $REPORT_TITLE_CHARS characters." }
+    if text.is_empty() { return "Say what happened, or what you would like." }
+    if text.len() > REPORT_WORDS_BYTES { return "The description is too long." }
+    ""
+}
+
+fn report_body(report: Report) -> str {
+    let out = "**${report_kind_name(report.kind)}**\n\n${report.words}\n"
+    if report.attached.is_empty() { return out }
+    out.push("\n---\n\n| Attached by BloodType | |\n| --- | --- |\n")
+    for fact in report.attached { out.push("| ${fact.label} | ${fact.value} |\n") }
+    out
+}
+
+pub fn report_page(project: str, report: Report) -> ReportPage {
+    let body = report_body(report)
+    let start = "$project/issues/new?title="
+    std.enc.push_percent(mut start, report.title, .Component)
+    let whole = start.clone()
+    whole.push("&body=")
+    std.enc.push_percent(mut whole, body, .Component)
+    if whole.len() <= REPORT_ADDRESS_BYTES { return ReportPage { address: whole, paste: .None } }
+    ReportPage { address: start, paste: .Some(body) }
+}

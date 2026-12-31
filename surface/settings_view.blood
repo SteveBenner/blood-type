@@ -1,0 +1,215 @@
+namespace blood_type
+
+pub const SETTINGS_VIEW_TALL: f32 = 680.0
+
+pub const SETTINGS_PAGES: u64 = 7
+priv const SETTINGS_NAV_NAMES: [str; 7] = ["Appearance", "Search", "Index", "Shortcut", "Updates", "Report an issue", "About"]
+
+pub fn settings_page_of(ix: u64) -> SettingsPage {
+    match ix {
+        0 => .Appearance,
+        1 => .Search,
+        2 => .Index,
+        3 => .Shortcut,
+        4 => .Updates,
+        5 => .Report,
+        _ => .About,
+    }
+}
+
+priv fn settings_nav_glyph(ix: u64) -> Glyph {
+    match ix {
+        0 => .Sliders,
+        1 => .Search,
+        2 => .Folder,
+        3 => .Enter,
+        4 => .Update,
+        5 => .Flag,
+        _ => .Text,
+    }
+}
+
+pub fn settings_view_top(page: SettingsPage) -> f32 {
+    if page == .Appearance { APPEARANCE_PINNED } else { 0.0 }
+}
+
+pub fn settings_content_height(s: State) -> f32 {
+    match s.settings.page {
+        .Appearance => appearance_layout(s).height,
+        .Search => {
+            let pointer: f32 = if search_pointer_shown(s) { 36.0 } else { 0.0 }
+            let clips: f32 = if s.shared.clips { 104.0 } else { 0.0 }
+            416.0 + pointer + clips + 24.0
+        },
+        .Index => index_layout(s).height,
+        .Shortcut => if shortcut_offers_take(s) { 524.0 } else { 512.0 },
+        .Updates => if s.release.offer is .Some(_) { 460.0 } else { 408.0 },
+        .Report => report_height(s),
+        .About => 320.0,
+    }
+}
+
+pub fn settings_scroll_most(s: State) -> f32 {
+    std.f32.max(0.0, settings_content_height(s) - (SETTINGS_VIEW_TALL - settings_view_top(s.settings.page)))
+}
+
+pub fn settings_page_stops(s: State) -> Vec<Act> {
+    match s.settings.page {
+        .Appearance => appearance_stops(s),
+        .Search => search_stops(s),
+        .Index => index_stops(s),
+        .Shortcut => shortcut_stops(s),
+        .Updates => updates_stops(s),
+        .Report => report_stops(s),
+        .About => about_stops(s),
+    }
+}
+
+pub fn settings_stops(s: State) -> Vec<Act> {
+    if s.release.dialog { return release_stops(s) }
+    if s.settings.popover is .Some(_) { return popover_stops(s) }
+    let out: Vec<Act> = [Act.Nav { page: s.settings.page }]
+    for act in settings_page_stops(s) { out.push(act) }
+    out
+}
+
+priv fn settings_rail_words(s: State) -> str {
+    if !s.shared.unsaved.is_empty() { return "Your settings could not be saved. ${s.shared.unsaved}" }
+    s.shared.settings_note.clone()
+}
+
+priv fn settings_rail_note(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, tall: f32) {
+    let words = settings_rail_words(s)
+    if words.is_empty() { return }
+    let lines = settings_wrapped(k, mut v, words, .Meta, 188.0, 6)
+    let top = tall - 12.0 - lines.len().to_f32() * 16.0
+    settings_icon(k, mut v, "note glyph", .Warn, 14.0, top + 2.0, 12.0, k.warn)
+    let y = top
+    for line in lines {
+        settings_text(k, mut v, line, .Meta, k.text_quiet, 40.0, y, 188.0, .Left)
+        y += 16.0
+    }
+}
+
+priv fn settings_rail(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, tall: f32) {
+    settings_fill(k, mut v, 0.0, 0.0, 240.0, tall, k.rail, 0.0)
+    settings_rail_note(s, k, mut v, tall)
+    for ix in 0..SETTINGS_PAGES {
+        let page = settings_page_of(ix)
+        let act = Act.Nav { page }
+        let chosen = s.settings.page == page
+        let y = 12.0 + ix.to_f32() * 36.0
+        settings_ring(s, k, mut v, act, 4.0, y, 232.0, 36.0, 6.0)
+        settings_place(k, mut v, "$act", 4.0, y, 232.0, 36.0, ui.Style {}) { mut v =>
+            let hovered = settings_hit(mut v, act)
+            if chosen {
+                settings_fill(k, mut v, 0.0, 0.0, 232.0, 36.0, settings_selected_ground(k, k.rail), 6.0)
+            } else if hovered {
+                settings_fill(k, mut v, 0.0, 0.0, 232.0, 36.0, settings_hovered_ground(k, k.rail), 6.0)
+            }
+            let ink = if chosen { k.text } else { k.text_quiet }
+            settings_icon(k, mut v, "glyph", settings_nav_glyph(ix), 8.0, 10.0, 16.0, ink)
+            let face = if chosen { Face.Name } else { Face.Body }
+            settings_text(k, mut v, SETTINGS_NAV_NAMES[ix], face, k.text, 36.0, 8.0, 184.0, .Left)
+        }
+    }
+}
+
+priv fn settings_scroll_area(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, column: f32, tall: f32) {
+    let top = settings_view_top(s.settings.page)
+    let height = std.f32.max(0.0, tall - top)
+    let scroll = std.f32.min(s.settings.scroll, settings_scroll_most(s))
+    k.cut(mut v, "scroll", settings_rect(k, column - 8.0, top, 688.0, height), 0.0, k.u(scroll), k.u(688.0)) { mut v =>
+        settings_sense(k, mut v, 688.0, height + scroll)
+        v.on_input_masked(ui.InputMask.of(ui.InputMask.Flag.Wheel)) { move event =>
+            match event.kind {
+                .Wheel { dy, .. } => .Send(settings_msg(SettingsMsg.Wheel { dy })),
+                _ => .Pass,
+            }
+        }
+        let content = std.f32.max(height, settings_content_height(s))
+        settings_place(k, mut v, "content", 8.0, 0.0, 672.0, content, ui.Style {}) { mut v =>
+            match s.settings.page {
+                .Appearance => draw_appearance(s, k, mut v),
+                .Search => draw_search(s, k, mut v),
+                .Index => draw_index(s, k, mut v, scroll, scroll + height),
+                .Shortcut => draw_shortcut(s, k, mut v),
+                .Updates => draw_updates(s, k, mut v),
+                .Report => draw_report(s, k, mut v),
+                .About => draw_about(s, k, mut v),
+            }
+        }
+    }
+}
+
+priv fn settings_tip_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, wide: f32, tall: f32) {
+    let .Some(tip) = s.settings.tip.clone() else { return }
+    if !tip.shown { return }
+    let width = std.f32.ceil(settings_width(k, mut v, tip.text, .Meta)) + 16.0
+    let x = std.f32.clamp(tip.at.x / k.scale, 8.0, std.f32.max(8.0, wide - width - 8.0))
+    let below = (tip.at.y + tip.at.h) / k.scale + 6.0
+    let y = if below + 24.0 <= tall - 8.0 { below } else { tip.at.y / k.scale - 30.0 }
+    let shape = ui.Style { overlay: true, radius: k.u(6.0), bg: .Some(k.popover), border_w: k.u(1.0), border: .Some(k.control_edge) }
+    settings_place(k, mut v, "tip", x, y, width, 24.0, shape) { mut v =>
+        settings_text(k, mut v, tip.text, .Meta, k.text, 8.0, 4.0, width - 16.0, .Left)
+    }
+}
+
+pub fn settings_keys(s: State, mut v: ui.View<blood_type.Msg>) {
+    if s.settings.recording { return }
+    let none = ui.Mods {}
+    let shift = ui.Mods { shift: true }
+    let main = ui.Mods { cmd: true }
+    v.key(.Tab, none, settings_msg(.Focus { back: false }))
+    v.key(.Tab, shift, settings_msg(.Focus { back: true }))
+    v.key(.Enter, none, settings_msg(.Activate))
+    v.key(.Space, none, settings_msg(.Activate))
+    v.key(.Left, none, settings_msg(.Arrow { dx: -1, dy: 0, big: false }))
+    v.key(.Right, none, settings_msg(.Arrow { dx: 1, dy: 0, big: false }))
+    v.key(.Up, none, settings_msg(.Arrow { dx: 0, dy: -1, big: false }))
+    v.key(.Down, none, settings_msg(.Arrow { dx: 0, dy: 1, big: false }))
+    v.key(.Left, shift, settings_msg(.Arrow { dx: -1, dy: 0, big: true }))
+    v.key(.Right, shift, settings_msg(.Arrow { dx: 1, dy: 0, big: true }))
+    v.key(.Up, shift, settings_msg(.Arrow { dx: 0, dy: -1, big: true }))
+    v.key(.Down, shift, settings_msg(.Arrow { dx: 0, dy: 1, big: true }))
+    v.key(.Home, none, settings_msg(.Edge { last: false }))
+    v.key(.End, none, settings_msg(.Edge { last: true }))
+    v.key(.Escape, none, settings_msg(.Escape))
+    v.key(.Delete, none, settings_msg(.Delete))
+    v.key(ui.KeyIn.F { n: 2 }, none, settings_msg(.Rename))
+    v.key(ui.KeyIn.Char { ch: 122u32 }, main, settings_msg(.UndoKey))
+    v.key(ui.KeyIn.Char { ch: 119u32 }, main, settings_msg(.CloseWindow))
+    for ix in 0..SETTINGS_PAGES {
+        v.key(ui.KeyIn.Char { ch: 49u32 + ix.to_u32() }, main, settings_msg(.Go { page: settings_page_of(ix) }))
+    }
+    let .Some(focus) = s.settings.focus else { return }
+    if focus is .ColorButton { .. } && s.settings.popover is .None {
+        let digits = "0123456789abcdef#"
+        for i in 0..digits.len() {
+            let ch = digits[i..i + 1].clone()
+            let bytes: [u8] = ch
+            v.key(ui.KeyIn.Char { ch: bytes[0].to_u32() }, none, settings_msg(SettingsMsg.Hex { ch: ch.clone() }))
+        }
+    }
+}
+
+pub fn draw_settings(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
+    let k = Kit.settings(s.shared)
+    let wide = v.width() / k.scale
+    let tall = v.height() / k.scale
+    let root = v.open_stack("settings", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill })
+    defer v.end(move root)
+    if !s.release.dialog && s.settings.popover is .None { settings_keys(s, mut v) }
+    settings_fill(k, mut v, 240.0, 0.0, std.f32.max(0.0, wide - 240.0), tall, k.canvas, 0.0)
+    settings_rail(s, k, mut v, tall)
+    let column = 240.0 + std.f32.max(24.0, (wide - 240.0 - 672.0) / 2.0)
+    if s.settings.page == .Appearance {
+        settings_place(k, mut v, "pinned", column, 0.0, 672.0, APPEARANCE_PINNED, ui.Style {}) { mut v =>
+            draw_appearance_pinned(s, k, mut v)
+        }
+    }
+    settings_scroll_area(s, k, mut v, column, tall)
+    draw_color_popover(s, k, mut v, wide, tall)
+    draw_release_dialog(s, k, mut v, wide, tall)
+    settings_tip_draw(s, k, mut v, wide, tall)
+}

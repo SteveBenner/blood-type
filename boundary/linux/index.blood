@@ -1,0 +1,438 @@
+namespace blood_type
+
+const IDX_SCHEMA: str = "org.freedesktop.Tracker3.Miner.Files"
+const IDX_BUS: str = "org.freedesktop.LocalSearch3"
+const IDX_ANSWER_BYTES: u64 = 16_777_216
+const IDX_SETTING_BYTES: u64 = 262_144
+const IDX_ASK_MS: u64 = 15_000
+const IDX_STREAM_MS: u64 = 120_000
+const IDX_TOOL_MS: u64 = 10_000
+const IDX_ROWS_CAP: u64 = 250_000
+const IDX_WORDS_CAP: u64 = 16
+const IDX_BACKUP_BYTES: u64 = 1_048_576
+const IDX_HOME_WORD: str = "$$HOME"
+const IDX_COLUMNS: str = "SELECT DISTINCT ?u ?m ?s ?mime WHERE { "
+const IDX_FILE: str = "?f a nfo:FileDataObject ; nie:url ?u . "
+const IDX_FACTS: str = "OPTIONAL { ?f nfo:fileLastModified ?m } OPTIONAL { ?f nfo:fileSize ?s } "
+
+@derive(std.Json)
+pub struct IndexSaved {
+    recursive: str
+    folders: str
+    files: str
+    content: str
+}
+
+pub struct IndexPlace {
+    home: str
+    data: str
+    path_dirs: Vec<str>
+}
+
+fn idx_place(env: std.sys.EnvMap) -> IndexPlace {
+    let home = env.get("HOME") ?? ""
+    let data = env.get("XDG_DATA_HOME") ?? ""
+    if !data.starts_with("/") { data = "$home/.local/share" }
+    IndexPlace { home, data: "$data/blood-type", path_dirs: env_list(env, "PATH", "/usr/bin:/bin") }
+}
+
+fn idx_literal(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('\'')
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '\n' { out.push_str("\\n") }
+        else if b == '\r' { out.push_str("\\r") }
+        else if b == '\t' { out.push_str("\\t") }
+        else {
+            if b == '\'' || b == '\\' { out.push_byte('\\') }
+            out.push_byte(b)
+        }
+    }
+    out.push_byte('\'')
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn idx_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let part = std.bytes.Bytes.new()
+    for i in 0..=text.len() {
+        let b = if i < text.len() { text.byte(i) } else { ' ' }
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0 {
+            if part.len() > 0 && out.len() < IDX_WORDS_CAP { out.push(std.text.from_utf8_lossy(part.view_of())) }
+            part.clear()
+        } else {
+            part.push_byte(b)
+        }
+    }
+    out
+}
+
+fn idx_match(words: [str]) -> str {
+    let out = std.bytes.Bytes.new()
+    let part = std.bytes.Bytes.new()
+    for word in words {
+        for i in 0..=word.len() {
+            let b = if i < word.len() { word.byte(i) } else { ' ' }
+            if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 128 {
+                part.push_byte(b)
+                continue
+            }
+            if part.len() == 0 { continue }
+            if out.len() > 0 { out.push_byte(' ') }
+            out.push_str(std.text.from_utf8_lossy(part.view_of()).lower())
+            out.push_byte('*')
+            part.clear()
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn idx_under(home: str) -> str {
+    "FILTER(STRSTARTS(?u, ${idx_literal(file_uri("$home/"))})) "
+}
+
+fn idx_type(files_only: bool) -> str {
+    let kind = "OPTIONAL { ?f nie:interpretedAs ?c . ?c nie:mimeType ?mime } "
+    if files_only { "${kind}FILTER(!BOUND(?mime) || ?mime != 'inode/directory') " } else { kind }
+}
+
+fn idx_newest(home: str, files_only: bool, skip: [str], limit: u64) -> str {
+    let left_out = ""
+    for folder in skip { left_out.push("FILTER(!STRSTARTS(?u, ${idx_literal(file_uri("$folder/"))})) ") }
+    "$IDX_COLUMNS$IDX_FILE$IDX_FACTS${idx_type(files_only)}${idx_under(home)}$left_out} ORDER BY DESC(?m) LIMIT $limit"
+}
+
+fn idx_argv(sparql: str) -> Vec<str> needs { std.sys.Fs } {
+    [linux_tool("tinysparql"), "query", "--dbus-service=$IDX_BUS", sparql.clone()]
+}
+
+fn idx_row(line: str) -> Option<str> {
+    if !line.starts_with("  ") { return .None }
+    let row = line[2..].clone()
+    if row == "None" || row == "" { return .None }
+    .Some(row)
+}
+
+fn idx_rows(sparql: str, stop: () -> bool) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let answer = run(idx_argv(sparql), IDX_ANSWER_BYTES, IDX_ASK_MS, stop)?
+    if answer.stopped { fail .Refused { why: "a newer question arrived" } }
+    if !answer.ok() { fail .Broken { why: "the file index did not answer" } }
+    let rows: Vec<str> = []
+    for line in std.text.split_views(answer.text(), "\n") {
+        if idx_row(line.clone()) is .Some(row) { rows.push(row.clone()) }
+    }
+    rows
+}
+
+fn idx_seconds(text: str) -> i64 {
+    try {
+        std.time.parse_rfc3339(text)?.ns / 1_000_000_000
+    } catch { std.Malformed { .. } => 0 }
+}
+
+fn idx_entry(row: str, home: str) -> Option<Entry> {
+    let parts = std.text.split_views(row, ", ")
+    if parts.len() == 0 { return .None }
+    let .Some(path) = file_of_uri(parts[0].to_owned()) else { return .None }
+    let name = path_base(path)
+    if name == "" || path == home { return .None }
+    let folder = path[0..path.len() - name.len() - 1].clone()
+    let shown = if folder == home {
+        "~"
+    } else if folder.starts_with("$home/") {
+        "~${folder[home.len()..]}"
+    } else {
+        folder
+    }
+    let modified = if parts.len() > 1 { idx_seconds(parts[1].to_owned()) } else { 0 }
+    let size = if parts.len() > 2 { std.num.parse_u64(parts[2].to_owned()) ?? 0 } else { 0 }
+    let mime = if parts.len() > 3 { parts[3].to_owned() } else { "" }
+    let is_folder = mime == "inode/directory"
+    let icon = if is_folder {
+        "folder"
+    } else if mime.contains("/") {
+        mime.replace("/", "-")
+    } else {
+        "text-x-generic"
+    }
+    .Some(Entry {
+        kind: if is_folder { Kind.Folder } else { Kind.File }
+        id: path.clone()
+        name
+        detail: shown
+        path: path.clone()
+        icon
+        words: ""
+        modified
+        bytes: if is_folder { 0 } else { size }
+    })
+}
+
+fn idx_entries(rows: [str], home: str) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let seen: Set<str> = Set.new()
+    for row in rows {
+        if idx_entry(row, home) is .Some(entry) {
+            if seen.contains(entry.path) { continue }
+            seen.insert(entry.path.clone())
+            out.push(entry.clone())
+        }
+    }
+    out
+}
+
+fn idx_text_query(home: str, pattern: str, from: u64, limit: u64) -> str {
+    "$IDX_COLUMNS?word fts:match ${idx_literal(pattern)} ; nie:isStoredAs ?f . $IDX_FILE$IDX_FACTS${idx_type(false)}${idx_under(home)}} OFFSET $from LIMIT $limit"
+}
+
+fn idx_name_query(home: str, words: [str], from: u64, limit: u64) -> str {
+    let filters = ""
+    for word in words {
+        filters.push("FILTER(CONTAINS(LCASE(?n), LCASE(${idx_literal(word)}))) ")
+    }
+    "$IDX_COLUMNS$IDX_FILE ?f nfo:fileName ?n . $IDX_FACTS${idx_type(false)}${idx_under(home)}$filters} ORDER BY DESC(?m) OFFSET $from LIMIT $limit"
+}
+
+fn idx_find(home: str, text: str, from: u64, limit: u64, stop: () -> bool) -> Vec<Entry> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let words = idx_words(text)
+    if words.len() == 0 || limit == 0 { return [] }
+    let most = std.num.min(limit, 1_000)
+    let pattern = idx_match(words.view_of())
+    let by_text = pattern != ""
+    let rows: Vec<str> = []
+    if by_text {
+        let asked: Result<Vec<str>, Trouble> = try idx_rows(idx_text_query(home, pattern, from, most), stop)
+        match asked {
+            .Ok(found) => {
+                for row in found { rows.push(row.clone()) }
+            }
+            .Err(why) => {
+                if !(why is .Broken { .. }) { fail why.clone() }
+                by_text = false
+            }
+        }
+    }
+    if rows.len() == 0 && by_text {
+        by_text = from > 0 && idx_rows(idx_text_query(home, pattern, 0, 1), stop)?.len() > 0
+    }
+    if rows.len() == 0 && !by_text {
+        for row in idx_rows(idx_name_query(home, words.view_of(), from, most), stop)? { rows.push(row.clone()) }
+    }
+    idx_entries(rows.view_of(), home)
+}
+
+fn idx_program(name: str, path_dirs: [str]) -> bool needs { std.sys.Fs } {
+    for dir in path_dirs {
+        if std.sys.Fs.exists("$dir/$name") ?? false { return true }
+    }
+    false
+}
+
+fn idx_count(home: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let rows = idx_rows("SELECT (COUNT(DISTINCT ?u) AS ?n) WHERE { $IDX_FILE${idx_type(true)}${idx_under(home)}}", { => false })?
+    let said = if rows.len() == 0 { "" } else { rows[0].clone() }
+    std.num.parse_u64(said) catch { std.Overflow { .. } | std.Malformed { .. } => fail .Broken { why: "the file index gave no count" } }
+}
+
+fn idx_busy() -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let said: Result<Output, Trouble> = try run([linux_tool("localsearch"), "status"], IDX_SETTING_BYTES, IDX_TOOL_MS, { => false })
+    match said {
+        .Ok(answer) => answer.text().contains("still being indexed")
+        .Err(_) => false
+    }
+}
+
+fn idx_get(key: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let answer = run([linux_tool("gsettings"), "get", IDX_SCHEMA, key.clone()], IDX_SETTING_BYTES, IDX_TOOL_MS, { => false })?
+    if !answer.ok() { fail .Broken { why: "gsettings cannot read $key" } }
+    answer.text().trim().clone()
+}
+
+fn idx_set(key: str, value: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let answer = run([linux_tool("gsettings"), "set", IDX_SCHEMA, key.clone(), value.clone()], IDX_SETTING_BYTES, IDX_TOOL_MS, { => false })?
+    if !answer.ok() { fail .Refused { why: "gsettings cannot write $key" } }
+    if idx_list(idx_get(key)?) != idx_list(value) { fail .Broken { why: "$key did not keep the new value" } }
+}
+
+fn idx_list(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let part = std.bytes.Bytes.new()
+    let quote: u8 = 0
+    let at: u64 = 0
+    while at < value.len() {
+        let b = value.byte(at)
+        if quote == 0 {
+            if b == '\'' || b == '"' { quote = b }
+        } else if b == '\\' && at + 1 < value.len() {
+            at += 1
+            part.push_byte(value.byte(at))
+        } else if b == quote {
+            out.push(std.text.from_utf8_lossy(part.view_of()))
+            part.clear()
+            quote = 0
+        } else {
+            part.push_byte(b)
+        }
+        at += 1
+    }
+    out
+}
+
+fn idx_value(items: [str]) -> str {
+    if items.len() == 0 { return "@as []" }
+    let quoted: Vec<str> = []
+    for item in items { quoted.push(gvariant_text(item)) }
+    "[${std.text.join(quoted, ", ")}]"
+}
+
+fn idx_merge(kept: [str], added: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for item in kept {
+        if !seen.contains(item) {
+            seen.insert(item.clone())
+            out.push(item.clone())
+        }
+    }
+    for item in added {
+        if !seen.contains(item) {
+            seen.insert(item.clone())
+            out.push(item.clone())
+        }
+    }
+    out
+}
+
+fn idx_backup_path(data: str) -> str { "$data/index-before.json" }
+
+fn idx_saved(data: str) -> Option<IndexSaved> needs { std.sys.Fs } fails { Trouble } {
+    let path = idx_backup_path(data)
+    let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => fail .Broken { why: "the saved index settings cannot be looked up" } }
+    if !there { return .None }
+    let held = std.sys.Fs.read_regular_bounded(path, IDX_BACKUP_BYTES) catch { std.sys.IoError { .. } => fail .Broken { why: "the saved index settings cannot be read" } }
+    let saved = std.json.decode_bytes<IndexSaved>(held.view_of()) catch { std.json.Bad { .. } => fail .Broken { why: "the saved index settings are damaged" } }
+    .Some(saved)
+}
+
+fn idx_keep(data: str, path: str, text: str) needs { std.sys.Fs } fails { Trouble } {
+    let above = data[0..data.len() - path_base(data).len() - 1].clone()
+    std.sys.Fs.make_dir_all(above) catch { std.sys.IoError { .. } => fail .Refused { why: "the data folder cannot be made" } }
+    std.sys.Fs.create_dir_mode(data, 0o700) catch { std.sys.IoError { kind, .. } => {
+        if !(kind is .Exists) { fail .Refused { why: "the data folder cannot be made" } }
+    } }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of()) catch { std.sys.IoError { .. } => fail .Refused { why: "the earlier settings cannot be saved" } }
+}
+
+fn idx_apply(data: str, folders: [str], skip_folders: [str], skip_files: [str]) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let saved = match idx_saved(data)? {
+        .Some(held) => held.clone()
+        .None => {
+            let now = IndexSaved {
+                recursive: idx_get("index-recursive-directories")?
+                folders: idx_get("ignored-directories")?
+                files: idx_get("ignored-files")?
+                content: idx_get("ignored-directories-with-content")?
+            }
+            idx_keep(data, idx_backup_path(data), std.json.encode(now))?
+            now
+        }
+    }
+    let roots: Vec<str> = [IDX_HOME_WORD]
+    let content: Vec<str> = []
+    for marker in idx_list(saved.content) {
+        if marker != ".git" { content.push(marker.clone()) }
+    }
+    idx_set("ignored-directories", idx_value(idx_merge(idx_list(saved.folders).view_of(), skip_folders).view_of()))?
+    idx_set("ignored-files", idx_value(idx_merge(idx_list(saved.files).view_of(), skip_files).view_of()))?
+    idx_set("ignored-directories-with-content", idx_value(content.view_of()))?
+    idx_set("index-recursive-directories", idx_value(idx_merge(roots.view_of(), folders).view_of()))?
+}
+
+fn idx_restore(data: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let .Some(saved) = idx_saved(data)? else { fail .Missing { what: "saved index settings" } }
+    idx_set("ignored-directories", saved.folders)?
+    idx_set("ignored-files", saved.files)?
+    idx_set("ignored-directories-with-content", saved.content)?
+    idx_set("index-recursive-directories", saved.recursive)?
+    std.sys.Fs.remove(idx_backup_path(data)) catch { std.sys.IoError { .. } => fail .Broken { why: "the saved index settings cannot be removed" } }
+}
+
+fn idx_report(place: IndexPlace) -> IndexReport needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let kept = try std.sys.Fs.exists(idx_backup_path(place.data))
+    let can_restore = match kept {
+        .Ok(there) => there
+        .Err(_) => true
+    }
+    if !idx_program("tinysparql", place.path_dirs.view_of()) || !idx_program("localsearch", place.path_dirs.view_of()) {
+        return IndexReport { state: .Missing, files: 0, whole_home: false, skips_git: false, can_restore, note: "Install the localsearch and tinysparql packages" }
+    }
+    let roots: Vec<str> = []
+    let content: Vec<str> = []
+    let recursive: Result<str, Trouble> = try idx_get("index-recursive-directories")
+    if recursive is .Ok(found_roots) { roots = idx_list(found_roots) }
+    let markers: Result<str, Trouble> = try idx_get("ignored-directories-with-content")
+    if markers is .Ok(found_markers) { content = idx_list(found_markers) }
+    let whole_home = roots.contains(IDX_HOME_WORD) || roots.contains(place.home.clone())
+    let skips_git = content.contains(".git")
+    let counted: Result<u64, Trouble> = try idx_count(place.home)
+    let files: u64 = 0
+    let state = IndexState.Off
+    let note = "The file index does not answer. Start it with: localsearch daemon -s"
+    if counted is .Ok(found) {
+        files = found
+        if idx_busy() {
+            state = .Working
+            note = "The index is still being built"
+        } else if found == 0 {
+            state = .Empty
+            note = if skips_git { "No file of the home folder is indexed. Press Apply in Settings" } else { "No file of the home folder is indexed" }
+        } else {
+            state = .Ready
+            note = ""
+        }
+    }
+    if recursive is .Err(_) || markers is .Err(_) { note = "The index settings cannot be read" }
+    IndexReport { state, files, whole_home, skips_git, can_restore, note }
+}
+
+pub layer blood_type.FileIndex.LocalSearch(move env: std.sys.EnvMap): blood_type.FileIndex needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let place: IndexPlace = idx_place(env)
+
+    fn report() -> IndexReport { idx_report(place) }
+
+    fn recent(limit: u64) -> Vec<Entry> fails { Trouble } {
+        if limit == 0 { return [] }
+        let rows = idx_rows(idx_newest(place.home, true, [], std.num.min(limit, 1_000)), { => false })?
+        idx_entries(rows.view_of(), place.home)
+    }
+
+    fn names(limit: u64, skip: [str], take: (move Entry) -> bool) -> u64 fails { Trouble } {
+        let most = std.num.min(limit, IDX_ROWS_CAP)
+        if most == 0 { return 0 }
+        let count: u64 = 0
+        let last = ""
+        lines(idx_argv(idx_newest(place.home, false, skip, most)), IDX_STREAM_MS, { line =>
+            let more = true
+            if idx_row(line) is .Some(row) {
+                if idx_entry(row, place.home) is .Some(entry) {
+                    if entry.path != last {
+                        last = entry.path.clone()
+                        more = take(entry.clone())
+                        if more { count += 1 }
+                    }
+                }
+            }
+            more
+        })?
+        count
+    }
+
+    fn find(text: str, from: u64, limit: u64, stop: () -> bool) -> Vec<Entry> fails { Trouble } { idx_find(place.home, text, from, limit, stop)? }
+
+    fn apply(folders: [str], skip_folders: [str], skip_files: [str]) fails { Trouble } {
+        idx_apply(place.data, folders, skip_folders, skip_files)?
+    }
+
+    fn restore() fails { Trouble } { idx_restore(place.data)? }
+}

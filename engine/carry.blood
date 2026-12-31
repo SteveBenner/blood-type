@@ -1,0 +1,577 @@
+namespace blood_type
+
+const WAITING_MAX: u64 = 2_048
+const WISH_ROUNDS: u64 = 8
+const REOPEN_NS: u64 = 3_000_000_000
+const REPORT_NS: u64 = 60_000_000_000
+const NAMES_NS: u64 = 600_000_000_000
+const NAMES_GROWING_NS: u64 = 30_000_000_000
+const NAMES_CHANGE: u64 = 100
+const DAY_NS: i64 = 86_400_000_000_000
+const FOLLOW_NS: u64 = 120_000_000_000
+const KEYBOARD_NS: u64 = 60_000_000
+const KEYBOARD_TRIES: u64 = 8
+const KEY_HELD_NS: u64 = 1_000_000_000
+const RELEASE_NS: u64 = 3_600_000_000_000
+const RELEASE_SPREAD_NS: u64 = 300_000_000_000
+
+pub struct Held {
+    waiting: Vec<Ask> = []
+    dressed: bool = false
+    greeted: bool = false
+    strip: Strip = Strip {}
+    dropped: u64 = 0
+    opened_at: u64 = 0
+    starting: str = ""
+    reporting: bool = false
+    reported_at: u64 = 0
+    names_at: u64 = 0
+    names_files: u64 = 0
+    looking: bool = false
+    drives_serial: u64 = 0
+    drives_known: bool = false
+    drives_mark: str = ""
+    was_open: bool = false
+    changed: bool = false
+    leaving: bool = false
+    release_at: u64 = 0
+}
+
+fn carry_strip(s: State, mut h: Held, at: Places) needs { Bell, std.sys.Fs, std.sys.Clock } {
+    if !h.dressed || !panel_visible(s) || grab_moves(s) { return }
+    let points = s.shared.panel_scale() * s.panel.backing.to_f64()
+    let spot = s.shared.spot
+    let want = Strip {
+        x: std.f64.round(spot.strip * points).to_u32()
+        wide: std.f64.round(panel_width(s.shared.settings.show_preview) * points).to_u32()
+        tall: std.f64.round(spot.tall * points).to_u32()
+    }
+    if want == h.strip { return }
+    h.strip = want
+    if !Bell.catch_clicks(want) { note(at, "clicks_not_limited", [("strip", "$want")]) }
+}
+
+fn carry_send(mail: Mail, mut h: Held, move ask: Ask) {
+    let report = ask is .Report
+    if report && h.reporting { return }
+    if h.waiting.is_empty() {
+        if report { h.reporting = true }
+        if mail.ask(move ask) is .Some(back) { h.waiting.push(move back) }
+        return
+    }
+    if h.waiting.len() >= WAITING_MAX { h.dropped += 1; return }
+    if report { h.reporting = true }
+    h.waiting.push(move ask)
+}
+
+fn carry_waiting(mail: Mail, mut h: Held) {
+    let held = std.mem.replace(mut h.waiting, [])
+    for ask in move held {
+        if mail.ask(move ask) is .Some(back) { h.waiting.push(move back) }
+    }
+}
+
+fn carry_ask(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, move ask: Ask) needs { ui.WindowHost } {
+    match ask {
+        .Alternate { entry, act } => {
+            if act is .CopyPath || act is .CopyName {
+                carry_copy(mut s, mut h, mut r, entry, act)
+                return
+            }
+        }
+        .Load { rules, drives } => {
+            carry_send(mail, mut h, Ask.Sift { rules: rules.clone(), drives: drives.clone() })
+            carry_drives(mail, s, mut h, false, true)
+        }
+        .Save { settings } => carry_send(mail, mut h, Ask.Taste { tone: settings.skin_tone, recent: settings.recent_emoji.clone() })
+        _ => {}
+    }
+    carry_send(mail, mut h, move ask)
+}
+
+fn carry_clip(mut r: ui.app.Runner<Win, Msg>, text: str) -> bool needs { ui.WindowHost } {
+    let done = false
+    let _ = r.with_window(.Panel) { mut w => done = w.clipboard_write(text) }
+    done
+}
+
+fn carry_copy(mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, entry: Entry, act: Alternate) needs { ui.WindowHost } {
+    let name = act is .CopyName
+    if carry_clip(mut r, if name { entry.name.clone() } else { entry.path.clone() }) {
+        panel_hear(mut s, Answer.Alternated { act, path: entry.path.clone() })
+    } else {
+        s.panel.failure = if name { "The name could not be copied." } else { "The path could not be copied." }
+    }
+    h.changed = true
+}
+
+fn carry_emoji(mut s: State, mut r: ui.app.Runner<Win, Msg>, entry: Entry) needs { ui.WindowHost } {
+    if !carry_clip(mut r, entry.id) {
+        s.panel.failure = "${entry.name} could not be copied."
+        return
+    }
+    remember(mut s.shared.settings.recent_emoji, entry.id)
+    s.shared.keep_settings()
+}
+
+fn carry_theme(mut s: State, choice: ThemeChoice) {
+    s.shared.settings.look.theme = choice
+    s.shared.keep_settings()
+}
+
+fn carry_action(mut s: State, mut h: Held, id: str) {
+    match id {
+        x if x == ACTION_SETTINGS => settings_open(mut s, .Appearance)
+        x if x == ACTION_INDEX => settings_open(mut s, .Index)
+        x if x == ACTION_DARK => carry_theme(mut s, .Dark)
+        x if x == ACTION_LIGHT => carry_theme(mut s, .Light)
+        x if x == ACTION_AUTO => carry_theme(mut s, .Auto)
+        x if x == ACTION_RESET => {
+            reset_look(mut s.shared.settings.look)
+            s.shared.keep_settings()
+        }
+        x if x == ACTION_QUIT => h.leaving = true
+        _ => {}
+    }
+    h.changed = true
+}
+
+fn carry_open(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, entry: Entry, verb: Verb, query: str) needs { ui.WindowHost, Bell } {
+    h.opened_at = s.shared.now_ns
+    if entry.kind is .Action {
+        carry_action(mut s, mut h, entry.id)
+        return
+    }
+    if entry.kind is .Emoji && verb is .Copy {
+        carry_emoji(mut s, mut r, entry)
+        return
+    }
+    if entry.kind is .App && verb is .Switch && Bell.raise(entry) {
+        carry_learn(mail, s, mut h, query, entry.id)
+        return
+    }
+    let startup = if entry.kind is .Emoji || entry.kind is .Clip { Option<str>.None } else { Bell.begin_start(entry.name) }
+    h.starting = startup.clone() ?? ""
+    carry_send(mail, mut h, Ask.Open { entry: entry.clone(), verb, startup, query: query.clone() })
+}
+
+fn carry_choose(mail: Mail, mut s: State, mut h: Held, entry: Entry, choice: Entry, query: str) needs { Bell } {
+    h.opened_at = s.shared.now_ns
+    let startup = Bell.begin_start(choice.name)
+    h.starting = startup.clone() ?? ""
+    carry_send(mail, mut h, Ask.Choose { entry: entry.clone(), choice: choice.clone(), startup, query: query.clone() })
+}
+
+fn carry_learn(mail: Mail, s: State, mut h: Held, query: str, id: str) {
+    if s.shared.settings.learn { carry_send(mail, mut h, Ask.Learn { query: query.clone(), id: id.clone() }) }
+}
+
+fn carry_bind(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, want: Shortcut) needs { ui.WindowHost, Bell } {
+    if s.shared.platform is .Linux {
+        s.shared.shortcut = Bell.shortcut(want)
+    } else {
+        let state = ShortcutState.Waiting
+        let _ = r.with_window(.Panel) { mut w => state = own_hot_key(mut w, s.shared.platform, want) }
+        s.shared.shortcut = state
+    }
+    carry_send(mail, mut h, Ask.KeyRival { want: want.clone() })
+    h.changed = true
+}
+
+fn carry_wishes(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, Bell } {
+    for _ in 0..WISH_ROUNDS {
+        if s.shared.wishes.is_empty() { return }
+        let wishes = std.mem.replace(mut s.shared.wishes, [])
+        for wish in move wishes {
+            match move wish {
+                .Ask { ask } => carry_ask(mail, mut s, mut h, mut r, move ask)
+                .Open { entry, verb, query } => carry_open(mail, mut s, mut h, mut r, entry, verb, query)
+                .Choose { entry, choice, query } => carry_choose(mail, mut s, mut h, entry, choice, query)
+                .Bind { want } => carry_bind(mail, mut s, mut h, mut r, want)
+                .StopCount => mail.stop_count()
+                .StopRelease => mail.stop_release()
+                .Quit => h.leaving = true
+            }
+        }
+    }
+}
+
+fn carry_place(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    let seen: Option<ui.DisplayMetrics> = .None
+    let _ = r.with_window(.Panel) { mut w => seen = w.display_at_pointer() }
+    let .Some(display) = seen else { return }
+    let seat = std.simd.f32x4.to_array(display.visible)
+    let area = Area { x: seat[0].to_f64(), y: seat[1].to_f64(), w: seat[2].to_f64(), h: seat[3].to_f64() }
+    if area.w <= 0.0 || area.h <= 0.0 { return }
+    let scale = s.shared.settings.look.scale
+    s.shared.area = area
+    s.shared.from_top = display.flags & ui.DISPLAY_TOP_LEFT_ORIGIN != 0
+    s.shared.panel_fit = fit_of(scale, panel_width(s.shared.settings.show_preview), PANEL_TALL, area)
+    let room = s.shared.room()
+    s.shared.spot = room.spot(room.kept(s.shared.settings.place))
+    s.shared.settings_fit = fit_of(scale, SETTINGS_WIDE, SETTINGS_TALL, area)
+}
+
+fn carry_day(at: std.time.Timestamp) -> str needs { std.sys.Clock } {
+    let civil = try { std.time.local(at)? } catch { std.sys.IoError { .. } => std.time.utc(at) }
+    std.time.format_civil(civil, "%Y-%m-%d")
+}
+
+fn carry_show(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    s.shared.today = carry_day(now)
+    s.shared.yesterday = carry_day(std.time.Timestamp { ns: now.ns - DAY_NS })
+    carry_place(mut s, mut r)
+    if !index_is_ready(s) { carry_send(mail, mut h, .Report) }
+    carry_drives(mail, s, mut h, true, false)
+    s.had_focus = false
+    s.stays = false
+    s.keyboard_tries = 0
+    s.keyboard_at = if s.shared.platform is .Linux { s.shared.now_ns } else { 0 }
+    panel_open(mut s)
+    h.changed = true
+}
+
+fn carry_keyboard(mut s: State) needs { Bell } {
+    if s.keyboard_at == 0 { return }
+    if s.had_focus || !panel_visible(s) || s.keyboard_tries >= KEYBOARD_TRIES {
+        s.keyboard_at = 0
+        return
+    }
+    if s.shared.now_ns < s.keyboard_at { return }
+    if Bell.take_keyboard() { s.keyboard_tries += 1 } else { s.keyboard_tries = KEYBOARD_TRIES }
+    s.keyboard_at = s.shared.now_ns + KEYBOARD_NS
+}
+
+fn carry_key(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Clock } {
+    carry_toggle(mail, mut s, mut h, mut r)
+    if s.keyboard_at > 0 { s.keyboard_at += KEY_HELD_NS }
+}
+
+fn carry_toggle(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Clock } {
+    if s.panel.shown && s.panel.closing_at == 0 {
+        panel_close(mut s)
+        h.changed = true
+    } else {
+        carry_show(mail, mut s, mut h, mut r)
+    }
+}
+
+fn carry_settings(mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    carry_place(mut s, mut r)
+    if s.panel.shown { panel_close(mut s) }
+    if !s.settings.shown { settings_open(mut s, .Appearance) }
+    h.changed = true
+}
+
+fn carry_release(mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Clock } {
+    s.wall_s = std.sys.Clock.wall().ns / 1_000_000_000
+    if s.shared.now_ns >= h.release_at {
+        h.release_at = s.shared.now_ns + RELEASE_NS + s.shared.now_ns % RELEASE_SPREAD_NS
+        if s.shared.settings.check_updates { release_check(mut s, false) }
+    }
+    if !s.release.due || panel_visible(s) || s.settings.popover is .Some(_) || s.settings.recording { return }
+    carry_place(mut s, mut r)
+    settings_open(mut s, .Updates)
+    release_show(mut s)
+    h.changed = true
+}
+
+fn carry_moment() -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    release_moment(try { std.time.local(now)? } catch { std.sys.IoError { .. } => std.time.utc(now) })
+}
+
+fn carry_word(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, word: Word) needs { ui.WindowHost, std.sys.Clock } {
+    match word {
+        .Open => if !s.panel.shown || s.panel.closing_at != 0 { carry_show(mail, mut s, mut h, mut r) }
+        .Toggle => carry_toggle(mail, mut s, mut h, mut r)
+        .Settings => carry_settings(mut s, mut h, mut r)
+        .Status => {}
+        .Quit => h.leaving = true
+    }
+}
+
+fn carry_dark(mut s: State, mut h: Held, dark: Option<bool>) {
+    s.shared.system_dark = dark
+    s.shared.repaint()
+    h.changed = true
+}
+
+fn carry_shortcut(mut s: State, state: ShortcutState) {
+    s.shared.shortcut = state
+    let declined = s.shared.settings.shortcut_declined
+    if (state is .Refused && !declined) || (state is .Active && declined) {
+        s.shared.settings.shortcut_declined = !declined
+        s.shared.keep_settings()
+    }
+}
+
+fn carry_bell(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, at: Places) needs { ui.WindowHost, Bell, std.sys.Fs, std.sys.Clock } {
+    for signal in Bell.drain() {
+        match signal {
+            .Open => {
+                carry_word(mail, mut s, mut h, mut r, .Open)
+                s.stays = !h.greeted
+                h.greeted = true
+            }
+            .Toggle => carry_toggle(mail, mut s, mut h, mut r)
+            .KeyPressed => carry_key(mail, mut s, mut h, mut r)
+            .KeyReleased => if s.keyboard_at > 0 { s.keyboard_at = s.shared.now_ns }
+            .OpenSettings => carry_settings(mut s, mut h, mut r)
+            .Quit => h.leaving = true
+            .AppearanceDark => carry_dark(mut s, mut h, .Some(true))
+            .AppearanceLight => carry_dark(mut s, mut h, .Some(false))
+            .AppearanceNone => carry_dark(mut s, mut h, .None)
+            .MotionFull => s.shared.reduced = false
+            .MotionReduced => s.shared.reduced = true
+            .ShortcutChanged => {
+                carry_shortcut(mut s, Bell.state())
+                note(at, "shortcut", [("state", "${s.shared.shortcut}")])
+                h.changed = true
+            }
+            .IndexChanged => carry_send(mail, mut h, .Report)
+        }
+    }
+}
+
+fn carry_knocks(mail: Mail, seat: Seat, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, at: Places) needs { ui.WindowHost, Bell, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let reply = status_text(s)
+    let heard: Result<Option<Word>, Trouble> = try seat.hear({ word => if word is .Status { reply.clone() } else { "ok" } })
+    match heard {
+        .Ok(found) => if found is .Some(word) { carry_word(mail, mut s, mut h, mut r, word) }
+        .Err(why) => note(at, "knock_failed", [("why", "$why")])
+    }
+}
+
+fn carry_load(mail: Mail, mut s: State, mut h: Held) {
+    h.names_at = s.shared.now_ns
+    let rules = s.shared.settings.rules.clone()
+    let drives = s.shared.drives.clone()
+    carry_send(mail, mut h, Ask.Sift { rules: rules.clone(), drives: drives.clone() })
+    carry_send(mail, mut h, Ask.Load { rules, drives })
+    carry_send(mail, mut h, .RefreshRecent)
+}
+
+fn carry_drives(mail: Mail, s: State, mut h: Held, refresh: bool, again: bool) {
+    if h.looking && !again { return }
+    h.looking = true
+    h.drives_serial += 1
+    carry_send(mail, mut h, Ask.FindDrives { rules: s.shared.settings.rules.clone(), serial: h.drives_serial, refresh })
+}
+
+fn carry_drives_mark(drives: [DriveReport]) -> str {
+    let out = ""
+    for report in drives { out.push("${report.drive.path}\n${report.listed_at}\n${report.names}\n") }
+    out
+}
+
+fn carry_drives_seen(mail: Mail, mut s: State, mut h: Held, serial: u64, drives: Vec<DriveReport>, done: bool) {
+    if serial != h.drives_serial { return }
+    if done { h.looking = false }
+    s.shared.drives = drives.clone()
+    s.shared.drives_note = ""
+    let mark = carry_drives_mark(drives)
+    if h.drives_known && mark == h.drives_mark { return }
+    h.drives_known = true
+    h.drives_mark = mark
+    if !(s.shared.index is .None) { carry_load(mail, mut s, mut h) }
+}
+
+fn carry_drives_failed(mail: Mail, mut s: State, mut h: Held, serial: u64, why: Trouble, at: Places) needs { std.sys.Fs, std.sys.Clock } {
+    if serial != h.drives_serial { return }
+    note(at, "drives_failed", [("why", trouble_name(why))])
+    h.looking = false
+    s.shared.drives_note = trouble_sentence(why)
+    if h.drives_known { return }
+    h.drives_known = true
+    if !(s.shared.index is .None) { carry_load(mail, mut s, mut h) }
+}
+
+fn carry_indexed(mail: Mail, mut s: State, mut h: Held, report: IndexReport, at: Places) needs { std.sys.Fs, std.sys.Clock } {
+    let before = s.shared.index.clone()
+    let same = match before {
+        .Some(old) => old.state == report.state
+        .None => false
+    }
+    if !same { note(at, "index", [("state", "${report.state}"), ("files", "${report.files}")]) }
+    s.shared.index = .Some(report.clone())
+    h.reported_at = s.shared.now_ns
+    if !h.drives_known { return }
+    let moved = if report.files > h.names_files { report.files - h.names_files } else { h.names_files - report.files }
+    let much = std.num.max(NAMES_CHANGE, h.names_files / 50)
+    let old = s.shared.now_ns - h.names_at > NAMES_NS
+    let settled = !same && report.state is .Ready && moved > 0
+    let growing = report.state is .Working && s.shared.now_ns - h.names_at < NAMES_GROWING_NS
+    if h.names_at == 0 || (moved > much && !growing) || settled || old {
+        h.names_files = report.files
+        carry_load(mail, mut s, mut h)
+    }
+}
+
+fn carry_opened(mail: Mail, mut s: State, mut h: Held, entry: Entry, query: str) {
+    if entry.kind is .Emoji {
+        remember(mut s.shared.settings.recent_emoji, entry.id)
+        s.shared.keep_settings()
+        return
+    }
+    if entry.kind is .Clip { return }
+    carry_learn(mail, s, mut h, query, entry.id)
+    if s.shared.settings.pointer_follows && !(s.shared.platform is .Linux) { carry_send(mail, mut h, .FollowPointer) }
+}
+
+fn carry_answer(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, answer: Answer, at: Places) needs { ui.WindowHost, Bell, std.sys.Fs, std.sys.Clock } {
+    let reopen = false
+    match answer {
+        .Opened { entry, query, .. } => carry_opened(mail, mut s, mut h, entry, query)
+        .OpenFailed { why, .. } => {
+            note(at, "open_failed", [("why", trouble_name(why))])
+            if !h.starting.is_empty() && !Bell.end_start(h.starting) { note(at, "start_not_ended", []) }
+            h.starting = ""
+            let open = s.panel.shown && s.panel.closing_at == 0
+            reopen = !open && s.shared.now_ns - h.opened_at < REOPEN_NS
+        }
+        .Indexed { report } => {
+            h.reporting = false
+            carry_indexed(mail, mut s, mut h, report, at)
+        }
+        .IndexChanged { report } => {
+            note(at, "index_changed", [("state", "${report.state}")])
+            s.follow_until = s.shared.now_ns + FOLLOW_NS
+            carry_indexed(mail, mut s, mut h, report, at)
+        }
+        .IndexChangeFailed { why } => note(at, "index_change_failed", [("why", trouble_name(why))])
+        .NamesLoaded { count, refused } => {
+            s.shared.names = count
+            s.shared.names_refused = refused
+        }
+        .NamesFailed { why } => note(at, "names_failed", [("why", trouble_name(why))])
+        .DrivesSeen { serial, drives, done } => carry_drives_seen(mail, mut s, mut h, serial, drives, done)
+        .DrivesFailed { serial, why } => carry_drives_failed(mail, mut s, mut h, serial, why, at)
+        .LearnedCount { count } => s.shared.learned = count
+        .SaveFailed { why } => note(at, "settings_unsaved", [("why", trouble_name(why))])
+        .KeyRivalled { name } => s.shared.rival = name.clone()
+        .KeyMoved { taken } => {
+            note(at, "key_moved", [("taken", "$taken")])
+            let want = s.shared.settings.shortcut.clone()
+            carry_bind(mail, mut s, mut h, mut r, want)
+        }
+        .KeyMoveFailed { why } => note(at, "key_move_failed", [("why", trouble_name(why))])
+        .ReleaseSeen { release } => release_seen(mut s, release, carry_moment(), std.sys.Clock.wall().ns / 1_000_000_000)
+        .ReleaseMissed { why } => {
+            note(at, "release_not_seen", [("why", trouble_name(why))])
+            release_missed(mut s, why, carry_moment())
+        }
+        .ReleaseFailed { why, .. } => note(at, "update_failed", [("why", trouble_sentence(why))])
+        .ReportOpened { paste } => if paste is .Some(text) {
+            if !carry_clip(mut r, text) { note(at, "report_not_copied", []) }
+        }
+        .LoginFailed { why, .. } => note(at, "login_failed", [("why", trouble_name(why))])
+        _ => {}
+    }
+    if reopen { carry_show(mail, mut s, mut h, mut r) }
+    panel_hear(mut s, answer)
+    settings_hear(mut s, answer)
+}
+
+pub fn trouble_name(why: Trouble) -> str {
+    match why {
+        .Missing { .. } => "missing"
+        .Refused { .. } => "refused"
+        .Broken { .. } => "broken"
+        .TooLarge { .. } => "too large"
+        .TimedOut { .. } => "timed out"
+        .Unsupported { .. } => "unsupported"
+    }
+}
+
+fn index_is_ready(s: State) -> bool {
+    match s.shared.index {
+        .Some(report) => report.state is .Ready
+        .None => false
+    }
+}
+
+fn carry_minute(mail: Mail, s: State, mut h: Held) {
+    if index_is_building(s) || !index_is_ready(s) || s.shared.now_ns - h.names_at > NAMES_NS { carry_send(mail, mut h, .Report) }
+    carry_drives(mail, s, mut h, false, false)
+}
+
+fn carry_closed(mail: Mail, s: State, mut h: Held) needs { Bell } {
+    if !h.was_open && s.panel.shown { carry_send(mail, mut h, Ask.Windows { classes: Bell.shown_windows() }) }
+    if h.was_open && !s.panel.shown {
+        carry_send(mail, mut h, .RefreshApps)
+        if s.shared.now_ns - h.reported_at > REPORT_NS { carry_send(mail, mut h, .Report) }
+    }
+    h.was_open = s.panel.shown
+}
+
+fn carry_pictures(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    let _ = r.with_window(.Panel) { mut w => s.panel.pictures.settle(mut w) }
+    if s.settings.shown { let _ = r.with_window(.Settings) { mut w => s.settings.pictures.settle(mut w) } }
+}
+
+pub fn carry_first(mail: Mail, mut s: State, mut h: Held) needs { ui.WindowHost } {
+    s.shared.now_ns = ui.WindowHost.now_ns()
+    let settings = s.shared.settings.clone()
+    carry_send(mail, mut h, Ask.Taste { tone: settings.skin_tone, recent: settings.recent_emoji.clone() })
+    carry_send(mail, mut h, .Report)
+    carry_drives(mail, s, mut h, true, false)
+    if settings.shortcut_declined {
+        s.shared.shortcut = .Refused
+    } else {
+        s.shared.wish(Wish.Bind { want: settings.shortcut.clone() })
+    }
+    if settings.start_at_login { s.shared.ask(Ask.Login { on: true }) }
+    s.shared.ask(.Describe)
+    s.bell_due = true
+}
+
+pub fn carry(mail: Mail, seat: Seat, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, at: Places) needs { ui.WindowHost, Bell, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    s.shared.now_ns = ui.WindowHost.now_ns()
+    h.changed = false
+    if !h.dressed { h.dressed = Bell.dress(PANEL_TITLE) }
+    if s.panel.shown && !panel_visible(s) { s.panel.shown = false }
+    carry_strip(s, mut h, at)
+    menu_tick(mut s)
+    carry_keyboard(mut s)
+    if s.bell_due {
+        s.bell_due = false
+        carry_bell(mail, mut s, mut h, mut r, at)
+    }
+    if s.hot_key_due {
+        s.hot_key_due = false
+        carry_toggle(mail, mut s, mut h, mut r)
+    }
+    if s.knock_due {
+        s.knock_due = false
+        carry_knocks(mail, seat, mut s, mut h, mut r, at)
+    }
+    if s.minute_due {
+        s.minute_due = false
+        carry_minute(mail, s, mut h)
+    }
+    if s.quit_due { h.leaving = true }
+    carry_release(mut s, mut h, mut r)
+    if !h.waiting.is_empty() { carry_waiting(mail, mut h) }
+    carry_wishes(mail, mut s, mut h, mut r)
+    if s.mail_due {
+        s.mail_due = false
+        for answer in mail.collect() {
+            carry_answer(mail, mut s, mut h, mut r, answer, at)
+            h.changed = true
+        }
+        carry_wishes(mail, mut s, mut h, mut r)
+    }
+    carry_closed(mail, s, mut h)
+    carry_pictures(mut s, mut r)
+    s.wires.bell = Bell.wake_fd()
+    if h.dropped > 0 {
+        note(at, "asks_dropped", [("count", "${h.dropped}")])
+        h.dropped = 0
+    }
+    if h.changed || panel_wants_frames(s) { r.invalidate(.Panel) }
+    if s.settings.shown && (h.changed || settings_wants_frames(s)) { r.invalidate(.Settings) }
+    if h.changed || !h.waiting.is_empty() { r.wake_now() }
+    if h.leaving { r.request_quit() }
+}

@@ -1,0 +1,23 @@
+namespace blood_type
+
+priv const TYPED_MAX_BYTES: u64 = 4_096
+
+pub fn parse(text: str, serial: u64, clips: bool) -> Query {
+    let capped: str = if text.len() <= TYPED_MAX_BYTES {
+        text.clone()
+    } else {
+        text[0..std.text.floor_char_boundary(text, TYPED_MAX_BYTES)].clone()
+    }
+    let typed = std.text.trim_start(capped)
+    let bytes: [u8] = typed
+    if bytes.len > 0 && bytes[0] == ':' {
+        return Query { text: std.text.trim(typed[1..bytes.len]), mode: .Emoji, serial }
+    }
+    if bytes.len > 0 && (bytes[0] == '/' || bytes[0] == '~') {
+        return Query { text: typed, mode: .Path, serial }
+    }
+    if clips && bytes.len > 0 && bytes[0] == ';' {
+        return Query { text: std.text.trim(typed[1..bytes.len]), mode: .Clip, serial }
+    }
+    Query { text: std.text.trim_end(typed), mode: .All, serial }
+}

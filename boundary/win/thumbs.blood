@@ -1,0 +1,61 @@
+namespace blood_type.win
+
+const PIXELS_TIMEOUT_MS: u64 = 8_000
+const PIXELS_SIDE_MAX: u32 = 1_024
+const DRAWN: [str; 30] = ["pdf", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "mp4", "m4v", "mov", "mkv", "avi", "webm", "mp3", "m4a", "flac", "ogg", "wav", "wmv", "heic", "heif", "avif", "jxl", "ttf", "otf", "ttc"]
+
+pub fn shell_covers(path: str) -> bool {
+    let name = std.text.lower(last_part(path))
+    for ext in DRAWN {
+        if std.text.ends_with(name, ".$ext") { return true }
+    }
+    false
+}
+
+pub fn picture_of(body: std.json.Value) -> blood_type.Picture fails { blood_type.Trouble } {
+    let width = number_of(body, "w")
+    let height = number_of(body, "h")
+    let side = PIXELS_SIDE_MAX.to_i64()
+    if width <= 0 || height <= 0 || width > side || height > side { fail .Broken { why: "the shell gave a picture of no usable size" } }
+    let bgra: Vec<u8> = try {
+        std.enc.base64_decode_vec(text_of(body, "bgra"), .Standard)?
+    } catch {
+        std.Malformed { .. } => fail blood_type.Trouble.Broken { why: "the shell gave damaged pixels" }
+    }
+    if bgra.len() != width.to_u64() * height.to_u64() * 4 { fail .Broken { why: "the shell gave too few pixels" } }
+    let clear = true
+    let at: u64 = 3
+    while at < bgra.len() {
+        if bgra[at] != 0 {
+            clear = false
+            break
+        }
+        at += 4
+    }
+    if clear {
+        at = 3
+        while at < bgra.len() {
+            bgra[at] = 255
+            at += 4
+        }
+    }
+    blood_type.Picture { width: width.to_u64().to_u32(), height: height.to_u64().to_u32(), bgra: move bgra }
+}
+
+pub fn shell_pixels(path: str, pixels: u32, icon: bool) -> blood_type.Picture needs { PowerShell } fails { blood_type.Trouble } {
+    let side = std.num.max(std.num.min(pixels, PIXELS_SIDE_MAX), 1)
+    let question = "\"op\":\"pixels\",\"path\":${json_text(path)},\"pixels\":$side,\"icon\":$icon"
+    let body: Option<std.json.Value> = .None
+    PowerShell.ask(question, PIXELS_TIMEOUT_MS, { answer =>
+        body = .Some(answer.clone())
+        true
+    })?
+    let .Some(found) = body else { fail .Broken { why: "the shell gave no picture" } }
+    picture_of(found)?
+}
+
+pub layer blood_type.Thumbs.WinShell(move env: std.sys.EnvMap): blood_type.Thumbs needs { PowerShell } {
+    fn covers(path: str) -> bool { shell_covers(path) }
+
+    fn draw(path: str, pixels: u32) -> blood_type.Picture fails { blood_type.Trouble } { shell_pixels(path, pixels, false)? }
+}

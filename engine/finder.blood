@@ -1,0 +1,295 @@
+namespace blood_type
+
+const OWN_APP: str = "io.github.SteveBenner.BloodType.desktop"
+const LIFT_STRONG: i64 = 500_000_000
+const LIFT_WEAK: i64 = 50_000_000
+const EMOJI_DROP: i64 = 850_000_000
+const EMOJI_IN_ALL: u64 = 3
+const EMOJI_LOOKED_AT: u64 = 24
+const EMOJI_LEAST_LETTERS: u64 = 3
+const ACTION_LEAST_LETTERS: u64 = 2
+const DIG_LEAST_LETTERS: u64 = 3
+const EMOJI_PAGE: u64 = 160
+const LEARNED_SHOWN: u64 = 30
+const FILES_KEPT: u64 = 5_000
+
+pub struct Finder {
+    home: str
+    apps: Vec<Entry> = []
+    apps_trouble: str = ""
+    running: Set<str> = Set.new()
+    windows: Vec<str> = []
+    recent: Vec<Entry> = []
+    learned: Learned
+    names: Names
+    can_insert: Option<bool> = .None
+    tone: u8 = 0
+    recent_emoji: Vec<str> = []
+    query: Query = Query { text: "", mode: .All, serial: 0 }
+    near: Vec<Hit> = []
+    near_at: u64 = 0
+    files: Option<Search> = .None
+    files_at: u64 = 0
+    served: Set<str> = Set.new()
+    total: u64 = 0
+    trouble: Option<Trouble> = .None
+    listing: Option<Listing> = .None
+    gone: Vec<str> = []
+    hidden: Vec<str> = []
+}
+
+pub fn Finder.new(home: str, move learned: Learned) -> Finder { Finder { home: home.clone(), learned, names: Names.new(NAMES_CAP) } }
+
+fn finder_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+fn finder_has_window(f: Finder, app: Entry) -> bool {
+    for class in f.windows {
+        if class_matches(class, app) { return true }
+    }
+    false
+}
+
+fn finder_app(f: Finder, app: Entry) -> Entry {
+    let running = f.running.contains(app.id)
+    let switches = running && (app.verb is .Switch || finder_has_window(f, app))
+    Entry { running, verb: if switches { Verb.Switch } else { Verb.Open }, ..app.clone() }
+}
+
+fn finder_lifted(score: i64) -> i64 { score + if score >= WEIGHT_WORD_START { LIFT_STRONG } else { LIFT_WEAK } }
+
+fn finder_emoji_score(score: i64) -> i64 { if score >= WEIGHT_PREFIX && score < WEIGHT_LEARNED_PREFIX { score - EMOJI_DROP } else { score } }
+
+fn finder_sort(mut hits: Vec<Hit>) {
+    hits.sort_by { a, b => b.score.cmp(a.score).then(a.entry.name.len().cmp(b.entry.name.len())).then(a.entry.name.cmp(b.entry.name)) }
+}
+
+fn finder_emoji_verb(mut f: Finder) -> Verb needs { Desk } {
+    let can = f.can_insert ?? Desk.can_insert()
+    f.can_insert = .Some(can)
+    if can { .Insert } else { .Copy }
+}
+
+fn finder_near(mut f: Finder, now: i64) -> Vec<Hit> needs { Desk } {
+    let text = f.query.text.clone()
+    let out: Vec<Hit> = []
+    for app in f.apps {
+        if app.id == OWN_APP { continue }
+        if hit(finder_app(f, app), text, f.learned, now) is .Some(found) { out.push(Hit { score: finder_lifted(found.score), ..found.clone() }) }
+    }
+    if text.len() >= ACTION_LEAST_LETTERS {
+        for action in own_actions() {
+            if hit(action, text, f.learned, now) is .Some(found) { out.push(found.clone()) }
+        }
+    }
+    if text.len() >= EMOJI_LEAST_LETTERS {
+        let verb = finder_emoji_verb(mut f)
+        let emoji: Vec<Hit> = []
+        for one in find(text, [], f.tone, 0, EMOJI_LOOKED_AT).hits {
+            if hit(one.entry, text, f.learned, now) is .Some(found) {
+                emoji.push(Hit { entry: Entry { verb, ..found.entry.clone() }, score: finder_emoji_score(found.score), marks: one.marks.clone() })
+            }
+        }
+        finder_sort(mut emoji)
+        emoji.truncate(EMOJI_IN_ALL)
+        for one in emoji { out.push(one.clone()) }
+    }
+    finder_sort(mut out)
+    out
+}
+
+fn finder_has(rows: [Entry], id: str) -> bool {
+    for row in rows {
+        if row.id == id { return true }
+    }
+    false
+}
+
+fn finder_app_of(f: Finder, id: str) -> Option<Entry> {
+    for app in f.apps {
+        if app.id == id { return .Some(finder_app(f, app)) }
+    }
+    .None
+}
+
+fn finder_home(f: Finder) -> Vec<Hit> needs { std.sys.Fs } {
+    let rows: Vec<Entry> = []
+    let choices = f.learned.choices()
+    choices.sort_by { a, b => b.last.cmp(a.last) }
+    for choice in choices {
+        if finder_app_of(f, choice.id) is .Some(app) {
+            if app.running && !finder_has(rows, app.id) { rows.push(app.clone()) }
+        }
+    }
+    for app in f.apps {
+        if f.running.contains(app.id) && app.id != OWN_APP && !finder_has(rows, app.id) { rows.push(finder_app(f, app)) }
+    }
+    let opened: u64 = 0
+    for choice in choices {
+        if opened >= LEARNED_SHOWN { break }
+        if finder_has(rows, choice.id) { continue }
+        let entry = if choice.id.starts_with("/") { path_entry(choice.id, f.home) } else { finder_app_of(f, choice.id) }
+        if entry is .Some(known) {
+            rows.push(known.clone())
+            opened += 1
+        }
+    }
+    for entry in f.recent { rows.push(entry.clone()) }
+    [Hit { entry: row.clone(), score: 0, marks: [] } for row in rows]
+}
+
+fn finder_folder(mut f: Finder, now: i64) -> Vec<Hit> needs { std.sys.Fs } {
+    let typed = typed_path(f.query.text, f.home)
+    let known = f.listing is .Some(held) && held.folder == typed.folder && !typed.rest.is_empty()
+    if !known {
+        f.listing = .None
+        let read: Result<Listing, Trouble> = try list_folder(typed.folder)
+        match move read {
+            .Ok(listing) => f.listing = .Some(listing)
+            .Err(why) => {
+                f.trouble = .Some(why)
+                return []
+            }
+        }
+    }
+    let .Some(listing) = f.listing else { return [] }
+    folder_hits(listing, typed.rest, f.home, f.learned, now)
+}
+
+pub fn Finder.forget(mut f: Finder, path: str, hidden: bool) {
+    f.listing = .None
+    if hidden {
+        f.hidden.push(path.clone())
+        f.learned.drop_path(path)
+    } else {
+        f.gone.push(path.clone())
+    }
+}
+
+fn finder_is_gone(mut f: Finder, id: str) -> bool needs { std.sys.Fs } {
+    for path in f.hidden {
+        if path_holds(path, id) { return true }
+    }
+    let back = ""
+    for path in f.gone {
+        if !path_holds(path, id) { continue }
+        if !(std.sys.Fs.exists(path) ?? false) { return true }
+        back = path.clone()
+    }
+    if !back.is_empty() { f.gone = [path.clone() for path in f.gone if path != back] }
+    false
+}
+
+pub fn Finder.look_around(mut f: Finder) needs { Desk } {
+    let ids = Desk.running(f.apps.view_of())
+    f.running = Set.new()
+    for id in ids { f.running.insert(id.clone()) }
+}
+
+pub fn Finder.begin(mut f: Finder, query: Query, newest: std.sync.Atomic<u64>) -> bool needs { Desk, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let now = finder_now()
+    f.query = query.clone()
+    f.near = []
+    f.near_at = 0
+    f.files = .None
+    f.files_at = 0
+    f.served = Set.new()
+    f.total = 0
+    f.trouble = .None
+    match query.mode {
+        .All => {
+            if query.text.is_empty() {
+                f.look_around()
+                f.near = finder_home(f)
+            } else {
+                f.near = finder_near(mut f, now)
+                let found = f.names.search(query, f.learned, now, FILES_KEPT, newest)
+                if found.stopped { return false }
+                f.files = .Some(found)
+            }
+        }
+        .Path => f.near = finder_folder(mut f, now)
+        .Emoji | .Clip => {}
+    }
+    true
+}
+
+pub fn Finder.renew_files(mut f: Finder, newest: std.sync.Atomic<u64>) needs { std.sys.Clock, std.tasks.Tasks } {
+    if !(f.query.mode is .All) || f.query.text.is_empty() { return }
+    f.files = .Some(f.names.search(f.query, f.learned, finder_now(), FILES_KEPT, newest))
+    f.files_at = 0
+}
+
+fn finder_emoji(mut f: Finder) -> Page needs { Desk } {
+    let verb = finder_emoji_verb(mut f)
+    let found = find(f.query.text, f.recent_emoji.view_of(), f.tone, f.total, EMOJI_PAGE)
+    let hits = [Hit { entry: Entry { verb, ..one.entry.clone() }, score: one.score, marks: one.marks.clone() } for one in found.hits]
+    Page { serial: f.query.serial, hits, from: f.total, more: found.more, note: .None }
+}
+
+pub fn Finder.can_dig(f: Finder) -> bool {
+    match f.query.mode {
+        .Clip => true
+        .All => f.query.text.len() >= DIG_LEAST_LETTERS
+        .Emoji | .Path => false
+    }
+}
+
+pub fn Finder.is_spent(f: Finder) -> bool {
+    if f.query.mode is .Emoji { return false }
+    if f.near_at < f.near.len() { return false }
+    match f.files {
+        .Some(found) => !found.page(f.names, f.files_at, 0).more
+        .None => true
+    }
+}
+
+fn finder_rows(mut f: Finder) -> Page needs { std.sys.Fs } {
+    let hits: Vec<Hit> = []
+    let from = f.total
+    let files: Vec<Hit> = []
+    let files_more = false
+    let note: Option<str> = .None
+    if f.files is .Some(found) {
+        let page = found.page(f.names, f.files_at, PAGE_ROWS)
+        files_more = page.more
+        files = page.hits.clone()
+        note = page.note.clone()
+    }
+    if f.query.mode is .Path && f.listing is .Some(listing) && listing.cut { note = .Some("Only $FOLDER_ENTRIES_MAX entries of this folder are listed") }
+    let at: u64 = 0
+    while hits.len() < PAGE_ROWS {
+        let near_left = f.near_at < f.near.len()
+        let file_left = at < files.len()
+        if !near_left && !file_left { break }
+        if !file_left && files_more { break }
+        let near_first = near_left && (!file_left || f.near[f.near_at].score >= files[at].score)
+        let next = if near_first { f.near[f.near_at].clone() } else { files[at].clone() }
+        if near_first { f.near_at += 1 } else { at += 1 }
+        if f.served.contains(next.entry.id) || finder_is_gone(mut f, next.entry.id) { continue }
+        f.served.insert(next.entry.id.clone())
+        hits.push(if f.query.mode is .Path { Hit { entry: with_facts(next.entry), ..next } } else { next })
+    }
+    f.files_at += at
+    f.total += hits.len()
+    Page { serial: f.query.serial, hits, from, more: !f.is_spent() || f.can_dig(), note, trouble: f.trouble.clone() }
+}
+
+pub fn Finder.page(mut f: Finder) -> Page needs { Desk, std.sys.Fs } {
+    if f.query.mode is .Emoji {
+        let page = finder_emoji(mut f)
+        f.total += page.hits.len()
+        return page
+    }
+    finder_rows(mut f)
+}
+
+pub fn Finder.count_dropped(f: Finder, glob: str, stop: () -> bool) -> Option<u64> {
+    let off = [group.id.clone() for group in catalog()]
+    let filter = Filter.compile(Rules { groups_off: off, own: [OwnGlob { glob: glob.clone() }] }, f.home, [])
+    let dropped: u64 = 0
+    for at in 0..f.names.len() {
+        if at % 1024 == 0 && stop() { return .None }
+        if !filter.keeps_entry(f.names.entry(at)) { dropped += 1 }
+    }
+    .Some(dropped)
+}

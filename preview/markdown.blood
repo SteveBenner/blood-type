@@ -1,0 +1,389 @@
+namespace blood_type
+
+priv const MARKDOWN_MAX_CELL: u64 = 40u64
+priv const MARKDOWN_MAX_COLUMNS: u64 = 12u64
+priv const MARKDOWN_MAX_ROWS: u64 = 401u64
+
+priv struct MarkdownPage {
+    lines: Vec<Line>
+    cut: bool
+    quote: u64
+    depth: u64
+    marker: str
+}
+
+priv struct MarkdownFlow {
+    text: std.bytes.Bytes
+    runs: Vec<blood_type.Run>
+    marks: Vec<u64>
+    links: Vec<u64>
+    breaks: Vec<u64>
+}
+
+priv fn MarkdownFlow.new() -> MarkdownFlow {
+    MarkdownFlow { text: std.bytes.Bytes.new(), runs: [], marks: [], links: [], breaks: [] }
+}
+
+priv fn markdown_put(mut flow: MarkdownFlow, bytes: [u8]) {
+    for c in bytes {
+        if c == '\n' || c == '\r' || c == '\t' || c < 32u8 {
+            flow.text.push_byte(32u8)
+        } else {
+            flow.text.push_byte(c)
+        }
+    }
+}
+
+priv fn markdown_inline(mut flow: MarkdownFlow, event: md.Inline) {
+    match event {
+        .Text { text } => markdown_put(mut flow, text),
+        .Code { text } => {
+            let from = flow.text.len()
+            markdown_put(mut flow, text)
+            text_add_run(mut flow.runs, from, flow.text.len(), .Text)
+        },
+        .Html { .. } => (),
+        .Autolink { text, .. } => {
+            let from = flow.text.len()
+            markdown_put(mut flow, text)
+            text_add_run(mut flow.runs, from, flow.text.len(), .Name)
+        },
+        .Open { .. } => flow.marks.push(flow.text.len()),
+        .Close { .. } => {
+            if flow.marks.len() > 0u64 {
+                let from = flow.marks.pop() ?? 0u64
+                flow.runs.push(blood_type.Run { from: from.to_u32(), to: flow.text.len().to_u32(), shade: .Mark })
+            }
+        },
+        .Link { .. } | .Image { .. } => flow.links.push(flow.text.len()),
+        .EndLink | .EndImage => {
+            if flow.links.len() > 0u64 {
+                let from = flow.links.pop() ?? 0u64
+                flow.runs.push(blood_type.Run { from: from.to_u32(), to: flow.text.len().to_u32(), shade: .Name })
+            }
+        },
+        .Break { kind } => {
+            if kind is .Hard { flow.breaks.push(flow.text.len()) } else { flow.text.push_byte(32u8) }
+        },
+    }
+}
+
+priv fn markdown_line(mut page: MarkdownPage, text: str, move runs: Vec<blood_type.Run>, heading: u8) {
+    markdown_put_line(mut page, text, move runs, heading, false)
+}
+
+priv fn markdown_coded(mut page: MarkdownPage, text: str, move runs: Vec<blood_type.Run>) {
+    markdown_put_line(mut page, text, move runs, 0u8, true)
+}
+
+priv fn markdown_put_line(mut page: MarkdownPage, text: str, move runs: Vec<blood_type.Run>, heading: u8, code: bool) {
+    if page.lines.len() >= TEXT_MAX_LINES {
+        page.cut = true
+        return
+    }
+    page.lines.push(Line { text: text.clone(), runs: move runs, heading, code: code })
+}
+
+priv fn markdown_gap(mut page: MarkdownPage) {
+    let n = page.lines.len()
+    if n > 0u64 && n < TEXT_MAX_LINES && page.lines[n - 1u64].text.len() > 0u64 && page.depth == 0u64 && page.quote == 0u64 {
+        page.lines.push(Line { text: "", runs: [] })
+    }
+}
+
+priv fn markdown_prefix(mut page: MarkdownPage) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < page.quote && i < 8u64 {
+        out.push("│ ")
+        i += 1u64
+    }
+    let d: u64 = 1u64
+    while d < page.depth && d < 8u64 {
+        out.push("  ")
+        d += 1u64
+    }
+    if page.marker.len() > 0u64 {
+        out.push(page.marker)
+        page.marker = ""
+    } else if page.depth > 0u64 {
+        out.push("  ")
+    }
+    out
+}
+
+priv fn markdown_wrapped(mut page: MarkdownPage, flow: MarkdownFlow, heading: u8) {
+    let all: [u8] = flow.text.view_of()
+    let at: u64 = 0u64
+    let pieces: u64 = 0u64
+    let next_break: u64 = 0u64
+    while (at < all.len || pieces == 0u64) && pieces <= TEXT_MAX_LINES {
+        if page.lines.len() >= TEXT_MAX_LINES {
+            page.cut = true
+            return
+        }
+        let prefix = markdown_prefix(mut page)
+        let room = TEXT_MAX_CHARS - 40u64
+        let hard = all.len
+        while next_break < flow.breaks.len() && flow.breaks[next_break] < at { next_break += 1u64 }
+        if next_break < flow.breaks.len() { hard = flow.breaks[next_break] }
+        let end = at
+        let chars: u64 = 0u64
+        let space: u64 = 0u64
+        while end < hard {
+            if (all[end] & 192u8) != 128u8 {
+                if chars == room { break }
+                chars += 1u64
+            }
+            if all[end] == ' ' { space = end }
+            end += 1u64
+        }
+        let next = end
+        if end < hard && space > at {
+            end = space
+            next = space + 1u64
+        } else if end == hard && hard < all.len {
+            next_break += 1u64
+        }
+        let shown = std.text.from_utf8_lossy(all[at..end])
+        let line = prefix.clone()
+        line.push(shown)
+        let runs: Vec<blood_type.Run> = []
+        let shift = prefix.len()
+        if page.quote > 0u64 {
+            let bars = std.num.min(page.quote, 8u64) * "│ ".len()
+            text_add_run(mut runs, 0u64, bars, .Comment)
+        }
+        for run in flow.runs {
+            let from = std.num.max(run.from.to_u64(), at)
+            let to = std.num.min(run.to.to_u64(), end)
+            if to > from { runs.push(blood_type.Run { from: (from - at + shift).to_u32(), to: (to - at + shift).to_u32(), shade: run.shade }) }
+        }
+        markdown_line(mut page, line, move runs, heading)
+        pieces += 1u64
+        at = next
+    }
+}
+
+priv fn markdown_block(mut page: MarkdownPage, mut scratch: md.Inlines, source: [u8], heading: u8) {
+    let flow = MarkdownFlow.new()
+    scratch.parse(source) { event => markdown_inline(mut flow, event) }
+    markdown_wrapped(mut page, flow, heading)
+}
+
+priv fn markdown_code(mut page: MarkdownPage, info: str, body: [u8]) {
+    let words = info.trim()
+    let cut_at = words.find(" ") ?? words.len()
+    let language: str = words[0u64..cut_at].clone()
+    let lexer = syntax.start(language)
+    let known = !(syntax.lang_from_name(language) is .Plain)
+    let spans: Vec<syntax.Span> = []
+    let at: u64 = 0u64
+    while at < body.len {
+        if page.lines.len() >= TEXT_MAX_LINES {
+            page.cut = true
+            return
+        }
+        let end = std.bytes.find_byte(body, at, body.len, 10u8)
+        let prefix = markdown_prefix(mut page)
+        let clean = text_clean(body[at..end])
+        let (line, shortened) = text_line(mut lexer, mut spans, clean, TEXT_MAX_CHARS - prefix.len())
+        if shortened { page.cut = true }
+        let shift = prefix.len().to_u32()
+        let shown = prefix.clone()
+        shown.push(line.text)
+        let runs: Vec<blood_type.Run> = []
+        if !known {
+            text_add_run(mut runs, shift.to_u64(), shown.len(), .Text)
+        } else {
+            for run in line.runs { runs.push(blood_type.Run { from: run.from + shift, to: run.to + shift, shade: run.shade }) }
+        }
+        markdown_coded(mut page, shown, move runs)
+        at = end + 1u64
+    }
+}
+
+priv struct MarkdownCell {
+    text: str
+    width: u64
+}
+
+priv fn markdown_width(text: str) -> u64 {
+    let b: [u8] = text
+    let n: u64 = 0u64
+    for c in b {
+        if (c & 192u8) != 128u8 { n += 1u64 }
+    }
+    n
+}
+
+priv fn markdown_cell(mut scratch: md.Inlines, source: [u8]) -> MarkdownCell {
+    let flow = MarkdownFlow.new()
+    scratch.parse_cell(source) { event => markdown_inline(mut flow, event) }
+    let raw = std.text.from_utf8_lossy(flow.text.view_of())
+    let trimmed: str = raw.trim().clone()
+    let end = text_cut_at(trimmed, MARKDOWN_MAX_CELL)
+    let text: str = trimmed[0u64..end].clone()
+    let width = markdown_width(text)
+    MarkdownCell { text, width }
+}
+
+priv fn markdown_rows(mut page: MarkdownPage, rows: Vec<Vec<MarkdownCell>>) {
+    let widths: Vec<u64> = []
+    for row in rows {
+        let c: u64 = 0u64
+        while c < row.len() {
+            if c == widths.len() { widths.push(0u64) }
+            widths[c] = std.num.max(widths[c], row[c].width)
+            c += 1u64
+        }
+    }
+    let r: u64 = 0u64
+    while r < rows.len() {
+        let line = markdown_prefix(mut page)
+        let shift = line.len()
+        let c: u64 = 0u64
+        while c < widths.len() {
+            if c > 0u64 { line.push("  ") }
+            let used: u64 = 0u64
+            if c < rows[r].len() {
+                line.push(rows[r][c].text)
+                used = rows[r][c].width
+            }
+            if c + 1u64 < widths.len() {
+                while used < widths[c] {
+                    line.push(" ")
+                    used += 1u64
+                }
+            }
+            c += 1u64
+        }
+        let end = text_cut_at(line, TEXT_MAX_CHARS)
+        if end < line.len() { page.cut = true }
+        let shown: str = line[0u64..end].clone()
+        let runs: Vec<blood_type.Run> = []
+        if r == 0u64 { text_add_run(mut runs, shift, shown.len(), .Name) }
+        markdown_coded(mut page, shown, move runs)
+        if r == 0u64 {
+            let rule = markdown_prefix(mut page)
+            let total: u64 = 0u64
+            for w in widths { total += w + 2u64 }
+            let i: u64 = 2u64
+            while i < total && i < TEXT_MAX_CHARS {
+                rule.push("─")
+                i += 1u64
+            }
+            let marks: Vec<blood_type.Run> = []
+            text_add_run(mut marks, 0u64, rule.len(), .Comment)
+            markdown_coded(mut page, rule, move marks)
+        }
+        r += 1u64
+    }
+}
+
+priv fn markdown_table(mut page: MarkdownPage, mut scratch: md.Inlines, table: [u8], columns: [md.TableColumn], body_at: u64) {
+    let rows: Vec<Vec<MarkdownCell>> = []
+    let head: Vec<MarkdownCell> = []
+    for column in columns {
+        if head.len() == MARKDOWN_MAX_COLUMNS { break }
+        head.push(markdown_cell(mut scratch, column.cell.slice(table)))
+    }
+    rows.push(move head)
+    let at = std.num.min(body_at, table.len)
+    let spans: Vec<md.Span> = []
+    while at < table.len {
+        if rows.len() == MARKDOWN_MAX_ROWS {
+            page.cut = true
+            break
+        }
+        let end = std.bytes.find_byte(table, at, table.len, 10u8)
+        let row = table[at..end]
+        spans.clear()
+        md.split_table_row(row, mut spans)
+        let cells: Vec<MarkdownCell> = []
+        for span in spans {
+            if cells.len() == MARKDOWN_MAX_COLUMNS || cells.len() == columns.len { break }
+            cells.push(markdown_cell(mut scratch, span.slice(row)))
+        }
+        if cells.len() > 0u64 { rows.push(move cells) }
+        at = end + 1u64
+    }
+    markdown_rows(mut page, rows)
+}
+
+priv fn markdown_batch(mut page: MarkdownPage, batch: md.Batch, mut scratch: md.Inlines) {
+    let text: [u8] = batch.text
+    let e: u64 = 0u64
+    while e < batch.events.len {
+        if page.lines.len() >= TEXT_MAX_LINES {
+            page.cut = true
+            return
+        }
+        match batch.events[e] {
+            .Quote { count } => {
+                markdown_gap(mut page)
+                page.quote += count
+            },
+            .EndQuote { count } => page.quote -= std.num.min(count, page.quote),
+            .EndList { count, .. } => {
+                page.depth -= std.num.min(count, page.depth)
+                page.marker = ""
+            },
+            .Item { kind, position, task } => {
+                if position is .First { .. } {
+                    markdown_gap(mut page)
+                    page.depth += 1u64
+                }
+                let marker = match kind {
+                    .Bullet => "• ",
+                    .Ordered { start } => "$start. ",
+                }
+                match task {
+                    .None => (),
+                    .Unchecked => marker.push("[ ] "),
+                    .Checked => marker.push("[x] "),
+                }
+                page.marker = marker
+            },
+            .EndItem => page.marker = "",
+            .Heading { level, text: at } => {
+                markdown_gap(mut page)
+                markdown_block(mut page, mut scratch, at.slice(text), std.num.clamp(level, 1u64, 6u64).to_u8())
+            },
+            .Para { text: at, .. } => {
+                markdown_gap(mut page)
+                markdown_block(mut page, mut scratch, at.slice(text), 0u8)
+            },
+            .Rule => {
+                markdown_gap(mut page)
+                let runs: Vec<blood_type.Run> = []
+                let rule = "────────────"
+                text_add_run(mut runs, 0u64, rule.len(), .Comment)
+                markdown_line(mut page, rule, move runs, 0u8)
+            },
+            .Code { info, text: at } => {
+                markdown_gap(mut page)
+                let name = std.text.from_utf8_lossy(info.slice(text))
+                markdown_code(mut page, name, at.slice(text))
+            },
+            .Raw { text: at } => {
+                markdown_gap(mut page)
+                markdown_code(mut page, "", at.slice(text))
+            },
+            .Table { text: at, layout } => {
+                markdown_gap(mut page)
+                let last = std.num.min(layout.end, batch.columns.len)
+                let first = std.num.min(layout.start, last)
+                markdown_table(mut page, mut scratch, at.slice(text), batch.columns[first..last], layout.body)
+            },
+        }
+        e += 1u64
+    }
+}
+
+priv fn markdown_lines(source: str, more: bool) -> TextMade {
+    let page = MarkdownPage { lines: [], cut: more, quote: 0u64, depth: 0u64, marker: "" }
+    md.parse_events(source, .Gfm) { batch, scratch => markdown_batch(mut page, batch, mut scratch) }
+    let MarkdownPage { lines, cut, .. } = move page
+    TextMade { lines, cut }
+}

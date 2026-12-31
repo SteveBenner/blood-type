@@ -1,0 +1,283 @@
+namespace blood_type.win
+
+const REG: str = "reg.exe"
+const EXPLORER: str = "explorer.exe"
+const RUN_KEY: str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+const RUN_NAME: str = "BloodType"
+const TARGET_NAME: str = "BLOOD_TYPE_TARGET"
+const APPS_MAX: u64 = 4_000
+const MENU_DEPTH: u64 = 6
+const MENU_ENTRIES: u64 = 20_000
+const TOOL_TIMEOUT_MS: u64 = 10_000
+const TOOL_TIMEOUT_NS: u64 = 10_000_000_000
+const TOOL_BYTES: u64 = 65_536
+
+struct Menu {
+    folder: str
+    below: str
+    depth: u64
+}
+
+fn file_trouble(what: str, e: std.sys.IoError) -> blood_type.Trouble {
+    match e.kind {
+        .NotFound => blood_type.Trouble.Missing { what: what.clone() }
+        .TimedOut => blood_type.Trouble.TimedOut { what: what.clone() }
+        .Denied => blood_type.Trouble.Refused { why: "$what: ${e.kind.message()}" }
+        _ => blood_type.Trouble.Broken { why: "$what: ${e.kind.message()}" }
+    }
+}
+
+fn menu_folders(env: std.sys.EnvMap) -> Vec<str> {
+    let folders: Vec<str> = []
+    let names: [str; 2] = ["APPDATA", "ProgramData"]
+    for name in names {
+        if env.get(name) is .Some(base) {
+            if base.len > 0 { folders.push("$base\\Microsoft\\Windows\\Start Menu\\Programs") }
+        }
+    }
+    folders
+}
+
+fn menu_entries(folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { blood_type.Trouble } {
+    try {
+        std.sys.Fs.list(folder)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if !(kind is .NotFound) { fail file_trouble("Start menu folder", std.sys.IoError { kind, path }) }
+            []
+        }
+    }
+}
+
+fn expanded(env: std.sys.EnvMap, text: str) -> str {
+    expand_variables(text, { name => env.get(name) })
+}
+
+fn stem_of(path: str) -> str {
+    let name = last_part(path)
+    let lower = std.text.lower(name)
+    if name.len > 4 && (std.text.ends_with(lower, ".lnk") || std.text.ends_with(lower, ".exe")) {
+        name[0..name.len - 4].clone()
+    } else {
+        name.clone()
+    }
+}
+
+pub fn link_entry(path: str, below: str, link: Link, icon: str, modified: i64) -> blood_type.Entry {
+    blood_type.Entry {
+        kind: blood_type.Kind.App
+        id: std.text.lower(below)
+        name: stem_of(path)
+        detail: ""
+        path: path.clone()
+        icon: icon.clone()
+        words: stem_of(link.target)
+        modified
+    }
+}
+
+fn read_link_file(path: str) -> Link needs { std.sys.Fs } fails { blood_type.Trouble } {
+    let found = std.sys.Fs.stat(path) catch { e => fail file_trouble("shortcut", e) }
+    if found.len > LINK_BYTES { fail .TooLarge { bytes: found.len } }
+    let bytes = std.sys.Fs.read(path) catch { e => fail file_trouble("shortcut", e) }
+    parse_link(bytes.view_of())?
+}
+
+fn empty_link() -> Link {
+    Link { target: "", arguments: "", folder: "", icon: "", icon_index: 0, name: "", relative: "" }
+}
+
+fn exists_here(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.stat(path)?.kind is .File
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn seconds_of(path: str) -> i64 needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.stat(path)?.modified.ns / 1_000_000_000
+    } catch {
+        std.sys.IoError { .. } => 0
+    }
+}
+
+fn menu_app(env: std.sys.EnvMap, path: str, below: str, mut seen: std.Set<str>) -> Option<blood_type.Entry> needs { std.sys.Fs } {
+    let link: Link = try {
+        read_link_file(path)?
+    } catch {
+        blood_type.Trouble.Missing { .. } | blood_type.Trouble.Refused { .. } | blood_type.Trouble.Broken { .. } | blood_type.Trouble.TooLarge { .. } | blood_type.Trouble.TimedOut { .. } | blood_type.Trouble.Unsupported { .. } => empty_link()
+    }
+    link.target = expanded(env, link.target)
+    let mark = "${std.text.lower(stem_of(path))}\n${std.text.lower(link.target)}\n${link.arguments}"
+    if seen.contains(mark) { return .None }
+    seen.insert(mark)
+    let place = expanded(env, link.icon)
+    let icon = if place.len > 0 && link.icon_index == 0 && exists_here(place) { place } else { path.clone() }
+    .Some(link_entry(path, below, link, icon, seconds_of(path)))
+}
+
+fn installed(env: std.sys.EnvMap) -> blood_type.AppList needs { std.sys.Fs } fails { blood_type.Trouble } {
+    let apps: Vec<blood_type.Entry> = []
+    let unreadable: u64 = 0
+    let seen: std.Set<str> = std.Set.new()
+    let looked: u64 = 0
+    let roots = menu_folders(env)
+    for r in 0..roots.len() {
+        let waiting: Vec<Menu> = [Menu { folder: roots[r].clone(), below: "", depth: 0 }]
+        let next: u64 = 0
+        while next < waiting.len() {
+            let folder = waiting[next].folder.clone()
+            let below = waiting[next].below.clone()
+            let depth = waiting[next].depth
+            next += 1
+            let entries: Vec<std.sys.DirEntry> = try {
+                menu_entries(folder)?
+            } catch {
+                blood_type.Trouble.Refused { .. } => {
+                    unreadable += 1
+                    []
+                }
+                _ => ?
+            }
+            for i in 0..entries.len() {
+                looked += 1
+                if looked > MENU_ENTRIES || apps.len() >= APPS_MAX { break }
+                let entry = entries[i]
+                let path = "$folder\\${entry.name}"
+                let here = if below.len == 0 { entry.name.clone() } else { "$below\\${entry.name}" }
+                if entry.kind is .Dir {
+                    if depth < MENU_DEPTH { waiting.push(Menu { folder: path, below: here, depth: depth + 1 }) }
+                } else if std.text.ends_with(std.text.lower(entry.name), ".lnk") {
+                    if menu_app(env, path, here, mut seen) is .Some(app) { apps.push(app.clone()) }
+                }
+            }
+        }
+    }
+    std.Vec.sort_by(mut apps, { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) })
+    blood_type.AppList { entries: apps, unreadable }
+}
+
+pub fn windows_root(env: std.sys.EnvMap) -> str { env.get("SystemRoot") ?? "C:\\Windows" }
+
+pub fn system_file(env: std.sys.EnvMap, name: str) -> str { "${windows_root(env)}\\System32\\$name" }
+
+fn absolute(path: str) -> bool {
+    let bytes: [u8] = path
+    bytes.len >= 3 && (bytes[1] == ':' || std.text.starts_with(path, "\\\\"))
+}
+
+pub fn checked_path(path: str) -> str fails { blood_type.Trouble } {
+    if !absolute(path) { fail .Refused { why: "not an absolute path" } }
+    if std.text.find_byte_in(path, 0, path.len, '"') < path.len { fail .Refused { why: "a path cannot hold a quote mark" } }
+    path.clone()
+}
+
+fn child_environment(env: std.sys.EnvMap, target: str) -> Vec<str> {
+    let pairs = env.entries_bytes()
+    let out: Vec<str> = []
+    for i in 0..pairs.len() {
+        let name = std.text.from_utf8_lossy(pairs[i].key.view_of())
+        if name.len == 0 || std.text.starts_with(name, "=") || name == TARGET_NAME { continue }
+        let value = std.text.from_utf8_lossy(pairs[i].value.view_of())
+        out.push("$name=$value")
+    }
+    out.push("$TARGET_NAME=$target")
+    out
+}
+
+fn start_target(env: std.sys.EnvMap, path: str) needs { std.sys.Process } fails { blood_type.Trouble } {
+    let target = checked_path(path)?
+    let cmd = std.sys.command(system_file(env, "cmd.exe"))
+    cmd.raw_win_args = .Some("/d /v:off /s /c \"start \"\" \"%$TARGET_NAME%\"\"")
+    cmd.env = .Some(child_environment(env, target))
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    cmd.timeout_ns = TOOL_TIMEOUT_NS
+    let out = std.sys.Process.run_status(cmd) catch { e => fail file_trouble("cmd", e) }
+    if !(out.status is .Code(0)) { fail .Broken { why: "no app opens it, or that app did not start" } }
+}
+
+fn show_in_explorer(env: std.sys.EnvMap, path: str) needs { std.sys.Process } fails { blood_type.Trouble } {
+    let target = checked_path(path)?
+    let cmd = std.sys.command("${windows_root(env)}\\$EXPLORER")
+    cmd.raw_win_args = .Some("/select,\"$target\"")
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    cmd.timeout_ns = TOOL_TIMEOUT_NS
+    let _ = std.sys.Process.run_status(cmd) catch { e => fail file_trouble(EXPLORER, e) }
+}
+
+fn registry(argv: [str]) -> blood_type.Output needs { std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    blood_type.run(argv, TOOL_BYTES, TOOL_TIMEOUT_MS, { => false })?
+}
+
+fn set_login(env: std.sys.EnvMap, on: bool) needs { std.sys.Process, std.sys.Clock } fails { blood_type.Trouble } {
+    let reg = system_file(env, REG)
+    if on {
+        let program = std.sys.Process.self_path() catch { e => fail file_trouble("own program", e) }
+        let added = registry([reg, "add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", "\"$program\"", "/f"])?
+        if !added.ok() { fail .Broken { why: "reg add ended with ${added.exit}" } }
+    } else {
+        if !registry([reg.clone(), "query", RUN_KEY, "/v", RUN_NAME])?.ok() { return }
+        let removed = registry([reg, "delete", RUN_KEY, "/v", RUN_NAME, "/f"])?
+        if !removed.ok() { fail .Broken { why: "reg delete ended with ${removed.exit}" } }
+    }
+}
+
+pub layer blood_type.Desk.Win(move env: std.sys.EnvMap): blood_type.Desk needs { PowerShell, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn platform() -> blood_type.Platform { blood_type.Platform.Windows }
+
+    fn apps() -> blood_type.AppList fails { blood_type.Trouble } { installed(env)? }
+
+    fn running(_apps: [blood_type.Entry]) -> Vec<str> { [] }
+
+    fn emoji(_text: str, _pixels: u32) -> blood_type.Picture fails { blood_type.Trouble } { fail .Missing { what: "a color emoji font" } }
+
+    fn icon(app: blood_type.Entry, pixels: u32) -> blood_type.Picture fails { blood_type.Trouble } {
+        let place = if app.icon.len > 0 { app.icon.clone() } else { app.path.clone() }
+        if place.len == 0 { fail .Missing { what: "icon" } }
+        shell_pixels(place, pixels, true)?
+    }
+
+    fn open(entry: blood_type.Entry, verb: blood_type.Verb, _startup: Option<str>) fails { blood_type.Trouble } {
+        if !(verb is .Open | .Switch) { fail .Unsupported { what: "this action" } }
+        match entry.kind {
+            .App | .Folder | .File => start_target(env, entry.path)?
+            .Emoji | .Action | .Clip => fail .Unsupported { what: "opening this kind of result" }
+        }
+    }
+
+    fn alternate(entry: blood_type.Entry, act: blood_type.Alternate) fails { blood_type.Trouble } {
+        match act {
+            .Reveal => show_in_explorer(env, entry.path)?
+            .CopyPath => {
+                let path = checked_path(entry.path)?
+                PowerShell.ask("\"op\":\"clip\",\"text\":${json_text(path)}", TOOL_TIMEOUT_MS, { _ => true })?
+            }
+            .CopyName => fail .Unsupported { what: "copying a name from the desktop layer" }
+            .Trash => fail .Unsupported { what: "the Recycle Bin on Windows" }
+        }
+    }
+
+    fn choices(_entry: blood_type.Entry) -> Vec<blood_type.Entry> { [] }
+
+    fn choose(_entry: blood_type.Entry, _choice: blood_type.Entry, _startup: Option<str>) fails { blood_type.Trouble } { fail .Unsupported { what: "opening with another app on Windows" } }
+
+    fn pointer_to_front() fails { blood_type.Trouble } {
+        PowerShell.ask("\"op\":\"pointer\",\"pid\":${std.sys.Process.pid()}", TOOL_TIMEOUT_MS, { _ => true })?
+    }
+
+    fn can_insert() -> bool { false }
+
+    fn insert(_text: str) fails { blood_type.Trouble } { fail .Unsupported { what: "typing into other windows on Windows" } }
+
+    fn start_at_login(on: bool) fails { blood_type.Trouble } { set_login(env, on)? }
+
+    fn key_rival(_want: blood_type.Shortcut) -> Option<str> { .None }
+
+    fn take_key(_want: blood_type.Shortcut) fails { blood_type.Trouble } { fail .Unsupported { what: "taking a shortcut over on Windows" } }
+
+    fn give_key_back() fails { blood_type.Trouble } {}
+}

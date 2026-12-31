@@ -1,0 +1,77 @@
+namespace blood_type.mac
+
+const EMOJI_FACE: str = "AppleColorEmoji"
+const FONT_KEY: str = "NSFont"
+const TEXT_UTF8: u32 = 0x08000100
+const BGRA_PREMULTIPLIED: u32 = 8194
+const EMOJI_SIDE_MAX: u32 = 512
+const EMOJI_BYTES_MAX: u64 = 128
+
+@derive(Copy)
+@repr(C)
+pub struct TextRange {
+    from: i64
+    count: i64
+}
+
+@derive(Copy)
+@repr(C)
+pub struct InkRect {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+fn mac_text(text: str) -> u64 needs { Door } {
+    let bytes: [u8] = text
+    Door.text_new(0, bytes, bytes.len.to_i64(), TEXT_UTF8, 0)
+}
+
+fn let_go(thing: u64) needs { Door } { if thing != 0 { Door.release(thing) } }
+
+fn emoji_line(emoji: str, size: f64) -> u64 needs { Door } {
+    let text = mac_text(emoji)
+    defer let_go(text)
+    let face = mac_text(EMOJI_FACE)
+    defer let_go(face)
+    let key = mac_text(FONT_KEY)
+    defer let_go(key)
+    if text == 0 || face == 0 || key == 0 { return 0 }
+    let font = Door.font_new(face, size, 0)
+    defer let_go(font)
+    let styled = Door.styled_new(0, 0)
+    defer let_go(styled)
+    if font == 0 || styled == 0 { return 0 }
+    Door.styled_put(styled, TextRange { from: 0, count: 0 }, text)
+    Door.styled_mark(styled, TextRange { from: 0, count: Door.text_length(text) }, key, font)
+    Door.line_new(styled)
+}
+
+pub fn emoji_draw(emoji: str, pixels: u32) -> blood_type.Picture needs { Door } fails { blood_type.Trouble } {
+    if emoji.is_empty() || emoji.len > EMOJI_BYTES_MAX { fail .Missing { what: "an emoji" } }
+    let side = std.num.clamp(pixels, 1, EMOJI_SIDE_MAX)
+    let long = side.to_f64()
+    let line = emoji_line(emoji, long)
+    defer let_go(line)
+    if line == 0 { fail .Broken { why: "macOS did not set the emoji" } }
+    let space = Door.space_new()
+    defer let_go(space)
+    let sheet = Door.sheet_new(0, side.to_u64(), side.to_u64(), 8, side.to_u64() * 4, space, BGRA_PREMULTIPLIED)
+    defer let_go(sheet)
+    if space == 0 || sheet == 0 { fail .Broken { why: "macOS gave no sheet to draw on" } }
+    let ink = Door.line_ink(line, sheet)
+    let most = std.f64.max(ink.w, ink.h)
+    if !(most > 0.0) || !(most < 100_000.0) { fail .Missing { what: "a picture for this emoji" } }
+    let grow = long / most
+    Door.sheet_scale(sheet, grow, grow)
+    Door.sheet_pen(sheet, (long / grow - ink.w) / 2.0 - ink.x, (long / grow - ink.h) / 2.0 - ink.y)
+    Door.line_draw(line, sheet)
+    Door.sheet_done(sheet)
+    let drawn = Door.sheet_bytes(sheet)
+    let row = Door.sheet_row(sheet)
+    if drawn == 0 || row != side.to_u64() * 4 { fail .Broken { why: "macOS returned no picture" } }
+    let bgra: Vec<u8> = Vec.filled(row * side.to_u64(), 0u8)
+    let _ = Door.copy(mut bgra, drawn, row * side.to_u64())
+    blood_type.Picture { width: side, height: side, bgra }
+}

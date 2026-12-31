@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=BloodType
+GenericName=Launcher
+Comment=Find and open apps, files, folders, and emoji
+Exec=blood-type toggle
+Icon=io.github.SteveBenner.BloodType
+Terminal=false
+Categories=Utility;
+Keywords=type;blood;launcher;search;omnibar;emoji;files;
+StartupNotify=false
+Actions=settings;quit;
+
+[Desktop Action settings]
+Name=Settings
+Exec=blood-type settings
+
+[Desktop Action quit]
+Name=Quit BloodType
+Exec=blood-type quit

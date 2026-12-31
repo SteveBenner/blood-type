@@ -1,0 +1,573 @@
+namespace blood_type.x11
+
+const WAIT_NS: u64 = 2_000_000_000
+const PACKET_BYTES: u64 = 32
+const REPLY_MAX_BYTES: u64 = 4_194_304
+const AUTH_FILE_MAX_BYTES: u64 = 65_536
+const WINDOWS_MAX: u64 = 1_024
+const PROPERTY_MAX_WORDS: u32 = 4_096
+const NAME_MAX_BYTES: u64 = 256
+const COOKIE_NAME: str = "MIT-MAGIC-COOKIE-1"
+const CARDINAL_ATOM: u32 = 6
+const STRING_ATOM: u32 = 31
+const WM_NAME_ATOM: u32 = 39
+const WM_CLASS_ATOM: u32 = 67
+const PROPERTY_CHANGE_MASK: u32 = 0x400000
+const ROOT_REDIRECT_MASK: u32 = 0x180000
+const CLIENT_MESSAGE: u8 = 33
+const PROPERTY_NOTIFY: u8 = 28
+const GENERIC_EVENT: u8 = 35
+const SHAPE_NAME: str = "SHAPE"
+const SHAPE_INPUT: u8 = 2
+
+pub struct X11Window {
+    pub id: u64
+    pub pid: u32
+    pub class: str
+    pub title: str
+    pub listed: bool
+}
+
+@derive(Copy)
+struct Screen {
+    root: u32
+    id_base: u32
+}
+
+pub linear struct Display {
+    fd: std.os.Fd
+    inbox: std.bytes.Bytes
+    screen: Screen
+    number: str
+}
+
+struct Property {
+    kind: u32
+    format: u8
+    data: Vec<u8>
+}
+
+fn broken(why: str) -> blood_type.Trouble { blood_type.Trouble.Broken { why: "X11: $why" } }
+
+fn io_trouble(e: std.sys.IoError) -> blood_type.Trouble { broken(e.kind.message()) }
+
+pub fn display_number(display: str) -> str fails { blood_type.Trouble } {
+    if display.len == 0 { fail blood_type.Trouble.Missing { what: "an X display" } }
+    let rest = if display.starts_with("unix:") { display[5..display.len].clone() } else { display.clone() }
+    if !rest.starts_with(":") { fail blood_type.Trouble.Unsupported { what: "an X display on another host" } }
+    let number = ""
+    for code in std.bytes.of_str(rest[1..rest.len].clone()) {
+        if code == '.' { break }
+        if code < '0' || code > '9' || number.len > 4 { fail blood_type.Trouble.Unsupported { what: "an X display name that is not a number" } }
+        number.push_byte(code)
+    }
+    if number.len == 0 { fail blood_type.Trouble.Unsupported { what: "an X display name without a number" } }
+    number
+}
+
+fn pad4(mut out: Vec<u8>) {
+    while out.len() % 4 != 0 { out.push(0) }
+}
+
+fn put16(mut out: Vec<u8>, value: u64) {
+    out.push(value.to_u8())
+    out.push((value >> 8).to_u8())
+}
+
+fn put32(mut out: Vec<u8>, value: u64) {
+    put16(mut out, value)
+    put16(mut out, value >> 16)
+}
+
+fn get16(data: [u8], at: u64) -> u32 {
+    if at + 2 > data.len() { return 0 }
+    data[at].to_u32() | (data[at + 1].to_u32() << 8)
+}
+
+fn get32(data: [u8], at: u64) -> u32 {
+    if at + 4 > data.len() { return 0 }
+    get16(data, at) | (get16(data, at + 2) << 16)
+}
+
+fn request(opcode: u8, second: u8, body: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push(opcode)
+    out.push(second)
+    put16(mut out, 1 + (body.len() + 3) / 4)
+    out.push_bytes(body.view_of())
+    pad4(mut out)
+    out
+}
+
+fn cookie(file: [u8], number: str) -> Vec<u8> {
+    let at: u64 = 0
+    while at + 2 <= file.len() {
+        at += 2
+        let fields: Vec<Vec<u8>> = []
+        for _ in 0..4 {
+            if at + 2 > file.len() { return [] }
+            let size = (file[at].to_u64() << 8) | file[at + 1].to_u64()
+            at += 2
+            if at + size > file.len() { return [] }
+            fields.push(file[at..at + size].to_vec())
+            at += size
+        }
+        let shown = std.text.from_utf8_lossy(fields[1].view_of())
+        let name = std.text.from_utf8_lossy(fields[2].view_of())
+        if name == COOKIE_NAME && (shown == number || shown.len == 0) { return fields[3].clone() }
+    }
+    []
+}
+
+fn authority(number: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("XAUTHORITY") ?? ""
+    if path.len == 0 {
+        let home = std.sys.Env.var("HOME") ?? ""
+        path = "$home/.Xauthority"
+    }
+    let file = try std.sys.Fs.read_regular_bounded(path, AUTH_FILE_MAX_BYTES)
+    match file {
+        .Ok(bytes) => cookie(bytes.view_of(), number)
+        .Err(_) => []
+    }
+}
+
+fn receive(mut d: Display) -> bool needs { std.sys.Net } fails { blood_type.Trouble } {
+    let got = try std.sys.Net.recv_upto(d.fd, mut d.inbox, 65_536)
+    match got {
+        .Ok(n) => {
+            if n == 0 { fail broken("the server closed the connection") }
+            true
+        }
+        .Err(e) => {
+            if e.kind is .WouldBlock { false } else { fail io_trouble(e) }
+        }
+    }
+}
+
+fn take(mut d: Display, size: u64) -> Vec<u8> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let began = std.sys.Clock.now()
+    while d.inbox.len() < size {
+        if std.sys.Clock.now() - began > WAIT_NS { fail blood_type.Trouble.TimedOut { what: "the X server" } }
+        if blood_type.dbus.wait_readable(d.fd.borrow().raw_fd(), WAIT_NS)? { let _ = receive(mut d)? }
+    }
+    let out = d.inbox.view_range(0, size).to_vec()
+    d.inbox.consume(size)
+    out
+}
+
+fn packet(mut d: Display) -> Vec<u8> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let head = take(mut d, PACKET_BYTES)?
+    if head[0] == 1 || (head[0] & 0x7f) == GENERIC_EVENT {
+        let more = get32(head.view_of(), 4).to_u64() * 4
+        if more > REPLY_MAX_BYTES { fail broken("a reply that is too large") }
+        let rest = take(mut d, more)?
+        head.push_bytes(rest.view_of())
+    }
+    head
+}
+
+fn send(mut d: Display, bytes: Vec<u8>) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    blood_type.dbus.send_bytes(d.fd, bytes.view_of())?
+}
+
+fn answer(mut d: Display) -> Vec<u8> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let failed: u8 = 0
+    for _ in 0..4_096u64 {
+        let got = packet(mut d)?
+        if got[0] == 0 { failed = got[1] }
+        if got[0] == 1 {
+            if failed != 0 { fail broken("error $failed") }
+            return got
+        }
+    }
+    fail broken("too many events before a reply")
+}
+
+fn atom(mut d: Display, name: str) -> u32 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let body: Vec<u8> = []
+    put16(mut body, name.len)
+    put16(mut body, 0)
+    body.push_bytes(std.bytes.of_str(name))
+    send(mut d, request(16, 0, body))?
+    let reply = answer(mut d)?
+    get32(reply.view_of(), 8)
+}
+
+fn sync(mut d: Display) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let none: Vec<u8> = []
+    send(mut d, request(43, 0, none))?
+    let _ = answer(mut d)?
+}
+
+fn change_property(mut d: Display, window: u32, mode: u8, property: u32, kind: u32, format: u8, data: [u8]) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let body: Vec<u8> = []
+    put32(mut body, window.to_u64())
+    put32(mut body, property.to_u64())
+    put32(mut body, kind.to_u64())
+    body.push(format)
+    for _ in 0..3 { body.push(0) }
+    put32(mut body, data.len() / (format.to_u64() / 8))
+    body.push_bytes(data)
+    send(mut d, request(18, mode, body))?
+}
+
+fn property(mut d: Display, window: u32, name: u32) -> Option<Property> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let body: Vec<u8> = []
+    put32(mut body, window.to_u64())
+    put32(mut body, name.to_u64())
+    put32(mut body, 0)
+    put32(mut body, 0)
+    put32(mut body, PROPERTY_MAX_WORDS.to_u64())
+    send(mut d, request(20, 0, body))?
+    let reply = answer(mut d)?
+    let format = reply[1]
+    let kind = get32(reply.view_of(), 8)
+    if kind == 0 { return .None }
+    let size = get32(reply.view_of(), 16).to_u64() * (format.to_u64() / 8)
+    if PACKET_BYTES + size > reply.len() { fail broken("a short property") }
+    .Some(Property { kind, format, data: reply.view_of()[PACKET_BYTES..PACKET_BYTES + size].to_vec() })
+}
+
+fn words(data: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at: u64 = 0
+    while at + 4 <= data.len() {
+        out.push(get32(data, at))
+        at += 4
+    }
+    out
+}
+
+pub fn Display.close(move d: Display) needs { std.sys.Net } {
+    let Display { fd, .. } = move d
+    std.sys.Net.close_quiet(move fd)
+}
+
+fn hello(mut d: Display) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let secret = authority(d.number)
+    let name = if secret.is_empty() { "" } else { COOKIE_NAME.clone() }
+    let out: Vec<u8> = []
+    out.push('l')
+    out.push(0)
+    put16(mut out, 11)
+    put16(mut out, 0)
+    put16(mut out, name.len)
+    put16(mut out, secret.len())
+    put16(mut out, 0)
+    out.push_bytes(std.bytes.of_str(name))
+    pad4(mut out)
+    out.push_bytes(secret.view_of())
+    pad4(mut out)
+    send(mut d, out)?
+    let head = take(mut d, 8)?
+    let rest = take(mut d, get16(head.view_of(), 6).to_u64() * 4)?
+    if head[0] != 1 { fail blood_type.Trouble.Refused { why: "the X server refused the connection" } }
+    if rest.len() < 32 { fail broken("a short greeting") }
+    let vendor = get16(rest.view_of(), 16).to_u64()
+    let formats = rest[21].to_u64()
+    let screen = 32 + (vendor + 3) / 4 * 4 + formats * 8
+    if rest[20] == 0 || screen + 4 > rest.len() { fail broken("a server without a screen") }
+    d.screen = Screen { root: get32(rest.view_of(), screen), id_base: get32(rest.view_of(), 4) }
+}
+
+pub fn open() -> Display needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let number = display_number(std.sys.Env.var("DISPLAY") ?? "")?
+    let dialed = try std.sys.Unix.connect("/tmp/.X11-unix/X$number")
+    match move dialed {
+        .Err(e) => fail io_trouble(e)
+        .Ok(fd) => {
+            let d = Display { fd: move fd, inbox: std.bytes.Bytes.new(), screen: Screen { root: 0, id_base: 0 }, number }
+            let ready = try std.sys.Net.set_nonblocking(d.fd, true)
+            if ready is .Err(e) {
+                d.close()
+                fail io_trouble(e)
+            }
+            let greeted = try hello(mut d)
+            match greeted {
+                .Ok(_) => move d
+                .Err(e) => {
+                    d.close()
+                    fail e
+                }
+            }
+        }
+    }
+}
+
+fn window_number(window: u64) -> u32 fails { blood_type.Trouble } {
+    if window == 0 || window > 0xFFFF_FFFF { fail blood_type.Trouble.Missing { what: "an X window" } }
+    window.to_u32()
+}
+
+fn dress_on(mut d: Display, window: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let motif = atom(mut d, "_MOTIF_WM_HINTS")?
+    let hints: Vec<u8> = []
+    put32(mut hints, 2)
+    for _ in 0..4 { put32(mut hints, 0) }
+    change_property(mut d, window, 0, motif, motif, 32, hints.view_of())?
+    let class: Vec<u8> = []
+    for _ in 0..2 {
+        class.push_bytes(std.bytes.of_str("blood-type"))
+        class.push(0)
+    }
+    change_property(mut d, window, 0, WM_CLASS_ATOM, STRING_ATOM, 8, class.view_of())?
+    let user_time = atom(mut d, "_NET_WM_USER_TIME")?
+    let quiet: Vec<u8> = []
+    put32(mut quiet, 0)
+    change_property(mut d, window, 0, user_time, CARDINAL_ATOM, 32, quiet.view_of())?
+    sync(mut d)?
+}
+
+pub fn dress(window: u64) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let target = window_number(window)?
+    let d = open()?
+    let done = try dress_on(mut d, target)
+    d.close()
+    match done {
+        .Ok(_) => {}
+        .Err(e) => fail e
+    }
+}
+
+fn strip_on(mut d: Display, window: u32, strip: blood_type.Strip) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let name: Vec<u8> = []
+    put16(mut name, SHAPE_NAME.len)
+    put16(mut name, 0)
+    name.push_bytes(std.bytes.of_str(SHAPE_NAME))
+    send(mut d, request(98, 0, name))?
+    let found = answer(mut d)?
+    if found[8] == 0 { fail blood_type.Trouble.Unsupported { what: "window shapes" } }
+    let body: Vec<u8> = []
+    body.push(0)
+    body.push(SHAPE_INPUT)
+    put16(mut body, 0)
+    put32(mut body, window.to_u64())
+    put32(mut body, 0)
+    put16(mut body, strip.x.to_u64())
+    put16(mut body, 0)
+    put16(mut body, strip.wide.to_u64())
+    put16(mut body, strip.tall.to_u64())
+    send(mut d, request(found[9], 1, body))?
+    sync(mut d)?
+}
+
+pub fn catch_clicks(window: u64, strip: blood_type.Strip) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let target = window_number(window)?
+    let d = open()?
+    let done = try strip_on(mut d, target, strip)
+    d.close()
+    match done {
+        .Ok(_) => {}
+        .Err(e) => fail e
+    }
+}
+
+fn client_message(window: u32, kind: u32, format: u8, data: [u8]) -> Vec<u8> {
+    let event: Vec<u8> = []
+    event.push(CLIENT_MESSAGE)
+    event.push(format)
+    put16(mut event, 0)
+    put32(mut event, window.to_u64())
+    put32(mut event, kind.to_u64())
+    event.push_bytes(data)
+    event.reserve(PACKET_BYTES - std.num.min(event.len(), PACKET_BYTES))
+    while event.len() < PACKET_BYTES { event.push(0) }
+    event
+}
+
+fn send_event(mut d: Display, destination: u32, mask: u32, event: Vec<u8>) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let body: Vec<u8> = []
+    put32(mut body, destination.to_u64())
+    put32(mut body, mask.to_u64())
+    body.push_bytes(event.view_of())
+    send(mut d, request(25, 0, body))?
+}
+
+fn helper_window(mut d: Display) -> u32 needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let id = d.screen.id_base | 1
+    let body: Vec<u8> = []
+    put32(mut body, id.to_u64())
+    put32(mut body, d.screen.root.to_u64())
+    put16(mut body, 0)
+    put16(mut body, 0)
+    put16(mut body, 1)
+    put16(mut body, 1)
+    put16(mut body, 0)
+    put16(mut body, 2)
+    put32(mut body, 0)
+    put32(mut body, 0x800)
+    put32(mut body, PROPERTY_CHANGE_MASK.to_u64())
+    send(mut d, request(1, 0, body))?
+    id
+}
+
+fn server_time(mut d: Display, window: u32) -> u32 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let none: Vec<u8> = []
+    change_property(mut d, window, 2, WM_NAME_ATOM, STRING_ATOM, 8, none.view_of())?
+    for _ in 0..256u64 {
+        let got = packet(mut d)?
+        if got[0] == 0 { fail broken("error ${got[1]}") }
+        if (got[0] & 0x7f) == PROPERTY_NOTIFY { return get32(got.view_of(), 12) }
+    }
+    fail blood_type.Trouble.TimedOut { what: "the X server time" }
+}
+
+fn quoted(value: str) -> str {
+    let out: Vec<u8> = []
+    for code in std.bytes.of_str(value) {
+        if out.len() >= NAME_MAX_BYTES && (code & 0xC0) != 0x80 { break }
+        if code < 32 || code == 127 { continue }
+        if code == '"' || code == '\\' { out.push('\\') }
+        out.push(code)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn startup_say(mut d: Display, window: u32, message: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let first = atom(mut d, "_NET_STARTUP_INFO_BEGIN")?
+    let later = atom(mut d, "_NET_STARTUP_INFO")?
+    let bytes = std.bytes.of_str(message)
+    bytes.push(0)
+    let at: u64 = 0
+    while at < bytes.len() {
+        let stop = std.num.min(at + 20, bytes.len())
+        let kind = if at == 0 { first } else { later }
+        send_event(mut d, d.screen.root, PROPERTY_CHANGE_MASK, client_message(window, kind, 8, bytes.view_of()[at..stop]))?
+        at = stop
+    }
+    sync(mut d)?
+}
+
+fn begin_on(mut d: Display, name: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    let window = helper_window(mut d)?
+    let time = server_time(mut d, window)?
+    let own = std.sys.Process.pid()
+    let now = std.sys.Clock.now()
+    let id = "blood-type-$own-${now}_TIME$time"
+    let label = quoted(name)
+    startup_say(mut d, window, "new: ID=$id NAME=\"$label\" SCREEN=0 TIMESTAMP=$time")?
+    id
+}
+
+pub fn startup_begin(name: str) -> Option<str> needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    if (std.sys.Env.var("DISPLAY") ?? "").len == 0 { return .None }
+    let d = open()?
+    let made = try begin_on(mut d, name)
+    d.close()
+    match made {
+        .Ok(id) => .Some(id.clone())
+        .Err(e) => fail e
+    }
+}
+
+fn end_on(mut d: Display, id: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let window = helper_window(mut d)?
+    let label = quoted(id)
+    startup_say(mut d, window, "remove: ID=\"$label\"")?
+}
+
+pub fn startup_end(id: str) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    if (std.sys.Env.var("DISPLAY") ?? "").len == 0 { return }
+    let d = open()?
+    let done = try end_on(mut d, id)
+    d.close()
+    match done {
+        .Ok(_) => {}
+        .Err(e) => fail e
+    }
+}
+
+fn activate_on(mut d: Display, window: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let helper = helper_window(mut d)?
+    let time = server_time(mut d, helper)?
+    let active = atom(mut d, "_NET_ACTIVE_WINDOW")?
+    let data: Vec<u8> = []
+    put32(mut data, 2)
+    put32(mut data, time.to_u64())
+    put32(mut data, 0)
+    send_event(mut d, d.screen.root, ROOT_REDIRECT_MASK, client_message(window, active, 32, data.view_of()))?
+    sync(mut d)?
+}
+
+pub fn activate(window: u64) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let target = window_number(window)?
+    let d = open()?
+    let done = try activate_on(mut d, target)
+    d.close()
+    match done {
+        .Ok(_) => {}
+        .Err(e) => fail e
+    }
+}
+
+fn describe(mut d: Display, window: u32, listed: bool, pid_atom: u32, name_atom: u32, utf8_atom: u32) -> Option<X11Window> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let class = property(mut d, window, WM_CLASS_ATOM)?
+    let .Some(found) = move class else { return .None }
+    let parts: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..found.data.len() {
+        if found.data[i] == 0 {
+            parts.push(std.text.from_utf8_lossy(found.data.view_of()[from..i]))
+            from = i + 1
+        }
+    }
+    if parts.len() < 2 { return .None }
+    let pid: u32 = 0
+    let owner = property(mut d, window, pid_atom)?
+    if owner is .Some(value) { pid = get32(value.data.view_of(), 0) }
+    let title = ""
+    let named = property(mut d, window, name_atom)?
+    if named is .Some(value) {
+        if value.kind == utf8_atom { title = std.text.from_utf8_lossy(value.data.view_of()) }
+    }
+    if title.len == 0 {
+        let plain = property(mut d, window, WM_NAME_ATOM)?
+        if plain is .Some(value) { title = std.text.from_utf8_lossy(value.data.view_of()) }
+    }
+    .Some(X11Window { id: window.to_u64(), pid, class: parts[1].clone(), title, listed })
+}
+
+fn children(mut d: Display) -> Vec<u32> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let body: Vec<u8> = []
+    put32(mut body, d.screen.root.to_u64())
+    send(mut d, request(15, 0, body))?
+    let reply = answer(mut d)?
+    let count = get16(reply.view_of(), 16).to_u64()
+    if PACKET_BYTES + count * 4 > reply.len() { fail broken("a short window list") }
+    words(reply.view_of()[PACKET_BYTES..PACKET_BYTES + count * 4])
+}
+
+fn windows_on(mut d: Display) -> Vec<X11Window> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let list_atom = atom(mut d, "_NET_CLIENT_LIST")?
+    let pid_atom = atom(mut d, "_NET_WM_PID")?
+    let name_atom = atom(mut d, "_NET_WM_NAME")?
+    let utf8_atom = atom(mut d, "UTF8_STRING")?
+    let out: Vec<X11Window> = []
+    let listed: Vec<u32> = []
+    let found_list = property(mut d, d.screen.root, list_atom)?
+    if found_list is .Some(found) { listed = words(found.data.view_of()) }
+    for window in listed {
+        if out.len() >= WINDOWS_MAX { break }
+        let one = try describe(mut d, window, true, pid_atom, name_atom, utf8_atom)
+        if move one is .Ok(.Some(entry)) { out.push(entry) }
+    }
+    let rest = children(mut d)?
+    for window in rest {
+        if out.len() >= WINDOWS_MAX { break }
+        if listed.contains(window) { continue }
+        let one = try describe(mut d, window, false, pid_atom, name_atom, utf8_atom)
+        if move one is .Ok(.Some(entry)) { out.push(entry) }
+    }
+    out
+}
+
+pub fn windows() -> Vec<X11Window> needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let d = open()?
+    let found = try windows_on(mut d)
+    d.close()
+    match move found {
+        .Ok(list) => list.clone()
+        .Err(e) => fail e
+    }
+}

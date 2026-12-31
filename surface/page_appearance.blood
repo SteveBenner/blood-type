@@ -1,0 +1,626 @@
+namespace blood_type
+
+pub const APPEARANCE_PINNED: f32 = 304.0
+
+priv const APPEARANCE_OPENINGS: [str; 8] = ["None", "Fade", "Rise", "Focus", "Unfold", "Settle", "Sweep", "Spring"]
+priv const APPEARANCE_ROLE_NAMES: [str; 9] = ["Panel", "Text", "Raised", "Quiet text", "Border", "Accent", "Selected row", "Match mark", "Second color"]
+priv const APPEARANCE_ROLE_HELP: [str; 9] = [
+    "The field and the results.",
+    "What you type, and the names.",
+    "The preview and the key caps.",
+    "Paths, facts, and hints.",
+    "The edge and the lines.",
+    "The filled key cap.",
+    "The highlight.",
+    "The caret and the line under matched letters.",
+    "",
+]
+pub const APPEARANCE_PRESETS_MAX: u64 = 24
+
+@derive(Copy)
+pub struct AppearanceLayout {
+    opening: f32
+    colors: f32
+    gradient: f32
+    presets: f32
+    tiles_end: f32
+    save: f32
+    tail: f32
+    height: f32
+}
+
+@derive(std.Eq, Copy)
+pub enum ContrastRemedy { Nothing, Shade, SecondColor, Opacity { percent: u64 } }
+
+pub struct AppearanceContrast {
+    text: str
+    button: str
+    weak: bool
+    remedy: ContrastRemedy
+}
+
+pub fn appearance_used_dark(s: State) -> bool {
+    match s.shared.settings.look.theme {
+        .Dark => true,
+        .Light => false,
+        .Auto => s.shared.system_dark ?? true,
+    }
+}
+
+pub fn appearance_dark(s: State) -> bool { s.settings.edit_dark ?? appearance_used_dark(s) }
+
+pub fn appearance_look(s: State, dark: bool) -> Look {
+    let look = s.shared.settings.look.clone()
+    look.theme = if dark { ThemeChoice.Dark } else { ThemeChoice.Light }
+    look
+}
+
+pub fn appearance_roles(s: State) -> Roles { roles(appearance_look(s, appearance_dark(s)), s.shared.system_dark) }
+
+pub fn appearance_paint(s: State) -> Paint {
+    if appearance_dark(s) { s.shared.settings.look.dark.clone() } else { s.shared.settings.look.light.clone() }
+}
+
+pub fn appearance_chosen(paint: Paint, role: u64) -> Option<str> {
+    match role {
+        0 => paint.background.clone(),
+        1 => paint.text.clone(),
+        2 => paint.raised.clone(),
+        3 => paint.text_quiet.clone(),
+        4 => paint.border.clone(),
+        5 => paint.accent.clone(),
+        6 => paint.selected.clone(),
+        7 => paint.match_mark.clone(),
+        _ => paint.background_to.clone(),
+    }
+}
+
+pub fn appearance_role_key(role: u64) -> str {
+    match role {
+        0 => "background",
+        1 => "text",
+        2 => "raised",
+        3 => "text_quiet",
+        4 => "border",
+        5 => "accent",
+        6 => "selected",
+        7 => "match_mark",
+        _ => "background_to",
+    }
+}
+
+pub fn appearance_role_name(role: u64) -> str { APPEARANCE_ROLE_NAMES[std.num.min(role, 8)].clone() }
+
+pub fn appearance_key_name(key: str) -> str {
+    for role in 0..9u64 {
+        if appearance_role_key(role) == key { return appearance_role_name(role) }
+    }
+    key.clone()
+}
+
+pub fn appearance_set(mut look: Look, dark: bool, role: u64, move value: Option<str>) {
+    let paint = if dark { look.dark.clone() } else { look.light.clone() }
+    match role {
+        0 => paint.background = move value,
+        1 => paint.text = move value,
+        2 => paint.raised = move value,
+        3 => paint.text_quiet = move value,
+        4 => paint.border = move value,
+        5 => paint.accent = move value,
+        6 => paint.selected = move value,
+        7 => paint.match_mark = move value,
+        _ => paint.background_to = move value,
+    }
+    if dark { look.dark = paint } else { look.light = paint }
+}
+
+pub fn appearance_role_color(r: Roles, role: u64) -> Rgba {
+    match role {
+        0 => r.background,
+        1 => r.text,
+        2 => r.raised,
+        3 => r.text_quiet,
+        4 => r.border,
+        5 => r.accent,
+        6 => r.selected,
+        7 => r.match_mark,
+        _ => r.background_to,
+    }
+}
+
+pub fn appearance_rgba(s: State, role: u64) -> Rgba {
+    let paint = appearance_paint(s)
+    if appearance_chosen(paint, role) is .Some(text) {
+        if parse_hex(text) is .Some(color) { return color }
+    }
+    appearance_role_color(appearance_roles(s), role)
+}
+
+pub fn appearance_tenths(value: f64, floor: bool) -> str {
+    let scaled = if floor { std.f64.floor(value * 10.0).to_u64() } else { std.f64.round(value * 10.0).to_u64() }
+    "${scaled / 10}.${scaled % 10}"
+}
+
+pub fn appearance_contrast(s: State) -> AppearanceContrast {
+    let r = appearance_roles(s)
+    let paint = appearance_paint(s)
+    let pairs = weak_pairs(r)
+    if pairs.is_empty() {
+        if paint.background is .Some(_) {
+            return AppearanceContrast { text: "The other colors followed your panel color, so text stays readable.", button: "", weak: false, remedy: .Nothing }
+        }
+        let lowest = std.f64.min(lowest_ratio(r, "text") ?? 21.0, lowest_ratio(r, "text_quiet") ?? 21.0)
+        return AppearanceContrast { text: "All text is easy to read. The lowest contrast is ${appearance_tenths(lowest, false)} to 1.", button: "", weak: false, remedy: .Nothing }
+    }
+    let worst: u64 = 0
+    let thin = r.opacity < 1.0
+    let needed: f64 = 0.0
+    let stuck = false
+    for i in 0..pairs.len() {
+        if pairs[i].ratio < pairs[worst].ratio { worst = i }
+        match pairs[i].opacity {
+            .Some(opacity) => needed = std.f64.max(needed, opacity),
+            .None => thin = false,
+        }
+        if !pairs[i].readable && pairs[i].role.starts_with("text") { stuck = true }
+    }
+    let name = appearance_key_name(pairs[worst].role)
+    let ratio = appearance_tenths(pairs[worst].ratio, true)
+    if thin {
+        let percent = std.f64.round(needed * 100.0).to_u64()
+        return AppearanceContrast { text: "The desktop shows through and makes $name hard to read.", button: "Use $percent% opacity", weak: true, remedy: .Opacity { percent } }
+    }
+    if paint.gradient && stuck {
+        return AppearanceContrast { text: "No text color is readable on both ends of this gradient.", button: "Fix the second color", weak: true, remedy: .SecondColor }
+    }
+    if pairs.len() == 1 {
+        return AppearanceContrast { text: "$name is hard to read at $ratio to 1. Good text has 4.5 or more.", button: "Use a readable shade", weak: true, remedy: .Shade }
+    }
+    AppearanceContrast { text: "${pairs.len()} colors are hard to read. The lowest is $name at $ratio to 1.", button: "Fix all", weak: true, remedy: .Shade }
+}
+
+pub fn appearance_layout(s: State) -> AppearanceLayout {
+    let opening: f32 = 244.0
+    let colors: f32 = opening + (if s.shared.reduced { 176.0 } else { 156.0 })
+    let gradient = colors + 232.0
+    let presets = gradient + (if appearance_paint(s).gradient { 184.0 } else { 104.0 })
+    let count = s.shared.settings.look.presets.len()
+    let rows = (count + 5) / 4
+    let tiles_end = presets + 52.0 + rows.to_f32() * 72.0 - 8.0
+    let save = tiles_end + (if count == 0 { 36.0 } else { 12.0 })
+    let tail = save + (if count >= APPEARANCE_PRESETS_MAX { 56.0 } else { 28.0 })
+    AppearanceLayout { opening, colors, gradient, presets, tiles_end, save, tail, height: tail + 76.0 }
+}
+
+pub fn appearance_color_cell(layout: AppearanceLayout, role: u64) -> (f32, f32) {
+    ((role % 2).to_f32() * 344.0, layout.colors + 52.0 + (role / 2).to_f32() * 36.0)
+}
+
+pub fn appearance_tile_at(layout: AppearanceLayout, ix: u64) -> (f32, f32) {
+    ((ix % 4).to_f32() * 170.0, layout.presets + 52.0 + (ix / 4).to_f32() * 72.0)
+}
+
+pub fn appearance_stops(s: State) -> Vec<Act> {
+    let out: Vec<Act> = [.OpenPanel]
+    if appearance_contrast(s).weak { out.push(.ContrastFix) }
+    out.push(Act.Segment { which: .Theme, ix: 0 })
+    out.push(Act.Slide { which: .Size })
+    out.push(Act.Slide { which: .Opacity })
+    out.push(Act.Slide { which: .Radius })
+    for ix in 0..8u64 { out.push(Act.Tile { ix }) }
+    out.push(Act.Segment { which: .EditTheme, ix: 0 })
+    let paint = appearance_paint(s)
+    for role in 0..8u64 {
+        out.push(Act.ColorButton { role })
+        if appearance_chosen(paint, role) is .Some(_) { out.push(Act.ColorReset { role }) }
+    }
+    out.push(.ResetColors)
+    out.push(.Gradient)
+    if paint.gradient {
+        out.push(Act.Well { second: false })
+        out.push(Act.Well { second: true })
+        out.push(Act.Segment { which: .Direction, ix: 0 })
+        out.push(.Swap)
+    }
+    let count = s.shared.settings.look.presets.len()
+    for ix in 0..count + 2 {
+        if s.settings.confirm == .Some(Act.PresetDelete { ix }) {
+            out.push(.ConfirmYes)
+            out.push(.ConfirmNo)
+        } else {
+            out.push(Act.Preset { ix })
+        }
+    }
+    out.push(.PresetName)
+    if s.settings.confirm == .Some(.PresetSave) {
+        out.push(.ConfirmYes)
+        out.push(.ConfirmNo)
+    } else {
+        out.push(.PresetSave)
+    }
+    out.push(.Undo)
+    if s.settings.confirm == .Some(.ResetAll) {
+        out.push(.ConfirmYes)
+        out.push(.ConfirmNo)
+    } else {
+        out.push(.ResetAll)
+    }
+    out
+}
+
+pub fn appearance_span(s: State, act: Act) -> Option<(f32, f32)> {
+    let layout = appearance_layout(s)
+    match act {
+        .Segment { which, .. } => match which {
+            .Theme => .Some((0.0, 104.0)),
+            .EditTheme => .Some((layout.colors + 16.0, layout.colors + 48.0)),
+            .Direction => .Some((layout.gradient + 152.0, layout.gradient + 188.0)),
+        },
+        .Slide { which } => match which {
+            .Size => .Some((104.0, 156.0)),
+            .Opacity => .Some((156.0, 208.0)),
+            .Radius => .Some((208.0, 244.0)),
+        },
+        .Tile { ix } => {
+            let y = layout.opening + 52.0 + (ix / 4).to_f32() * 44.0
+            .Some((y, y + 36.0))
+        },
+        .ColorButton { role } | .ColorReset { role } => {
+            let (_, y) = appearance_color_cell(layout, role)
+            .Some((y, y + 36.0))
+        },
+        .ResetColors => .Some((layout.colors + 204.0, layout.colors + 232.0)),
+        .Gradient => .Some((layout.gradient + 52.0, layout.gradient + 104.0)),
+        .Well { .. } | .Swap => .Some((layout.gradient + 112.0, layout.gradient + 188.0)),
+        .Preset { ix } => {
+            let (_, y) = appearance_tile_at(layout, ix)
+            .Some((y, y + 64.0))
+        },
+        .PresetName | .PresetSave => .Some((layout.save, layout.save + 28.0)),
+        .Undo | .ResetAll => .Some((layout.tail + 24.0, layout.tail + 52.0)),
+        .ConfirmYes | .ConfirmNo => match s.settings.confirm {
+            .Some(.PresetSave) => .Some((layout.save, layout.save + 28.0)),
+            .Some(.ResetAll) => .Some((layout.tail + 24.0, layout.tail + 52.0)),
+            .Some(.PresetDelete { ix }) => {
+                let (_, y) = appearance_tile_at(layout, ix)
+                .Some((y, y + 64.0))
+            },
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+priv fn appearance_theme_words(s: State) -> str {
+    match s.shared.settings.look.theme {
+        .Auto => match s.shared.system_dark {
+            .Some(true) => "Auto follows the system. It is dark now.",
+            .Some(false) => "Auto follows the system. It is light now.",
+            .None => "The system gives no preference, so Auto is dark.",
+        },
+        .Dark | .Light => "BloodType keeps this theme.",
+    }
+}
+
+pub fn draw_appearance_pinned(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    settings_text(k, mut v, "Appearance", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    let _ = settings_quiet_right(s, k, mut v, .OpenPanel, "Open panel", 672.0, 24.0, .Quiet, false, k.canvas, "")
+    let dark_desk = ui.Color.from_rgb(0x2b2f36, 1.0)
+    let light_desk = ui.Color.from_rgb(0xd9dde3, 1.0)
+    settings_fill(k, mut v, 0.0, 64.0, 336.0, 196.0, dark_desk, 6.0)
+    settings_fill(k, mut v, 328.0, 64.0, 8.0, 196.0, dark_desk, 0.0)
+    settings_fill(k, mut v, 336.0, 64.0, 336.0, 196.0, light_desk, 6.0)
+    settings_fill(k, mut v, 336.0, 64.0, 8.0, 196.0, light_desk, 0.0)
+    let sample = kit_from(appearance_roles(s), s.shared.settings_scale(), s.shared.platform)
+    k.cut(mut v, "sample ground", settings_rect(k, 0.0, 64.0, 672.0, 196.0), 0.0, 0.0, k.u(672.0)) { mut v =>
+        settings_place(k, mut v, "sample box", 16.0, 16.0, 640.0, 164.0, ui.Style {}) { mut v =>
+            draw_sample(s.shared, sample, mut v)
+        }
+    }
+    let note = appearance_contrast(s)
+    let right: f32 = if note.button.is_empty() { 660.0 } else { 668.0 - settings_button_width(k, mut v, note.button, .Quiet) - 8.0 }
+    settings_strip(k, mut v, 268.0, note.text, right - 36.0)
+    let glyph = if note.weak { Glyph.Warn } else { Glyph.Check }
+    let ink = if note.weak { k.warn } else { k.ok }
+    settings_icon(k, mut v, "contrast glyph", glyph, 12.0, 278.0, 16.0, ink)
+    if !note.button.is_empty() {
+        let _ = settings_quiet_right(s, k, mut v, .ContrastFix, note.button, 668.0, 272.0, .Quiet, false, k.control, "")
+    }
+}
+
+priv fn appearance_panel_group(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    let look = s.shared.settings.look.clone()
+    let y = settings_group(k, mut v, 0.0, "Panel")
+    let chosen: u64 = match look.theme {
+        .Auto => 0,
+        .Dark => 1,
+        .Light => 2,
+    }
+    let next = settings_row(k, mut v, y, "Theme", appearance_theme_words(s), 400.0)
+    settings_segments(s, k, mut v, .Theme, ["Auto", "Dark", "Light"], chosen, 672.0 - 244.0, y + 12.0, 80.0, k.canvas)
+    let fit = s.shared.settings_fit
+    let size_words = if fit < 1.0 {
+        settings_fill_in("This display has room for {percent}%.", "{percent}", "${std.f64.round(look.scale * fit * 100.0).to_u64()}")
+    } else {
+        "Everything in BloodType grows or shrinks together."
+    }
+    let y2 = next
+    let next2 = settings_row(k, mut v, y2, "Interface size", size_words, 340.0)
+    let scale = s.settings.size_drag ?? look.scale
+    let percent = std.f64.round(scale * 100.0).to_u64()
+    settings_slider(s, k, mut v, .Size, theme_scale_share(scale).to_f32(), "$percent%", 672.0, y2 + 12.0)
+    let next3 = settings_row(k, mut v, next2, "Opacity", "How solid the panel is. Text always stays solid.", 340.0)
+    let solid = std.f64.round(look.opacity * 100.0).to_u64()
+    settings_slider(s, k, mut v, .Opacity, theme_opacity_share(look.opacity).to_f32(), "$solid%", 672.0, next2 + 12.0)
+    let _ = settings_row(k, mut v, next3, "Corner radius", "", 340.0)
+    let radius = std.f64.round(look.radius).to_u64()
+    settings_slider(s, k, mut v, .Radius, theme_radius_share(look.radius).to_f32(), "$radius", 672.0, next3 + 4.0)
+}
+
+priv fn appearance_opening_words(ix: u64) -> str {
+    match ix {
+        0 => "Opens at once.",
+        1 => "Fades in.",
+        2 => "Moves up a little and fades in.",
+        3 => "Shrinks into place, like a lens that finds its focus.",
+        4 => "The field appears, and the results roll down.",
+        5 => "Comes down from above and comes to rest.",
+        6 => "The field opens from the middle to both sides.",
+        _ => "Grows a little too far and springs back.",
+    }
+}
+
+pub fn appearance_opening_of(ix: u64) -> Opening {
+    match ix {
+        0 => .None,
+        1 => .Fade,
+        2 => .Rise,
+        3 => .Focus,
+        4 => .Unfold,
+        5 => .Settle,
+        6 => .Sweep,
+        _ => .Spring,
+    }
+}
+
+priv fn appearance_opening_group(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, top: f32) {
+    let y = settings_group(k, mut v, top, "Opening")
+    let current = s.shared.settings.look.opening
+    let chosen: u64 = 0
+    for ix in 0..8u64 {
+        let on = appearance_opening_of(ix) == current
+        if on { chosen = ix }
+        settings_tile(s, k, mut v, Act.Tile { ix }, APPEARANCE_OPENINGS[ix], on, (ix % 4).to_f32() * 170.0, y + (ix / 4).to_f32() * 44.0, 162.0)
+    }
+    settings_text(k, mut v, appearance_opening_words(chosen), .Meta, k.text_quiet, 0.0, y + 88.0, 672.0, .Left)
+    if s.shared.reduced { settings_text(k, mut v, "Your system asks for less motion, so BloodType only fades.", .Meta, k.text_quiet, 0.0, y + 108.0, 672.0, .Left) }
+}
+
+priv fn appearance_color_cell_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, r: Roles, paint: Paint, role: u64, x: f32, y: f32) {
+    let act = Act.ColorButton { role }
+    settings_text(k, mut v, appearance_role_name(role), .Body, k.text, x, y + 8.0, 100.0, .Left)
+    let color = appearance_rgba(s, role)
+    let open = match s.settings.popover {
+        .Some(p) => p.role == role,
+        .None => false,
+    }
+    settings_ring(s, k, mut v, act, x + 104.0, y + 4.0, 128.0, 28.0, 6.0)
+    settings_place(k, mut v, "$act", x + 104.0, y + 4.0, 128.0, 28.0, ui.Style {}) { mut v =>
+        let hovered = settings_hit(mut v, act)
+        let fill = if hovered { settings_hovered_ground(k, k.control) } else { k.control }
+        let edge = if open { k.focus } else { k.control_edge }
+        settings_box(k, mut v, 0.0, 0.0, 128.0, 28.0, fill, edge, 1.0, 6.0)
+        settings_box(k, mut v, 4.0, 4.0, 28.0, 20.0, popover_over_panel(s, color, color.a), k.control_edge, 1.0, 4.0)
+        settings_text(k, mut v, hex(color), .Code, k.text, 40.0, 4.0, 84.0, .Left)
+        settings_tooltip(k, mut v, APPEARANCE_ROLE_HELP[role], 128.0, 28.0, act)
+    }
+    let ratio: Option<(f64, f64)> = match role {
+        1 | 3 => match lowest_ratio(r, appearance_role_key(role)) {
+            .Some(value) => .Some((value, 4.5)),
+            .None => .None,
+        },
+        5 | 7 => match lowest_ratio(r, appearance_role_key(role)) {
+            .Some(value) => .Some((value, 3.0)),
+            .None => .None,
+        },
+        _ => .None,
+    }
+    if ratio is .Some(found) {
+        let low = found.0 < found.1
+        let ink = if low { k.warn } else { k.text_quiet }
+        settings_text(k, mut v, "${appearance_tenths(found.0, low)} to 1", .Meta, ink, x + 236.0, y + 10.0, 60.0, .Right)
+    }
+    if appearance_chosen(paint, role) is .Some(_) {
+        let reset = Act.ColorReset { role }
+        settings_ring(s, k, mut v, reset, x + 304.0, y + 6.0, 24.0, 24.0, 6.0)
+        settings_place(k, mut v, "$reset", x + 304.0, y + 6.0, 24.0, 24.0, ui.Style {}) { mut v =>
+            let hovered = settings_hit(mut v, reset)
+            if hovered { settings_fill(k, mut v, 0.0, 0.0, 24.0, 24.0, settings_hovered_ground(k, k.canvas), 6.0) }
+            settings_icon(k, mut v, "glyph", .Reset, 4.0, 4.0, 16.0, k.text_quiet)
+            settings_tooltip(k, mut v, "Reset to the theme", 24.0, 24.0, reset)
+        }
+    }
+}
+
+priv fn appearance_colors_group(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, layout: AppearanceLayout) {
+    let y = settings_group(k, mut v, layout.colors, "Colors")
+    let edited: u64 = if appearance_dark(s) { 0 } else { 1 }
+    settings_segments(s, k, mut v, .EditTheme, ["Dark", "Light"], edited, 672.0 - 164.0, layout.colors + 20.0, 80.0, k.canvas)
+    let r = appearance_roles(s)
+    let paint = appearance_paint(s)
+    for role in 0..8u64 {
+        let (x, top) = appearance_color_cell(layout, role)
+        appearance_color_cell_draw(s, k, mut v, r, paint, role, x, top)
+    }
+    let w = settings_button_width(k, mut v, "Reset colors", .Quiet)
+    settings_button(s, k, mut v, .ResetColors, "Reset colors", 0.0, y + 152.0, w, .Quiet, false, k.canvas, "")
+}
+
+priv fn appearance_well(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, second: bool, x: f32, y: f32, color: ui.Color) {
+    let act = Act.Well { second }
+    settings_ring(s, k, mut v, act, x, y, 36.0, 36.0, 6.0)
+    settings_place(k, mut v, "$act", x, y, 36.0, 36.0, ui.Style {}) { mut v =>
+        let _ = settings_hit(mut v, act)
+        settings_box(k, mut v, 0.0, 0.0, 36.0, 36.0, color, k.control_edge, 1.0, 6.0)
+        settings_tooltip(k, mut v, if second { "Second color" } else { "First color" }, 36.0, 36.0, act)
+    }
+}
+
+priv fn appearance_gradient_group(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, layout: AppearanceLayout) {
+    let y = settings_group(k, mut v, layout.gradient, "Gradient")
+    let paint = appearance_paint(s)
+    let _ = settings_row(k, mut v, y, "Use a gradient", "Two colors, from one edge of the panel to the other.", 500.0)
+    settings_switch(s, k, mut v, .Gradient, paint.gradient, 636.0, y + 16.0, false, k.canvas)
+    if !paint.gradient { return }
+    let first = kit_color(appearance_rgba(s, 0))
+    let last = kit_color(appearance_rgba(s, 8))
+    let bar_y = layout.gradient + 112.0
+    appearance_well(s, k, mut v, false, 0.0, bar_y, first)
+    appearance_well(s, k, mut v, true, 636.0, bar_y, last)
+    let shape = ui.Style { radius: k.u(6.0), gradient: .Some(ui.Gradient { from: first, to: last, vertical: false }), bg: .Some(first), border_w: k.u(1.0), border: .Some(k.control_edge) }
+    settings_place(k, mut v, "gradient bar", 44.0, bar_y, 584.0, 36.0, shape) { mut v =>
+        settings_fill(k, mut v, 0.0, 0.0, 0.0, 0.0, ui.Color.clear(), 0.0)
+    }
+    let direction: u64 = if paint.gradient_vertical { 0 } else { 1 }
+    settings_segments(s, k, mut v, .Direction, ["Top to bottom", "Left to right"], direction, 0.0, bar_y + 44.0, 112.0, k.canvas)
+    let w = std.f32.ceil(settings_width(k, mut v, "Swap colors", .Name)) + 46.0
+    settings_ring(s, k, mut v, .Swap, 236.0, bar_y + 44.0, w, 28.0, 6.0)
+    settings_place(k, mut v, "swap", 236.0, bar_y + 44.0, w, 28.0, ui.Style {}) { mut v =>
+        let hovered = settings_hit(mut v, .Swap)
+        let fill = if hovered { settings_hovered_ground(k, k.canvas) } else { k.control }
+        settings_box(k, mut v, 0.0, 0.0, w, 28.0, fill, settings_quiet_edge(k, k.canvas), 1.0, 6.0)
+        settings_icon(k, mut v, "glyph", .Swap, 12.0, 7.0, 14.0, k.text)
+        settings_text(k, mut v, "Swap colors", .Name, k.text, 32.0, 4.0, w - 40.0, .Left)
+    }
+}
+
+priv fn appearance_preset_roles(s: State, ix: u64) -> Roles {
+    if ix < 2 {
+        let theme = if ix == 0 { ThemeChoice.Dark } else { ThemeChoice.Light }
+        return roles(Look { theme }, s.shared.system_dark)
+    }
+    let preset = s.shared.settings.look.presets[ix - 2].clone()
+    let dark = match preset.base {
+        .Dark => true,
+        .Light => false,
+        .Auto => s.shared.system_dark ?? true,
+    }
+    let look = Look { theme: preset.base, opacity: preset.opacity, radius: preset.radius }
+    if dark { look.dark = preset.paint.clone() } else { look.light = preset.paint.clone() }
+    roles(look, s.shared.system_dark)
+}
+
+pub fn appearance_preset_name(s: State, ix: u64) -> str {
+    match ix {
+        0 => "Savant Dark",
+        1 => "Savant Light",
+        _ => match s.shared.settings.look.presets.get_view(ix - 2) {
+            .Some(preset) => preset.name.clone(),
+            .None => "",
+        },
+    }
+}
+
+priv fn appearance_tile(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, ix: u64, x: f32, y: f32) {
+    let act = Act.Preset { ix }
+    let r = appearance_preset_roles(s, ix)
+    let name = appearance_preset_name(s, ix)
+    let renaming = s.settings.rename == .Some(ix)
+    let deleting = s.settings.confirm == .Some(Act.PresetDelete { ix })
+    let focused = settings_ringed(s, act)
+    settings_ring(s, k, mut v, act, x, y, 162.0, 64.0, 6.0)
+    settings_place(k, mut v, "preset $ix", x, y, 162.0, 64.0, ui.Style {}) { mut v =>
+        v.on_click(settings_press(act))
+        let over = v.hover_within(v.scope_id())
+        let fill = if over { settings_hovered_ground(k, k.control) } else { k.control }
+        settings_fill(k, mut v, 0.0, 0.0, 162.0, 64.0, fill, 6.0)
+        let base = kit_color(r.background)
+        let shape = if r.gradient {
+            ui.Style { radius: k.u(4.0), bg: .Some(base), gradient: .Some(ui.Gradient { from: base, to: kit_color(r.background_to), vertical: r.gradient_vertical }), border_w: k.u(1.0), border: .Some(kit_color(r.edge)) }
+        } else {
+            ui.Style { radius: k.u(4.0), bg: .Some(base), border_w: k.u(1.0), border: .Some(kit_color(r.edge)) }
+        }
+        if !deleting {
+            settings_place(k, mut v, "bar", 8.0, 8.0, 146.0, 24.0, shape) { mut v =>
+                settings_fill(k, mut v, 10.0, 11.0, 16.0, 1.5, kit_color(r.match_mark), 0.75)
+            }
+        }
+        if renaming {
+            settings_input(s, k, mut v, Act.PresetRename { ix }, s.settings.rename_field, "Preset name", 4.0, 34.0, 154.0, .Meta, false, "rename")
+        } else if deleting {
+            settings_text(k, mut v, name, .MetaStrong, k.text, 8.0, 8.0, 146.0, .Left)
+            let left = settings_quiet_right(s, k, mut v, .ConfirmNo, "Keep", 154.0, 32.0, .Quiet, false, k.control, "")
+            let _ = settings_quiet_right(s, k, mut v, .ConfirmYes, "Delete", left - 8.0, 32.0, .Danger, false, k.control, "")
+        } else {
+            settings_text(k, mut v, name, .MetaStrong, k.text, 8.0, 40.0, 146.0, .Left)
+        }
+        if ix >= 2 && !renaming && !deleting {
+            settings_sense(k, mut v, 162.0, 64.0)
+            v.on_click(settings_press(act))
+            v.on_input_masked(ui.InputMask.of(ui.InputMask.Flag.Down)) { move event =>
+                match event.kind {
+                    .Down { clicks, .. } => if clicks >= 2 { .Send(settings_press(Act.PresetRename { ix })) } else { .Pass },
+                    _ => .Pass,
+                }
+            }
+        }
+        if ix >= 2 && !deleting && (over || focused) {
+            let remove = Act.PresetDelete { ix }
+            settings_place(k, mut v, "delete", 136.0, 2.0, 24.0, 24.0, ui.Style {}) { mut v =>
+                let _ = settings_hit(mut v, remove)
+                settings_fill(k, mut v, 0.0, 0.0, 24.0, 24.0, k.control, 6.0)
+                settings_icon(k, mut v, "glyph", .Close, 4.0, 4.0, 16.0, k.text)
+                settings_tooltip(k, mut v, "Remove", 24.0, 24.0, remove)
+            }
+        }
+    }
+}
+
+priv fn appearance_presets_group(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, layout: AppearanceLayout) {
+    let _ = settings_group(k, mut v, layout.presets, "Presets")
+    let count = s.shared.settings.look.presets.len()
+    for ix in 0..count + 2 {
+        let (x, y) = appearance_tile_at(layout, ix)
+        appearance_tile(s, k, mut v, ix, x, y)
+    }
+    if count == 0 { settings_text(k, mut v, "Save your look to use it again.", .Meta, k.text_quiet, 0.0, layout.tiles_end + 8.0, 672.0, .Left) }
+    let y = layout.save
+    settings_input(s, k, mut v, .PresetName, s.settings.preset_name, "Preset name", 0.0, y, 240.0, .Body, false, "preset name")
+    if s.settings.confirm == .Some(.PresetSave) {
+        let no = settings_button_width(k, mut v, "Keep", .Quiet)
+        let yes = settings_button_width(k, mut v, "Replace", .Danger)
+        settings_button(s, k, mut v, .ConfirmYes, "Replace", 248.0, y, yes, .Danger, false, k.canvas, "")
+        settings_button(s, k, mut v, .ConfirmNo, "Keep", 256.0 + yes, y, no, .Quiet, false, k.canvas, "")
+        settings_text(k, mut v, "There is a preset with this name.", .Meta, k.text_quiet, 268.0 + yes + no, y + 6.0, 200.0, .Left)
+    } else {
+        let w = settings_button_width(k, mut v, "Save as preset", .Quiet)
+        let empty = s.settings.preset_name.value.trim().is_empty()
+        settings_button(s, k, mut v, .PresetSave, "Save as preset", 248.0, y, w, .Quiet, empty, k.canvas, "")
+    }
+    if count >= APPEARANCE_PRESETS_MAX { settings_text(k, mut v, "24 presets are saved. Delete one to add another.", .Meta, k.text_quiet, 0.0, y + 36.0, 672.0, .Left) }
+}
+
+priv fn appearance_tail(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, layout: AppearanceLayout) {
+    let y = layout.tail + 24.0
+    let w = settings_button_width(k, mut v, "Undo", .Quiet)
+    settings_button(s, k, mut v, .Undo, "Undo", 0.0, y, w, .Quiet, s.settings.history.is_empty(), k.canvas, "")
+    if s.settings.confirm == .Some(.ResetAll) {
+        let yes = settings_button_width(k, mut v, "Reset", .Danger)
+        let no = settings_button_width(k, mut v, "Keep", .Quiet)
+        settings_button(s, k, mut v, .ConfirmYes, "Reset", w + 8.0, y, yes, .Danger, false, k.canvas, "")
+        settings_button(s, k, mut v, .ConfirmNo, "Keep", w + 16.0 + yes, y, no, .Quiet, false, k.canvas, "")
+    } else {
+        let reset = settings_button_width(k, mut v, "Reset appearance", .Danger)
+        settings_button(s, k, mut v, .ResetAll, "Reset appearance", w + 8.0, y, reset, .Danger, false, k.canvas, "")
+    }
+}
+
+pub fn draw_appearance(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    let layout = appearance_layout(s)
+    appearance_panel_group(s, k, mut v)
+    appearance_opening_group(s, k, mut v, layout.opening)
+    appearance_colors_group(s, k, mut v, layout)
+    appearance_gradient_group(s, k, mut v, layout)
+    appearance_presets_group(s, k, mut v, layout)
+    appearance_tail(s, k, mut v, layout)
+}

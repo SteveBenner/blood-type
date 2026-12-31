@@ -1,0 +1,86 @@
+namespace blood_type
+
+@derive(std.Json)
+pub struct StatusDrive {
+    path: str
+    kind: str
+    state: str
+    names: u64
+    searched: bool
+}
+
+@derive(std.Json)
+pub struct Status {
+    version: str
+    shortcut: str
+    shortcut_state: str
+    shortcut_also_used_by: Option<str>
+    index_state: str
+    index_files: u64
+    index_note: str
+    names_loaded: u64
+    names_left_out: u64
+    drives: Vec<StatusDrive>
+    choices: u64
+    clipboard: bool
+    panel_open: bool
+    update_state: str
+    update_offered: Option<str>
+}
+
+pub fn shortcut_text(want: Shortcut) -> str {
+    let out = ""
+    if want.ctrl { out.push("Ctrl+") }
+    if want.alt { out.push("Alt+") }
+    if want.shift { out.push("Shift+") }
+    if want.cmd { out.push("Super+") }
+    out.push(want.key)
+    out
+}
+
+pub fn status_word(shown: str) -> str { state_word(shown) }
+
+fn release_offered(s: State) -> Option<str> {
+    match s.release.offer {
+        .Some(offer) => .Some(offer.version.clone())
+        .None => .None
+    }
+}
+
+fn state_word(shown: str) -> str {
+    let cut = shown.rfind(".") ?? 0
+    let word = if cut == 0 { shown.clone() } else { shown[cut + 1..].clone() }
+    std.text.lower(word)
+}
+
+fn status_drive(rules: Rules, report: DriveReport) -> StatusDrive {
+    StatusDrive { path: report.drive.path.clone(), kind: state_word("${report.drive.kind}"), state: state_word("${report.state}"), names: report.names, searched: drive_is_on(rules, report.drive) }
+}
+
+pub fn status_text(s: State) -> str {
+    let state = "unknown"
+    let files: u64 = 0
+    let words = ""
+    if s.shared.index is .Some(report) {
+        state = state_word("${report.state}")
+        files = report.files
+        words = report.note.clone()
+    }
+    std.json.encode(Status {
+        version: VERSION
+        shortcut: shortcut_text(s.shared.settings.shortcut)
+        shortcut_state: state_word("${s.shared.shortcut}")
+        shortcut_also_used_by: s.shared.rival.clone()
+        index_state: state
+        index_files: files
+        index_note: words
+        names_loaded: s.shared.names
+        names_left_out: s.shared.names_refused
+        drives: [status_drive(s.shared.settings.rules, report) for report in s.shared.drives]
+        choices: s.shared.learned
+        clipboard: s.shared.clips
+        panel_open: s.panel.shown
+        update_state: state_word("${s.release.stage}")
+        update_offered: release_offered(s)
+    })
+}

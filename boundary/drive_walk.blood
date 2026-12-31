@@ -1,0 +1,171 @@
+namespace blood_type
+
+pub const LIST_COMMAND: str = "list-drive"
+pub const PROBE_COMMAND: str = "probe-drive"
+const PROBE_MS: u64 = 10_000
+const WALK_READERS: u64 = 4
+const WALK_PER_READER: u64 = 8
+const WALK_SEEN_MAX: u64 = 2_000_000
+const WALK_BUDGET_NS: u64 = 600_000_000_000
+const WALK_PARENT_MS: u64 = 660_000
+const WALK_REQUEST_BYTES: u64 = 1_048_576
+const WALK_REPLY_BYTES: u64 = 4_096
+
+@derive(std.Json)
+pub struct WalkRequest {
+    drive: Drive
+    home: str
+    rules: Rules
+    out: str
+}
+
+struct WalkEntry {
+    name: str
+    is_folder: bool
+    modified: i64
+    bytes: u64
+}
+
+struct WalkFolder {
+    path: str
+    opened: bool
+    missed: bool
+    seen: u64
+    entries: Vec<WalkEntry>
+}
+
+fn walk_folder(path: str, device: u64, filter: Filter) -> WalkFolder needs { std.sys.Fs } {
+    let found = WalkFolder { path: path.clone(), opened: false, missed: false, seen: 0, entries: [] }
+    let at = try std.sys.Fs.stat(path)
+    let same = match at {
+        .Ok(here) => here.kind is .Dir && here.dev == device
+        .Err(e) => {
+            found.missed = !(e.kind is .NotFound | .NotDir)
+            false
+        }
+    }
+    if !same { return found }
+    let listed: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try std.sys.Fs.list(path)
+    match listed {
+        .Ok(entries) => {
+            found.opened = true
+            for entry in entries {
+                found.seen += 1
+                if entry.kind is .Symlink || entry.name.contains("\n") { continue }
+                let full = "$path/${entry.name}"
+                if !(entry.kind is .Dir) && !filter.keeps_file(full) { continue }
+                if entry.kind is .Dir && !filter.keeps_folder(full) { continue }
+                let seen = try std.sys.Fs.lstat(full)
+                match seen {
+                    .Ok(stat) => {
+                        let is_folder = stat.kind is .Dir
+                        if !is_folder && !(stat.kind is .File) { continue }
+                        if is_folder && !(entry.kind is .Dir) && !filter.keeps_folder(full) { continue }
+                        found.entries.push(WalkEntry { name: entry.name.clone(), is_folder, modified: stat.modified.ns / 1_000_000_000, bytes: if is_folder { 0 } else { stat.len } })
+                    }
+                    .Err(e) => if !(e.kind is .NotFound) { found.missed = true }
+                }
+            }
+        }
+        .Err(e) => found.missed = !(e.kind is .NotFound | .NotDir)
+    }
+    found
+}
+
+fn walk_drive(want: WalkRequest) -> DriveHead needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    let root = want.drive.path.clone()
+    let top = std.sys.Fs.stat(root) catch { std.sys.IoError { kind, .. } => fail drives_trouble("the drive", kind) }
+    if !(top.kind is .Dir) { fail .Broken { why: "the drive is not a folder" } }
+    let filter = Filter.compile(want.rules, want.home, [want.drive.clone()])
+    let deadline = std.sys.Clock.now() + WALK_BUDGET_NS
+    let listed_at = std.sys.Clock.wall().ns / 1_000_000_000
+    let body = std.bytes.Bytes.new()
+    let waiting: Vec<str> = [root.clone()]
+    let next: u64 = 0
+    let names: u64 = 0
+    let seen: u64 = 0
+    let cut = false
+    let missed = false
+    let opened = false
+    while next < waiting.len() && !cut {
+        let shares: Vec<Vec<str>> = []
+        for _ in 0..WALK_READERS {
+            let share: Vec<str> = []
+            while share.len() < WALK_PER_READER && next < waiting.len() {
+                share.push(waiting[next].clone())
+                next += 1
+            }
+            if share.len() > 0 { shares.push(share) }
+        }
+        let answers = std.tasks.par_map(shares, { share => [walk_folder(path, top.dev, filter) for path in share] })
+        for batch in answers {
+            for folder in batch {
+                if folder.missed { missed = true }
+                if !folder.opened { continue }
+                opened = true
+                seen += folder.seen
+                if folder.entries.is_empty() || cut { continue }
+                list_folder_line(mut body, if folder.path.len() == root.len() { "" } else { folder.path[root.len() + 1..].clone() })
+                for entry in folder.entries {
+                    if names >= DRIVE_NAMES_CAP || body.len() >= LISTS_MAX_BYTES {
+                        cut = true
+                        break
+                    }
+                    names += 1
+                    list_entry_line(mut body, entry.name, entry.is_folder, entry.modified, entry.bytes)
+                    if entry.is_folder { waiting.push("${folder.path}/${entry.name}") }
+                }
+            }
+        }
+        if seen >= WALK_SEEN_MAX || std.sys.Clock.now() >= deadline { cut = cut || next < waiting.len() }
+    }
+    if !opened { fail .Refused { why: "the drive cannot be read" } }
+    let head = head_for(root, rules_mark(want.rules), names, cut || missed, listed_at)
+    list_write(want.out, head, body.view_of())?
+    head
+}
+
+fn walk_request(path: str) -> WalkRequest needs { std.sys.Fs } fails { Trouble } {
+    let held = std.sys.Fs.read_regular_bounded(path, WALK_REQUEST_BYTES) catch { std.sys.IoError { kind, .. } => fail drives_trouble("the request", kind) }
+    std.json.decode_bytes<WalkRequest>(held.view_of()) catch { std.json.Bad { .. } => fail .Broken { why: "the request is damaged" } }
+}
+
+fn walk_from(path: str) -> DriveHead needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    let want = walk_request(path)?
+    walk_drive(want)?
+}
+
+pub fn walk_and_say(path: str) -> u8 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let done: Result<DriveHead, Trouble> = try walk_from(path)
+    match done {
+        .Ok(_) => 0
+        .Err(why) => {
+            std.sys.Stdio.eprintln("$why")
+            1
+        }
+    }
+}
+
+pub fn probe_and_say(path: str) -> u8 needs { std.sys.Fs } {
+    let seen = try std.sys.Fs.stat(path)
+    match seen {
+        .Ok(stat) => if stat.kind is .Dir { 0 } else { 1 }
+        .Err(_) => 1
+    }
+}
+
+pub fn list_drive(at: Places, program: str, drive: Drive, rules: Rules, stop: () -> bool) -> Option<DriveHead> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let probe = run([program.clone(), PROBE_COMMAND, drive.path.clone()], WALK_REPLY_BYTES, PROBE_MS, stop)?
+    if probe.stopped { return .None }
+    if !probe.ok() { fail .Broken { why: "the drive does not answer" } }
+    let out = list_file(at, drive)
+    let ask = "$out.ask"
+    let want = WalkRequest { drive: drive.clone(), home: at.home.clone(), rules: rules.clone(), out: out.clone() }
+    let text = std.json.encode(want)
+    std.sys.Fs.write_atomic(ask, std.bytes.of_str(text).view_of()) catch { std.sys.IoError { kind, .. } => fail drives_trouble("the request", kind) }
+    let answer = run([program.clone(), LIST_COMMAND, ask.clone()], WALK_REPLY_BYTES, WALK_PARENT_MS, stop)?
+    if answer.stopped { return .None }
+    if !answer.ok() { fail .Broken { why: "the drive does not answer" } }
+    std.sys.Fs.remove(ask) catch { std.sys.IoError { kind, .. } => fail drives_trouble("the request", kind) }
+    list_head(at, drive)
+}

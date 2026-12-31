@@ -1,0 +1,164 @@
+namespace blood_type
+
+pub const PANEL_WIDE: f64 = 880.0
+pub const PANEL_NARROW: f64 = 720.0
+pub const PANEL_TALL: f64 = 544.0
+pub const SETTINGS_WIDE: f64 = 960.0
+pub const SETTINGS_TALL: f64 = 680.0
+pub const BAR_SIDE: f64 = 40.0
+pub const BAR_TOP: f64 = 28.0
+pub const BAR_TALL: f64 = 56.0
+pub const SHEET_GAP: f64 = 8.0
+const SHEET_TALLEST: f64 = 400.0
+const BAR_SHARE: f64 = 0.2
+const EDGE_LEAST: f64 = 8.0
+const EDGE_STOP: f64 = 24.0
+const REACH: f64 = 14.0
+const REACH_CENTER: f64 = 28.0
+const CENTER: u64 = 1
+const FIRST_DOWN: u64 = 1
+const FIT_STEP: f64 = 0.05
+const FIT_LEAST: f64 = 0.5
+const SCREEN_REST: f64 = 1.0
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Area {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Bar {
+    x: f64
+    y: f64
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Room {
+    area: Area
+    from_top: bool
+    preview: bool
+    shown: f64
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Spot {
+    x: f64
+    y: f64
+    wide: f64
+    tall: f64
+    strip: f64
+    left: f64
+    top: f64
+    up: bool
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub struct Caught {
+    bar: Bar
+    across: Option<u64>
+    down: Option<u64>
+}
+
+pub fn panel_width(preview: bool) -> f64 { if preview { PANEL_WIDE } else { PANEL_NARROW } }
+
+pub fn fit_of(scale: f64, wide: f64, tall: f64, area: Area) -> f64 {
+    let shown = scale
+    while shown > FIT_LEAST && (wide * shown > area.w || tall * shown > area.h) { shown -= FIT_STEP }
+    shown / scale
+}
+
+fn held_between(value: f64, least: f64, most: f64) -> f64 { std.num.max(least, std.num.min(value, most)) }
+
+pub fn Room.bar_wide(r: Room) -> f64 { (panel_width(r.preview) - 2.0 * BAR_SIDE) * r.shown }
+
+fn Room.lowest_below(r: Room) -> f64 { r.area.h - (BAR_TALL + SHEET_GAP + SHEET_TALLEST + EDGE_LEAST) * r.shown }
+
+fn Room.highest_above(r: Room) -> f64 { (SHEET_TALLEST + SHEET_GAP + EDGE_LEAST) * r.shown }
+
+pub fn Room.inside(r: Room, bar: Bar) -> Bar {
+    let edge = EDGE_LEAST * r.shown
+    Bar {
+        x: held_between(bar.x, edge, r.area.w - r.bar_wide() - edge)
+        y: held_between(bar.y, edge, r.area.h - BAR_TALL * r.shown - edge)
+    }
+}
+
+pub fn Room.settled(r: Room, bar: Bar) -> Bar {
+    let low = r.lowest_below()
+    let high = r.highest_above()
+    let y = if bar.y <= low || bar.y >= high { bar.y } else if bar.y - low <= high - bar.y { low } else { high }
+    r.inside(Bar { x: bar.x, y })
+}
+
+pub fn Room.first(r: Room) -> Bar { r.settled(Bar { x: (r.area.w - r.bar_wide()) / 2.0, y: r.area.h * BAR_SHARE }) }
+
+pub fn Room.kept(r: Room, place: Option<Place>) -> Bar {
+    match place {
+        .Some(at) => r.settled(Bar { x: at.across * r.area.w - r.bar_wide() / 2.0, y: at.down * r.area.h })
+        .None => r.first()
+    }
+}
+
+pub fn Room.stops_across(r: Room) -> [f64; 3] {
+    let edge = EDGE_STOP * r.shown
+    let room = r.area.w - r.bar_wide()
+    [edge, room / 2.0, room - edge]
+}
+
+pub fn Room.stops_down(r: Room) -> [f64; 5] {
+    let edge = EDGE_STOP * r.shown
+    let tall = BAR_TALL * r.shown
+    let raw: [f64; 5] = [edge, r.area.h * BAR_SHARE, (r.area.h - tall) / 2.0, r.area.h * (1.0 - BAR_SHARE) - tall, r.area.h - tall - edge]
+    [r.settled(Bar { x: 0.0, y: raw[0] }).y, r.settled(Bar { x: 0.0, y: raw[1] }).y, r.settled(Bar { x: 0.0, y: raw[2] }).y, r.settled(Bar { x: 0.0, y: raw[3] }).y, r.settled(Bar { x: 0.0, y: raw[4] }).y]
+}
+
+fn nearest(stops: [f64], value: f64, shown: f64) -> Option<u64> {
+    let found: Option<u64> = .None
+    let best = 0.0
+    for at in 0..stops.len() {
+        let away = std.f64.abs(stops[at] - value)
+        let reach = (if at == CENTER && stops.len() == 3 { REACH_CENTER } else { REACH }) * shown
+        if away > reach { continue }
+        if found is .None || away < best {
+            found = .Some(at)
+            best = away
+        }
+    }
+    found
+}
+
+pub fn Room.snapped(r: Room, bar: Bar) -> Caught {
+    let free = r.inside(bar)
+    let across = r.stops_across()
+    let down = r.stops_down()
+    let at_x = nearest(across[0..3], free.x, r.shown)
+    let at_y = nearest(down[0..5], free.y, r.shown)
+    let x = if at_x is .Some(i) { across[i] } else { free.x }
+    let y = if at_y is .Some(i) { down[i] } else { free.y }
+    Caught { bar: Bar { x, y }, across: at_x, down: at_y }
+}
+
+pub fn Room.place(r: Room, bar: Bar) -> Option<Place> {
+    let at = r.snapped(bar)
+    if at.bar == bar && at.across == .Some(CENTER) && at.down == .Some(FIRST_DOWN) { return .None }
+    .Some(Place { across: (bar.x + r.bar_wide() / 2.0) / r.area.w, down: bar.y / r.area.h })
+}
+
+pub fn Room.spot(r: Room, bar: Bar) -> Spot {
+    let strip = held_between(bar.x - BAR_SIDE * r.shown, 0.0, r.area.w - panel_width(r.preview) * r.shown)
+    Spot {
+        x: r.area.x
+        y: if r.from_top { r.area.y } else { r.area.y + SCREEN_REST }
+        wide: r.area.w / r.shown
+        tall: (r.area.h - SCREEN_REST) / r.shown
+        strip: strip / r.shown
+        left: bar.x / r.shown
+        top: bar.y / r.shown
+        up: bar.y > r.lowest_below()
+    }
+}
+
+pub fn Room.bar_of(r: Room, spot: Spot) -> Bar { Bar { x: spot.left * r.shown, y: spot.top * r.shown } }

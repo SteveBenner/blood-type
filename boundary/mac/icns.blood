@@ -1,0 +1,94 @@
+namespace blood_type.mac
+
+pub const ICNS_BYTES: u64 = 33_554_432
+const ICNS_CHUNKS: u64 = 256
+const ICON_PIXELS_MAX: u64 = 4_194_304
+
+@derive(std.Eq, Copy, std.Show)
+pub struct IcnsPng {
+    width: u32
+    from: u64
+    to: u64
+}
+
+fn be32(bytes: [u8], at: u64) -> u32 {
+    (bytes[at].to_u32() << 24) | (bytes[at + 1].to_u32() << 16) | (bytes[at + 2].to_u32() << 8) | bytes[at + 3].to_u32()
+}
+
+fn is_png(bytes: [u8]) -> bool {
+    bytes.len >= 24 && bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 && bytes[4] == 13 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10
+}
+
+pub fn icns_pngs(bytes: [u8]) -> Vec<IcnsPng> fails { blood_type.Trouble } {
+    if bytes.len < 8 || !std.bytes.eq(bytes[0..4], "icns") { fail .Broken { why: "not an icon file" } }
+    let total = std.num.min(be32(bytes, 4).to_u64(), bytes.len)
+    let found: Vec<IcnsPng> = []
+    let at: u64 = 8
+    let seen: u64 = 0
+    while at + 8 <= total && seen < ICNS_CHUNKS {
+        seen += 1
+        let size = be32(bytes, at + 4).to_u64()
+        if size < 8 || size > total - at { fail .Broken { why: "icon file is cut" } }
+        let from = at + 8
+        let to = at + size
+        if is_png(bytes[from..to]) {
+            found.push(IcnsPng { width: be32(bytes, from + 16), from, to })
+        }
+        at = to
+    }
+    found
+}
+
+pub fn icns_best(pngs: [IcnsPng], pixels: u32) -> Option<IcnsPng> {
+    let best: Option<IcnsPng> = .None
+    for png in pngs {
+        let better = match best {
+            .Some(held) => if held.width >= pixels {
+                png.width >= pixels && png.width < held.width
+            } else {
+                png.width > held.width
+            }
+            .None => true
+        }
+        if better { best = .Some(png) }
+    }
+    best
+}
+
+fn bgra_of(picture: image.Image) -> blood_type.Picture {
+    let out: Vec<u8> = Vec.with_capacity(picture.pixels.len())
+    let at: u64 = 0
+    while at + 4 <= picture.pixels.len() {
+        let alpha = picture.pixels[at + 3].to_u32()
+        out.push(((picture.pixels[at + 2].to_u32() * alpha + 127) / 255).to_u8())
+        out.push(((picture.pixels[at + 1].to_u32() * alpha + 127) / 255).to_u8())
+        out.push(((picture.pixels[at].to_u32() * alpha + 127) / 255).to_u8())
+        out.push(picture.pixels[at + 3])
+        at += 4
+    }
+    blood_type.Picture { width: picture.w, height: picture.h, bgra: out }
+}
+
+fn fitted(picture: image.Image, pixels: u32) -> blood_type.Picture fails { image.Error } {
+    let long = std.num.max(picture.w, picture.h)
+    if pixels == 0 || long <= pixels { return bgra_of(picture) }
+    let width = std.num.max(picture.w.to_u64() * pixels.to_u64() / long.to_u64(), 1).to_u32()
+    let height = std.num.max(picture.h.to_u64() * pixels.to_u64() / long.to_u64(), 1).to_u32()
+    bgra_of(image.resize(picture, width, height)?)
+}
+
+pub fn png_picture(bytes: [u8], pixels: u32) -> blood_type.Picture fails { blood_type.Trouble } {
+    try {
+        fitted(image.decode(bytes, image.Caps { max_pixels: ICON_PIXELS_MAX })?, pixels)?
+    } catch {
+        image.Error.Malformed => fail .Broken { why: "picture is damaged" }
+        image.Error.Unsupported => fail .Unsupported { what: "this picture format" }
+        image.Error.PixelLimit { w, h } => fail .TooLarge { bytes: w.to_u64() * h.to_u64() * 4 }
+    }
+}
+
+pub fn icns_picture(bytes: [u8], pixels: u32) -> blood_type.Picture fails { blood_type.Trouble } {
+    let pngs = icns_pngs(bytes)?
+    let .Some(png) = icns_best(pngs.view_of(), pixels) else { fail .Unsupported { what: "an icon without PNG data" } }
+    png_picture(bytes[png.from..png.to], pixels)?
+}

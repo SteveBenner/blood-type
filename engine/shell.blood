@@ -1,0 +1,109 @@
+namespace blood_type
+
+pub const PANEL_TITLE: str = "BloodType"
+pub const SETTINGS_TITLE: str = "BloodType Settings"
+const HOT_KEY: u32 = 1
+const FRAME_MS: i64 = 8
+const BELL_SECONDS: i64 = 1
+const SLOW_BELL_SECONDS: i64 = 5
+const MINUTE_SECONDS: i64 = 60
+const BUILDING_SECONDS: i64 = 5
+
+pub fn index_is_building(s: State) -> bool {
+    if s.shared.now_ns < s.follow_until { return true }
+    match s.shared.index {
+        .Some(report) => report.state is .Working
+        .None => true
+    }
+}
+
+fn shell_look(s: State, kind: ui.app.WindowKind, dark: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind
+        theme: if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        motion: if s.shared.reduced { ui.MotionPref.Reduced } else { ui.MotionPref.Full }
+    }
+}
+
+fn shell_panel(s: State) -> ui.app.WindowKind {
+    let scale = s.shared.panel_scale()
+    let spot = s.shared.spot
+    ui.app.WindowKind.FloatingPanel {
+        size: ui.Size { w: (spot.wide * scale).to_f32(), h: (spot.tall * scale).to_f32() }
+        origin: .Some(ui.app.Point.new(spot.x.to_f32(), spot.y.to_f32()))
+        focus: if s.shared.platform is .MacOs { ui.PanelFocus.NonActivating } else { ui.PanelFocus.Activating }
+        visible: panel_visible(s)
+    }
+}
+
+fn shell_settings(s: State) -> ui.app.WindowKind {
+    let scale = s.shared.settings_scale()
+    let size = ui.Size { w: (SETTINGS_WIDE * scale).to_f32(), h: (SETTINGS_TALL * scale).to_f32() }
+    ui.app.WindowKind.Standard { initial_size: size, min: .Some(size), close: ui.app.ClosePolicy.Ask }
+}
+
+pub fn shell_declare(s: State, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Panel, PANEL_TITLE, shell_look(s, shell_panel(s), s.shared.roles.dark))
+    sh.on_change { info => .PanelChanged { info } }
+    if s.settings.shown {
+        sh.window_with(.Settings, SETTINGS_TITLE, shell_look(s, shell_settings(s), s.shared.roles.dark))
+        sh.on_close(.SettingsClosed)
+    }
+    sh.on_quit(.Quit)
+    if s.wires.mail >= 0 { sh.fd(s.wires.mail, .MailCame) }
+    if s.wires.knock >= 0 { sh.fd(s.wires.knock, .KnockCame) }
+    if s.wires.bell >= 0 { sh.fd(s.wires.bell, .BellRang) }
+    if s.wires.bell < 0 || !(s.shared.platform is .Linux) {
+        let seconds = if s.shared.platform is .Linux { BELL_SECONDS } else { SLOW_BELL_SECONDS }
+        sh.every("bell", std.time.seconds(seconds), .BellRang)
+    }
+    if index_is_building(s) {
+        sh.every("building", std.time.seconds(BUILDING_SECONDS), .Minute)
+    } else {
+        sh.every("minute", std.time.seconds(MINUTE_SECONDS), .Minute)
+    }
+    if panel_wants_frames(s) || settings_wants_frames(s) || s.keyboard_at > 0 { sh.every("frame", std.time.millis(FRAME_MS), .Frame) }
+}
+
+pub fn shell_draw(window: Win, s: State, mut v: ui.View<Msg>) {
+    match window {
+        .Panel => {
+            v.key(ui.KeyIn.Hotkey { id: HOT_KEY }, ui.Mods {}, .HotKey)
+            draw_panel(s, mut v)
+        }
+        .Settings => draw_settings(s, mut v)
+    }
+}
+
+fn shell_changed(mut s: State, info: ui.WindowInfo, mut cmds: ui.Cmds<Msg>) {
+    panel_update(mut s, .Backing { scale: info.scale }, mut cmds)
+    let lost = s.had_focus && !info.focused
+    if info.focused && !s.had_focus { cmds.focus(panel_field_id()) }
+    s.had_focus = info.focused
+    if !lost || !s.panel.shown { return }
+    if s.stays { s.stays = false } else { panel_update(mut s, .Away, mut cmds) }
+}
+
+pub fn shell_update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    s.shared.now_ns = ui.WindowHost.now_ns()
+    match move msg {
+        .Panel { msg: one } => panel_update(mut s, move one, mut cmds)
+        .Settings { msg: one } => settings_update(mut s, move one, mut cmds)
+        .PanelChanged { info } => shell_changed(mut s, info, mut cmds)
+        .SettingsClosed => settings_update(mut s, .CloseWindow, mut cmds)
+        .MailCame => s.mail_due = true
+        .BellRang => s.bell_due = true
+        .KnockCame => s.knock_due = true
+        .HotKey => s.hot_key_due = true
+        .Minute => s.minute_due = true
+        .Frame => {}
+        .Quit => s.quit_due = true
+    }
+}
+
+pub fn own_hot_key(mut w: ui.Window, platform: Platform, want: Shortcut) -> ShortcutState needs { ui.WindowHost } {
+    let _ = w.unregister_hotkey(HOT_KEY)
+    let .Some(code) = hot_key_code(platform, want.key) else { return .Unsupported }
+    let mods = ui.Mods { cmd: want.cmd, shift: want.shift, opt: want.alt, ctrl: want.ctrl }
+    if w.register_hotkey(HOT_KEY, code, mods) { .Active } else { .Taken }
+}
