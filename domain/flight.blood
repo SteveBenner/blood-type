@@ -1,0 +1,266 @@
+namespace blood_type
+
+pub const FLIGHT_ID: str = "history"
+pub const FLIGHT_DAYS: i64 = 14
+pub const FLIGHT_TEXT_MAX: u64 = 4_000
+const FLIGHT_ROWS: u64 = 40
+const FLIGHT_NEAR: i64 = 1_800
+const FLIGHT_LINES: u64 = 120
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct FlightNote {
+    at: i64
+    kind: str
+    key: str = ""
+    name: str = ""
+    folder: str = ""
+    text: str = ""
+}
+
+@derive(std.Eq, std.Show)
+pub struct FlightAsk {
+    from: i64
+    to: i64
+    at: i64 = 0
+    words: str = ""
+    named: str = ""
+}
+
+pub fn flight_state(state: ChatState) -> str {
+    match state {
+        .Busy => "busy"
+        .Idle => "idle"
+        .Answer => "answer"
+        .Permission => "permission"
+        .Waiting => "waiting"
+        .Background => "background"
+        .Saved | .Open | .Maybe => "open"
+    }
+}
+
+priv fn flight_was(state: str) -> str {
+    match state {
+        "busy" => "was working"
+        "idle" => "was idle"
+        "answer" => "waited for your answer"
+        "permission" => "waited for a permission"
+        "waiting" => "waited for you"
+        "background" => "was in the background"
+        _ => "was open"
+    }
+}
+
+priv fn flight_turned(state: str) -> str {
+    match state {
+        "busy" => "started to work"
+        "idle" => "became idle"
+        "answer" => "waited for your answer"
+        "permission" => "waited for a permission"
+        "waiting" => "waited for you"
+        "background" => "went to the background"
+        _ => "opened"
+    }
+}
+
+priv fn flight_text(one: FlightNote, most: u64) -> str {
+    if !flight_speaks(one) { return "" }
+    std.text.join(std.text.split_whitespace(platelet_cut(one.text, most)), " ")
+}
+
+priv fn flight_speaks(one: FlightNote) -> bool { one.kind == "sent" || one.kind == "got" || one.kind == "lost" || one.kind == "ask" || one.kind == "answer" }
+
+priv fn flight_line(one: FlightNote, most: u64) -> str {
+    let text = flight_text(one, most)
+    if text.is_empty() { flight_head(one) } else { "${flight_head(one)}: $text" }
+}
+
+priv fn flight_head(one: FlightNote) -> str {
+    let name = one.name.clone()
+    match one.kind {
+        "state" => "$name ${flight_turned(one.text)}"
+        "was" => "$name ${flight_was(one.text)}"
+        "closed" => "$name closed"
+        "sent" => "You told $name"
+        "got" => "$name answered"
+        "lost" => "Your message to $name was not delivered"
+        "ask" => "$name asked"
+        "answer" => "You answered $name"
+        "stop" => "BloodType stopped watching"
+        _ => "BloodType started to watch"
+    }
+}
+
+fn flight_day(text: str, today: i64) -> Option<i64> {
+    let day: Option<i64> = match text {
+        "" | "today" => .Some(today)
+        "yesterday" => .Some(today - 1)
+        "tomorrow" => .None
+        _ => moment_date(text, today - if text.contains(" ") { 20 } else { 7 })
+    }
+    if day is .Some(found) { if found <= today { return .Some(found) } }
+    .None
+}
+
+priv fn flight_at(here: time.TimeZone, day: i64, clock: i64) -> Option<i64> {
+    let local = day * 86_400 + clock
+    let .Some(offset) = moment_offset_of(here, local) else { return .None }
+    .Some(local - offset)
+}
+
+priv fn flight_when(spoken: [str], now: i64, here: time.TimeZone) -> Option<FlightAsk> {
+    let words: Vec<str> = []
+    for one in spoken { if one != "at" && one != "around" && one != "about" && one != "on" && one != "the" { words.push(one.clone()) } }
+    if words.is_empty() { return .None }
+    let whole = std.text.join(words, " ")
+    if whole == "last hour" { return .Some(FlightAsk { from: now - 3_600, to: now, named: "The last hour" }) }
+    if whole == "now" { return .Some(FlightAsk { from: now - FLIGHT_NEAR, to: now, at: now }) }
+    if words[words.len() - 1] == "ago" {
+        let .Some((seconds, rest)) = moment_duration(whole) else { return .None }
+        if rest != "ago" || seconds <= 0 || seconds > FLIGHT_DAYS * 86_400 { return .None }
+        return .Some(FlightAsk { from: now - seconds - FLIGHT_NEAR, to: std.num.min(now, now - seconds + FLIGHT_NEAR), at: now - seconds })
+    }
+    let (today, _) = moment_stands(now, here.offset_at(now).offset_secs.to_i64())
+    for (long, last) in [(2u64, true), (1u64, true), (2u64, false), (1u64, false)] {
+        if words.len() < long { continue }
+        let cut = if last { words.len() - long } else { long }
+        let after = std.text.join([words[i].clone() for i in cut..words.len()], " ")
+        let before = std.text.join([words[i].clone() for i in 0..cut], " ")
+        let .Some(clock) = moment_clock(if last { after } else { before }) else { continue }
+        let date = if last { before } else { after }
+        let .Some(day) = flight_day(date, today) else { continue }
+        let .Some(at) = flight_at(here, day, clock) else { return .None }
+        if at > now {
+            if !date.is_empty() { return .None }
+            at = flight_at(here, day - 1, clock) ?? at - 86_400
+        }
+        return .Some(FlightAsk { from: at - FLIGHT_NEAR, to: std.num.min(now, at + FLIGHT_NEAR), at })
+    }
+    let .Some(day) = flight_day(whole, today) else { return .None }
+    let .Some(from) = flight_at(here, day, 0) else { return .None }
+    .Some(FlightAsk { from, to: std.num.min(now, from + 86_400), named: if day == today { "Today" } else if day == today - 1 { "Yesterday" } else { moment_day_text(day) } })
+}
+
+pub fn flight_ask(lead: Lead, now: i64, here: time.TimeZone) -> Option<FlightAsk> {
+    let words: Vec<str> = []
+    for one in std.text.split_whitespace(std.text.lower(lead.rest)) { words.push(std.text.replace(one, "?", "")) }
+    if lead.word == "what" {
+        if words.is_empty() || words[0] != "happened" { return .None }
+        words.drop_front(1)
+    }
+    let count = words.len()
+    while count > 0 {
+        let spoken: Vec<str> = [words[i].clone() for i in 0..count]
+        if flight_when(spoken, now, here) is .Some(found) { return .Some(FlightAsk { words: std.text.join([words[i].clone() for i in count..words.len()], " "), ..found.clone() }) }
+        count -= 1
+    }
+    .Some(FlightAsk { from: now - 86_400, to: now, named: "The last 24 hours", words: std.text.join(words, " ") })
+}
+
+priv fn flight_fits(one: FlightNote, words: [str]) -> bool {
+    if words.is_empty() { return true }
+    let text = std.text.lower("${one.name} ${one.folder} ${flight_line(one, FLIGHT_TEXT_MAX)}")
+    for word in words { if !text.contains(word) { return false } }
+    true
+}
+
+priv fn flight_then(notes: [FlightNote], at: i64) -> Vec<FlightNote> {
+    let out: Vec<FlightNote> = []
+    for one in notes {
+        if one.at > at { break }
+        if one.kind == "start" || one.kind == "stop" { out = [] }
+        if one.kind != "state" && one.kind != "was" && one.kind != "closed" { continue }
+        let kept: Vec<FlightNote> = []
+        for held in out { if held.key != one.key { kept.push(held.clone()) } }
+        if one.kind != "closed" { kept.push(one.clone()) }
+        out = kept
+    }
+    out
+}
+
+priv fn flight_stand(at: i64, now: i64, here: time.TimeZone) -> str {
+    let (day, clock) = moment_stands(at, here.offset_at(at).offset_secs.to_i64())
+    let (today, _) = moment_stands(now, here.offset_at(now).offset_secs.to_i64())
+    let named = if day == today { "today" } else if day == today - 1 { "yesterday" } else { moment_day_text(day) }
+    "${moment_clock_text(clock)} $named"
+}
+
+priv fn flight_clock(at: i64, here: time.TimeZone) -> str {
+    let (_, clock) = moment_stands(at, here.offset_at(at).offset_secs.to_i64())
+    moment_clock_text(clock)
+}
+
+priv fn flight_near(seen: [FlightNote], here: time.TimeZone) -> bool {
+    let (first, _) = moment_stands(seen[0].at, here.offset_at(seen[0].at).offset_secs.to_i64())
+    let (last, _) = moment_stands(seen[seen.len() - 1].at, here.offset_at(seen[seen.len() - 1].at).offset_secs.to_i64())
+    first == last
+}
+
+priv fn flight_story(then: [FlightNote], seen: [FlightNote], title: str, now: i64, here: time.TimeZone, home: str, long: bool) -> str {
+    let out: Vec<str> = []
+    if !then.is_empty() {
+        out.push(if long { "State of the agents at $title:" } else { "At that moment" })
+        for one in then {
+            let where = if long { ". Folder ${shown_folder(one.folder, home)}, session ${one.key}" } else { "" }
+            out.push("- ${one.name} ${flight_was(one.text)} since ${flight_clock(one.at, here)}$where")
+        }
+        out.push("")
+    }
+    if !seen.is_empty() {
+        if long { out.push("What happened:") } else if !then.is_empty() { out.push("Around that time") }
+        let near = flight_near(seen, here)
+        let from = seen.len().saturating_sub(FLIGHT_LINES)
+        for i in from..seen.len() { out.push("- ${if near && !long { flight_clock(seen[i].at, here) } else { flight_stand(seen[i].at, now, here) }}: ${flight_line(seen[i], if long { 600 } else { 160 })}") }
+    }
+    std.text.trim(std.text.join(out, "\n"))
+}
+
+priv fn flight_plural(count: u64, word: str) -> str { if count == 1 { "1 $word" } else { "$count ${word}s" } }
+
+pub fn flight_names(move notes: Vec<FlightNote>) -> Vec<FlightNote> {
+    let out = notes
+    for i in 0..out.len() {
+        if out[i].kind != "answer" { continue }
+        for j in 0..i { if out[j].kind == "ask" && out[j].key == out[i].key { out[i].name = out[j].name.clone() } }
+        if out[i].name.is_empty() { out[i].name = "an agent" }
+    }
+    out
+}
+
+pub fn flight_clear_row() -> Row {
+    Row { body: "This removes the recorded states and messages of the last $FLIGHT_DAYS days. Your chats stay as they are.", ..row_make("history/clear", "Clear the history", "States and messages on this computer", "list", [RowAct { label: "Clear", act: RowDo.Run { platelet: FLIGHT_ID.clone(), step: "clear", input: "", row: "", ends: true } }]) }
+}
+
+pub fn flight_hint() -> Vec<Row> { [row_hint("history/how", "What happened", "Type a time, such as: what happened at 2pm", "list", "what happened at ")] }
+
+pub fn flight_rows(ask: FlightAsk, notes: [FlightNote], now: i64, here: time.TimeZone, home: str, chats: bool) -> Vec<Row> {
+    let words = std.text.split_whitespace(ask.words)
+    let moment = ask.at > 0
+    let then: Vec<FlightNote> = if moment { [one.clone() for one in flight_then(notes, ask.at) if flight_fits(one, words)] } else { [] }
+    let seen: Vec<FlightNote> = [one.clone() for one in notes if one.at >= ask.from && one.at <= ask.to && flight_fits(one, words)]
+    let spoken = if moment { flight_stand(ask.at, now, here) } else { ask.named.clone() }
+    if then.is_empty() && seen.is_empty() {
+        return [row_plain("history/none", "Nothing is recorded for that time", if words.is_empty() { spoken } else { "$spoken, with “${ask.words}”" }, "list")]
+    }
+    let out: Vec<Row> = []
+    let title = if moment { "Around $spoken" } else { spoken.clone() }
+    let detail = if then.is_empty() { flight_plural(seen.len(), "event") } else { "${flight_plural(then.len(), "agent")}, ${flight_plural(seen.len(), "event")}" }
+    let story = flight_story(then, seen, spoken, now, here, home, false)
+    let acts: Vec<RowAct> = []
+    if chats {
+        let told = "This comes from the history that BloodType keeps of my agents.\n\n${flight_story(then, seen, spoken, now, here, home, true)}\n\nRead the named sessions and folders when you need more. Say in a few lines where things stood, then ask me how to go on."
+        acts.push(RowAct { label: "Start a chat from here", act: RowDo.NewChat { title: "History", text: told } })
+    }
+    acts.push(RowAct { label: "Copy", act: RowDo.Copy { text: story.clone() } })
+    out.push(Row { body: story, note: "Agent history", ..row_make("history/story", title, detail, "list", acts) })
+    for one in then { out.push(Row { body: "Since ${flight_stand(one.at, now, here)}\nFolder: ${shown_folder(one.folder, home)}\nSession: ${one.key}", note: "Agent history", ..row_make("history/then ${one.key}", "${one.name} ${flight_was(one.text)}", "Since ${flight_clock(one.at, here)}", "chat", [RowAct { label: "Copy the session", act: RowDo.Copy { text: one.key.clone() } }]) }) }
+    let i = seen.len()
+    while i > 0 && out.len() < FLIGHT_ROWS {
+        i -= 1
+        let one = seen[i].clone()
+        let plain = !flight_speaks(one)
+        let when = if flight_near(seen, here) { flight_clock(one.at, here) } else { flight_stand(one.at, now, here) }
+        let text = flight_text(one, 200)
+        out.push(Row { body: if plain { "" } else { one.text.clone() }, note: "Agent history", ..row_make("history/$i ${one.at}", platelet_cut(flight_head(one), 200), if text.is_empty() { when } else { "$when · $text" }, if plain { "list" } else { "chat" }, [RowAct { label: "Copy", act: RowDo.Copy { text: if plain { flight_head(one) } else { one.text.clone() } } }]) })
+    }
+    out
+}

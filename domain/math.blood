@@ -1,0 +1,431 @@
+namespace blood_type
+
+const MATH_TEXT_MAX: u64 = 200
+const MATH_DEPTH_MAX: u64 = 40
+const MATH_DIGITS: i64 = 14
+const MATH_SCORE: i64 = 9_000_000_000_000
+pub const MATH_ID: str = "math"
+
+pub struct MathAnswer {
+    shown: str
+    copy: str
+    number: str
+    note: str = ""
+}
+
+struct MathRead {
+    text: str
+    at: u64 = 0
+    depth: u64 = 0
+    worked: bool = false
+    radians: bool = false
+    bad: str = ""
+}
+
+struct MathPart {
+    value: f64
+    percent: bool = false
+}
+
+fn math_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+fn math_letter(b: u8) -> bool { b >= 'a' && b <= 'z' }
+
+fn math_peek(r: MathRead, ahead: u64) -> u8 { if r.at + ahead < r.text.len() { r.text.byte(r.at + ahead) } else { 0 } }
+
+fn math_space(mut r: MathRead) { while math_peek(r, 0) == ' ' { r.at += 1 } }
+
+fn math_blame(mut r: MathRead, why: str) { if r.bad.is_empty() { r.bad = why.clone() } }
+
+fn math_word(r: MathRead) -> str {
+    let end = r.at
+    while end < r.text.len() && math_letter(r.text.byte(end)) { end += 1 }
+    if end < r.text.len() && end > r.at && math_digit(r.text.byte(end)) && r.text[r.at..end] == "log" {
+        while end < r.text.len() && math_digit(r.text.byte(end)) { end += 1 }
+    }
+    r.text[r.at..end].clone()
+}
+
+fn math_plain(run: str) -> Option<str> {
+    let parts = std.text.split(run, ",")
+    if parts.len() == 1 { return .Some(run.clone()) }
+    let grouped = parts[0].len() >= 1 && parts[0].len() <= 3 && !parts[0].contains(".")
+    for i in 1..parts.len() {
+        let whole = std.text.split(parts[i], ".")
+        if whole[0].len() != 3 || (whole.len() > 1 && i + 1 < parts.len()) { grouped = false }
+    }
+    if grouped { return .Some(std.text.replace(run, ",", "")) }
+    if parts.len() == 2 && !run.contains(".") { .Some(std.text.replace(run, ",", ".")) } else { .None }
+}
+
+fn math_number(mut r: MathRead) -> Option<f64> {
+    let from = r.at
+    while math_digit(math_peek(r, 0)) || math_peek(r, 0) == '.' || math_peek(r, 0) == ',' { r.at += 1 }
+    let run = r.text[from..r.at].clone()
+    let .Some(plain) = math_plain(run) else { return .None }
+    let text = plain.clone()
+    if math_peek(r, 0) == 'e' {
+        let sign: u64 = if math_peek(r, 1) == '-' || math_peek(r, 1) == '+' { 1 } else { 0 }
+        if math_digit(math_peek(r, 1 + sign)) {
+            let tail = r.at
+            r.at += 1 + sign
+            while math_digit(math_peek(r, 0)) { r.at += 1 }
+            text = "$text${r.text[tail..r.at]}"
+        }
+    }
+    if text == "0" && math_peek(r, 0) == 'x' { return .None }
+    if text.starts_with(".") { text = "0$text" }
+    if text.ends_with(".") { text = "${text}0" }
+    let read: Result<f64, std.Malformed> = try std.num.parse_f64(text)
+    let .Ok(value) = move read else { return .None }
+    .Some(value)
+}
+
+fn math_settle(value: f64) -> f64 { if std.f64.abs(value) < 1e-15 { 0.0 } else { value } }
+
+fn math_apply(mut r: MathRead, name: str, x: f64) -> Option<f64> {
+    match name {
+        "sqrt" => {
+            if x < 0.0 {
+                math_blame(mut r, "No square root of a negative number")
+                return .Some(0.0)
+            }
+            .Some(std.f64.sqrt(x))
+        }
+        "cbrt" => .Some(std.f64.cbrt(x))
+        "abs" => .Some(std.f64.abs(x))
+        "round" => .Some(std.f64.round(x))
+        "floor" => .Some(std.f64.floor(x))
+        "ceil" => .Some(std.f64.ceil(x))
+        "exp" => .Some(std.f64.exp(x))
+        "ln" | "log" | "log10" | "log2" => {
+            if x <= 0.0 {
+                math_blame(mut r, "A logarithm needs a number above zero")
+                return .Some(0.0)
+            }
+            .Some(if name == "ln" { std.f64.ln(x) } else if name == "log2" { std.f64.log2(x) } else { std.f64.log10(x) })
+        }
+        "sin" => .Some(math_settle(std.f64.sin(x)))
+        "cos" => .Some(math_settle(std.f64.cos(x)))
+        "tan" => {
+            if std.f64.abs(std.f64.cos(x)) < 1e-15 { math_blame(mut r, "The tangent has no value there") }
+            .Some(math_settle(std.f64.tan(x)))
+        }
+        "asin" | "acos" => {
+            if std.f64.abs(x) > 1.0 {
+                math_blame(mut r, "This needs a number from -1 to 1")
+                return .Some(0.0)
+            }
+            .Some(if name == "asin" { std.f64.asin(x) } else { std.f64.acos(x) })
+        }
+        "atan" => .Some(std.f64.atan(x))
+        _ => .None
+    }
+}
+
+fn math_is_function(name: str) -> bool {
+    for one in ["sqrt", "cbrt", "abs", "round", "floor", "ceil", "exp", "ln", "log", "log10", "log2", "sin", "cos", "tan", "asin", "acos", "atan"] { if one == name { return true } }
+    false
+}
+
+fn math_group(mut r: MathRead) -> Option<f64> {
+    r.at += 1
+    let .Some(inside) = math_sum(mut r) else { return .None }
+    math_space(mut r)
+    if math_peek(r, 0) == ')' { r.at += 1 } else if r.at < r.text.len() { return .None }
+    .Some(if inside.percent { inside.value / 100.0 } else { inside.value })
+}
+
+fn math_named(mut r: MathRead) -> Option<f64> {
+    let name = math_word(r)
+    r.at += name.len()
+    if name == "pi" { return .Some(std.f64.PI) }
+    if name == "e" { return .Some(std.f64.E) }
+    if !math_is_function(name) { return .None }
+    math_space(mut r)
+    let x: f64 = 0.0
+    let marked = r.radians
+    r.radians = false
+    if math_peek(r, 0) == '(' {
+        let .Some(inside) = math_group(mut r) else { return .None }
+        x = inside
+    } else {
+        if name != "sqrt" { return .None }
+        let .Some(one) = math_first(mut r) else { return .None }
+        x = one
+    }
+    let given = r.radians
+    let turns = name == "sin" || name == "cos" || name == "tan"
+    r.radians = marked || (turns && !given) || name == "asin" || name == "acos" || name == "atan"
+    r.worked = true
+    math_apply(mut r, name, x)
+}
+
+fn math_first(mut r: MathRead) -> Option<f64> {
+    math_space(mut r)
+    let b = math_peek(r, 0)
+    if math_digit(b) || b == '.' { return math_number(mut r) }
+    if b == '(' { return math_group(mut r) }
+    if math_letter(b) { return math_named(mut r) }
+    .None
+}
+
+fn math_power(mut r: MathRead) -> Option<MathPart> {
+    let .Some(first) = math_first(mut r) else { return .None }
+    let out = MathPart { value: first }
+    math_space(mut r)
+    if math_peek(r, 0) == '%' {
+        r.at += 1
+        return .Some(MathPart { value: first, percent: true })
+    }
+    if math_word(r) == "deg" {
+        r.at += 3
+        r.radians = true
+        out.value = first * std.f64.PI / 180.0
+        math_space(mut r)
+    }
+    if math_peek(r, 0) == '^' {
+        r.at += 1
+        let .Some(up) = math_signed(mut r) else { return .None }
+        r.worked = true
+        if out.value == 0.0 && up.value < 0.0 { math_blame(mut r, "Cannot divide by zero") }
+        if out.value < 0.0 && std.f64.fract(up.value) != 0.0 { math_blame(mut r, "No real answer") }
+        if r.bad.is_empty() { out.value = std.f64.pow(out.value, if up.percent { up.value / 100.0 } else { up.value }) }
+    }
+    .Some(out)
+}
+
+fn math_signed(mut r: MathRead) -> Option<MathPart> {
+    r.depth += 1
+    defer r.depth -= 1
+    if r.depth > MATH_DEPTH_MAX { return .None }
+    math_space(mut r)
+    let b = math_peek(r, 0)
+    if b == '-' || b == '+' {
+        r.at += 1
+        let .Some(part) = math_signed(mut r) else { return .None }
+        return .Some(if b == '-' { MathPart { value: -part.value, percent: part.percent } } else { part })
+    }
+    math_power(mut r)
+}
+
+fn math_join(mut r: MathRead) -> str {
+    math_space(mut r)
+    let b = math_peek(r, 0)
+    if b == '*' || b == '/' {
+        r.at += 1
+        return if b == '*' { "*" } else { "/" }
+    }
+    if b == '(' { return "*" }
+    let word = math_word(r)
+    if word == "x" || word == "mod" || word == "of" {
+        r.at += word.len()
+        return if word == "x" { "*" } else { word }
+    }
+    if word == "pi" || math_is_function(word) { "*" } else { "" }
+}
+
+fn math_term(mut r: MathRead) -> Option<MathPart> {
+    let .Some(out) = math_signed(mut r) else { return .None }
+    let total = MathPart { value: out.value, percent: out.percent }
+    loop {
+        let how = math_join(mut r)
+        if how.is_empty() { return .Some(total) }
+        if how == "of" && !total.percent { return .None }
+        let .Some(next) = math_signed(mut r) else { return .None }
+        let a = if total.percent { total.value / 100.0 } else { total.value }
+        let b = if next.percent { next.value / 100.0 } else { next.value }
+        if (how == "/" || how == "mod") && b == 0.0 { math_blame(mut r, "Cannot divide by zero") }
+        r.worked = true
+        total.percent = false
+        if !r.bad.is_empty() { continue }
+        total.value = if how == "/" { a / b } else if how == "mod" { a - b * std.f64.floor(a / b) } else { a * b }
+    }
+}
+
+fn math_sum(mut r: MathRead) -> Option<MathPart> {
+    r.depth += 1
+    defer r.depth -= 1
+    if r.depth > MATH_DEPTH_MAX { return .None }
+    let .Some(out) = math_term(mut r) else { return .None }
+    let total = MathPart { value: out.value, percent: out.percent }
+    loop {
+        math_space(mut r)
+        let sign = math_peek(r, 0)
+        if sign != '+' && sign != '-' { return .Some(total) }
+        r.at += 1
+        let .Some(next) = math_term(mut r) else { return .None }
+        r.worked = true
+        let step = if next.percent && !total.percent { total.value * next.value / 100.0 } else { next.value }
+        let sum = if sign == '+' { total.value + step } else { total.value - step }
+        let size = std.f64.abs(total.value) + std.f64.abs(step)
+        total.value = if std.f64.abs(sum) < size * 4e-16 { 0.0 } else { sum }
+        total.percent = total.percent && next.percent
+    }
+}
+
+fn math_read(text: str) -> Option<MathRead> {
+    let r = MathRead { text: std.text.lower(text) }
+    let .Some(out) = math_sum(mut r) else { return .None }
+    math_space(mut r)
+    if r.at < r.text.len() { return .None }
+    let value = if out.percent { out.value / 100.0 } else { out.value }
+    if r.bad.is_empty() && !(std.f64.abs(value) <= 1e300) { math_blame(mut r, "This number is too large") }
+    r.text = math_digits(value, MATH_DIGITS, 0)
+    .Some(r)
+}
+
+fn math_value(text: str) -> Option<f64> {
+    let r = MathRead { text: std.text.lower(text) }
+    let .Some(out) = math_sum(mut r) else { return .None }
+    math_space(mut r)
+    if r.at < r.text.len() || !r.bad.is_empty() || out.percent { .None } else { .Some(out.value) }
+}
+
+fn math_digits(value: f64, digits: i64, least: i64) -> str {
+    let out = ""
+    let size = std.f64.abs(value)
+    if size == 0.0 { return "0" }
+    if !(size <= 1e300) { return "" }
+    if size >= 1e15 || size < 1e-7 {
+        std.text.push_f64_sci(mut out, value, 13)
+        let cut = std.text.split(out, "e")
+        if cut.len() != 2 || !cut[0].contains(".") { return out }
+        let front = cut[0].clone()
+        while front.ends_with("0") { front = front[0..front.len() - 1].clone() }
+        if front.ends_with(".") { front = front[0..front.len() - 1].clone() }
+        return "${front}e${std.text.replace(std.text.replace(cut[1], "+0", "+"), "-0", "-")}"
+    }
+    let places = std.num.clamp(digits - 1 - std.f64.floor(std.f64.log10(size)).to_i64(), least, 18)
+    std.text.push_f64_trimmed(mut out, value, places.to_u8())
+    if out == "-0" { "0" } else { out }
+}
+
+fn math_grouped(number: str) -> str {
+    if number.contains("e") { return number.clone() }
+    let sign = if number.starts_with("-") { "-" } else { "" }
+    let body = number[sign.len()..number.len()].clone()
+    let dot = body.find(".") ?? body.len()
+    let out = ""
+    for i in 0..dot {
+        if i > 0 && (dot - i) % 3 == 0 { out = "$out," }
+        out = "$out${body[i..i + 1]}"
+    }
+    "$sign$out${body[dot..body.len()]}"
+}
+
+fn math_shape(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let part = if math_digit(b) { "9" } else { text[i..i + 1].clone() }
+        out = "$out$part"
+    }
+    out
+}
+
+fn math_is_date(text: str) -> bool {
+    for one in ["9999-9999", "9999-99-99", "9999-9-9", "9999-99-9", "9999-9-99", "99-99-9999", "9-9-9999", "99-9-9999", "9-99-9999", "999-999-9999"] {
+        if math_shape(std.text.replace(text, "/", "-")) == one { return true }
+    }
+    false
+}
+
+fn math_clean(typed: str) -> str {
+    let text = typed.clone()
+    for pair in [("×", "*"), ("·", "*"), ("÷", "/"), ("−", "-"), ("√", "sqrt "), ("π", "pi"), ("²", "^2"), ("³", "^3"), ("°", " deg"), ("’", "'"), ("”", "\""), ("**", "^")] {
+        text = std.text.replace(text, pair.0, pair.1)
+    }
+    std.text.trim(text)
+}
+
+fn math_finished(text: str) -> str {
+    let out = std.text.trim(text)
+    loop {
+        let before = out.len()
+        for tail in ["+", "-", "*", "/", "^", "(", "=", " x", " mod", " of"] {
+            if out.len() > tail.len() && out.ends_with(tail) { out = std.text.trim_end(out[0..out.len() - tail.len()]) }
+        }
+        if out.len() == before { return out }
+    }
+}
+
+fn math_amount(units: [Unit], text: str, depth: u64) -> Option<(f64, Unit)> {
+    let whole = std.text.trim(text)
+    if depth > 3 { return .None }
+    for i in 1..whole.len() {
+        let before = whole.byte(i - 1)
+        if !(math_digit(before) || before == ' ' || before == ')' || before == '.' || before == '\'') { continue }
+        let .Some(found) = unit_named(units, whole[i..whole.len()]) else { continue }
+        let front = std.text.trim(whole[0..i])
+        if math_value(front) is .Some(value) { return .Some((value, found.clone())) }
+        let cut = front.len()
+        while cut > 0 && (math_digit(front.byte(cut - 1)) || front.byte(cut - 1) == '.') { cut -= 1 }
+        if cut == 0 || cut == front.len() || found.kind is .Heat { return .None }
+        let .Some(last) = math_value(front[cut..front.len()]) else { return .None }
+        let .Some(rest) = math_amount(units, front[0..cut], depth + 1) else { return .None }
+        if rest.1.kind != found.kind || rest.1.factor <= found.factor { return .None }
+        return .Some((rest.0 * rest.1.factor / found.factor + last, found.clone()))
+    }
+    .None
+}
+
+fn math_convert(text: str) -> Option<MathAnswer> {
+    let lower = std.text.lower(text)
+    for i in 1..text.len() {
+        let at = text.len() - i
+        let word: u64 = if lower[at..lower.len()].starts_with(" in ") || lower[at..lower.len()].starts_with(" to ") || lower[at..lower.len()].starts_with(" as ") { 4 } else { 0 }
+        if word == 0 { continue }
+        let units = units_all()
+        let .Some(target) = unit_named(units, text[at + word..text.len()]) else { continue }
+        let .Some(amount) = math_amount(units, text[0..at], 0) else { continue }
+        let (value, from) = amount
+        if from.kind != target.kind { continue }
+        let base = value * from.factor + from.offset
+        if from.kind is .Heat && base < -0.000001 { return .Some(MathAnswer { shown: "Colder than absolute zero", copy: "", number: "" }) }
+        let turned = (base - target.offset) / target.factor
+        let number = math_digits(if from.kind is .Heat && std.f64.abs(turned) < 0.000001 { 0.0 } else { turned }, 6, 2)
+        if number.is_empty() { return .None }
+        let gap = if target.label == "°" { "" } else { " " }
+        return .Some(MathAnswer { shown: "${math_grouped(number)}$gap${target.label}", copy: "$number$gap${target.label}", number })
+    }
+    .None
+}
+
+pub fn math_answer(typed: str) -> Option<MathAnswer> {
+    if typed.len() > MATH_TEXT_MAX { return .None }
+    let asked = typed.starts_with("=")
+    let text = math_clean(if asked { typed[1..typed.len()].clone() } else { typed.clone() })
+    if text.is_empty() || !std.text.is_ascii(text) || (!asked && math_is_date(text)) { return .None }
+    if math_convert(text) is .Some(found) { return .Some(found) }
+    let .Some(read) = math_read(math_finished(text)) else { return .None }
+    if !read.worked && !asked { return .None }
+    if !read.bad.is_empty() { return .Some(MathAnswer { shown: read.bad.clone(), copy: "", number: "" }) }
+    .Some(MathAnswer { shown: math_grouped(read.text), copy: read.text.clone(), number: read.text.clone(), note: if read.radians && !std.text.lower(text).contains("deg") { "Angles are in radians. Write 30° or 30 deg for degrees." } else { "" } })
+}
+
+pub fn math_question(typed: str) -> str {
+    let text = std.text.trim(if typed.starts_with("=") { typed[1..typed.len()].clone() } else { typed.clone() })
+    let out = text.clone()
+    for tail in ["=", "+", "-", "*", "/", "^", "(", "×", "÷"] { if out.len() > tail.len() && out.ends_with(tail) { out = std.text.trim_end(out[0..out.len() - tail.len()]) } }
+    let open: i64 = 0
+    for i in 0..out.len() {
+        if out.byte(i) == '(' { open += 1 }
+        if out.byte(i) == ')' { open -= 1 }
+    }
+    while open > 0 {
+        out = "$out)"
+        open -= 1
+    }
+    out
+}
+
+pub fn math_line(entry: Entry) -> str { "${entry.detail} = ${entry.name}" }
+
+pub fn math_number_of(entry: Entry) -> str { if math_answer(entry.detail) is .Some(found) { found.number.clone() } else { "" } }
+
+pub fn math_hit(typed: str) -> Option<Hit> {
+    let .Some(found) = math_answer(typed) else { return .None }
+    let entry = Entry { kind: .Math, id: MATH_ID, name: found.shown.clone(), detail: math_question(typed), path: "", icon: "", words: found.copy.clone(), verb: .Copy }
+    .Some(Hit { entry, score: MATH_SCORE, marks: [] })
+}

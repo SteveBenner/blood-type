@@ -66,6 +66,8 @@ pub layer blood_type.Bell.Mac(move heard_end: std.os.Fd, move ring_end: std.os.F
 
     fn raise(_entry: blood_type.Entry) -> bool { false }
 
+    fn front(_holder: blood_type.ChatHolder) -> bool { false }
+
     fn shortcut(_want: blood_type.Shortcut) -> blood_type.ShortcutState { blood_type.ShortcutState.Waiting }
 
     fn state() -> blood_type.ShortcutState { blood_type.ShortcutState.Waiting }

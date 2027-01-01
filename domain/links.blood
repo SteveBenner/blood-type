@@ -1,0 +1,47 @@
+namespace blood_type
+
+pub const LINKS_MAX: u64 = 50
+pub const LINK_SPOT: str = "{text}"
+
+pub fn link_fault(link: QuickLink, all: [QuickLink]) -> str {
+    if link.word.is_empty() || link.word.len() > 24 { return "Give the link a word of 1 to 24 letters." }
+    if link.word != std.text.lower(link.word) || std.text.split_whitespace(link.word).len() != 1 { return "The word must be one word in lower case." }
+    for one in all { if one.word == link.word { return "The word ${link.word} is taken by another link." } }
+    if !(link.address.starts_with("https://") || link.address.starts_with("http://")) { return "The address must start with https:// or http://." }
+    if link.address.len() > 2_000 || std.text.split_whitespace(link.address).len() != 1 { return "The address must not contain spaces." }
+    let parts = std.text.split(link.address, LINK_SPOT)
+    if parts.len() > 2 { return "The address may hold {text} once." }
+    if !parts[0].contains("://") || parts[0].len() < 10 { return "{text} must come after the name of the website." }
+    let host = std.text.split(parts[0], "/")
+    if parts.len() == 2 && host.len() < 4 { return "{text} must come after the name of the website." }
+    ""
+}
+
+fn link_encoded(text: str) -> str {
+    let out = ""
+    let digits = "0123456789ABCDEF"
+    for code in std.bytes.of_str(text) {
+        let plain = (code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9') || code == '-' || code == '_' || code == '.' || code == '~'
+        if plain {
+            out.push(std.text.from_utf8_lossy([code]))
+        } else {
+            let high = (code / 16).to_u64()
+            let low = (code % 16).to_u64()
+            out.push("%")
+            out.push(digits[high..high + 1])
+            out.push(digits[low..low + 1])
+        }
+    }
+    out
+}
+
+pub fn link_address(link: QuickLink, text: str) -> str { std.text.replace(link.address, LINK_SPOT, link_encoded(text)) }
+
+pub fn link_row(link: QuickLink, text: str) -> Row {
+    let id = "link/${link.word}"
+    let takes = link.address.contains(LINK_SPOT)
+    if takes && text.is_empty() { return row_hint(id, link.name, "Type what to look for after ${link.word}", "link", "${link.word} ") }
+    let address = link_address(link, text)
+    let name = if takes { "${link.name}: $text" } else { link.name.clone() }
+    row_make(id, name, address, "link", [RowAct { label: "Open", act: RowDo.Open { address: address.clone() } }, RowAct { label: "Copy address", act: RowDo.Copy { text: address.clone() } }])
+}

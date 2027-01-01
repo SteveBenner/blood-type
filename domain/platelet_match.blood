@@ -1,0 +1,82 @@
+namespace blood_type
+
+const LEAD_LEAST: u64 = 3
+const LEAD_HINTS: u64 = 3
+
+pub struct Lead {
+    word: str
+    rest: str
+    typed: str
+}
+
+pub struct LeadHit {
+    platelet: Platelet
+    command: PlateletCommand
+}
+
+pub fn lead_of(text: str) -> Lead {
+    let typed = std.text.trim(text)
+    let cut = typed.find(" ") ?? typed.len()
+    Lead { word: std.text.lower(typed[0..cut]), rest: std.text.trim(typed[cut..typed.len()]), typed }
+}
+
+pub fn lead_hit(all: [Platelet], off: [str], lead: Lead) -> Option<LeadHit> {
+    for one in all {
+        if platelet_among(off, one.id) { continue }
+        for command in one.commands { if platelet_among(command.words, lead.word) { return .Some(LeadHit { platelet: one.clone(), command: command.clone() }) } }
+    }
+    .None
+}
+
+pub fn lead_link(links: [QuickLink], lead: Lead) -> Option<QuickLink> {
+    for one in links { if one.word == lead.word { return .Some(one.clone()) } }
+    .None
+}
+
+fn lead_example(command: PlateletCommand) -> str {
+    let word = command.words[0].clone()
+    if command.takes is .Some(takes) { "$word ${takes.example}" } else { word }
+}
+
+pub fn lead_wants(hit: LeadHit) -> Row {
+    let command = hit.command
+    let detail = if command.takes is .Some(takes) { "Type ${takes.name}, such as ${takes.example}" } else { hit.platelet.about.clone() }
+    row_hint("${hit.platelet.id}/${command.id}", command.title, detail, hit.platelet.icon, "${command.words[0]} ")
+}
+
+pub fn lead_guesses(all: [Platelet], off: [str], links: [QuickLink], lead: Lead) -> Vec<Row> {
+    let out: Vec<Row> = []
+    if lead.word.len() < LEAD_LEAST || !lead.rest.is_empty() { return out }
+    for one in all {
+        if platelet_among(off, one.id) { continue }
+        for command in one.commands {
+            for word in command.words {
+                if out.len() < LEAD_HINTS && word != lead.word && word.starts_with(lead.word) {
+                    out.push(row_hint("${one.id}/${command.id}", command.title, lead_example(command), one.icon, if command.takes is .None { word.clone() } else { "$word " }))
+                    break
+                }
+            }
+        }
+    }
+    if platelet_among(off, "quick-links") { return out }
+    for one in links { if out.len() < LEAD_HINTS && one.word != lead.word && one.word.starts_with(lead.word) { out.push(row_hint("link/${one.word}", one.name, one.address, "link", "${one.word} ")) } }
+    out
+}
+
+pub fn lead_rows(p: Platelet, input: str, rows: [PlateletRow]) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let ordered: Vec<PlateletRow> = []
+    for one in rows { ordered.push(one.clone()) }
+    ordered.sort_by { a, b => b.score.cmp(a.score) }
+    for one in ordered {
+        let acts: Vec<RowAct> = []
+        if !one.copy.is_empty() { acts.push(RowAct { label: "Copy", act: RowDo.Copy { text: one.copy.clone() } }) }
+        if one.open.starts_with("/") { acts.push(RowAct { label: "Show in folder", act: RowDo.Reveal { path: one.open.clone() } }) } else if !one.open.is_empty() { acts.push(RowAct { label: "Open", act: RowDo.Open { address: one.open.clone() } }) }
+        for id in one.actions {
+            for action in p.actions { if action.id == id { acts.push(RowAct { label: action.title.clone(), act: RowDo.Run { platelet: p.id.clone(), step: id.clone(), input: input.clone(), row: one.id.clone(), ends: action.effect is .Ends } }) } }
+        }
+        if one.copy.is_empty() { acts.push(RowAct { label: "Copy the line", act: RowDo.Copy { text: one.title.clone() } }) }
+        out.push(Row { body: one.body.clone(), ..row_make("${p.id}/${one.id}", one.title, one.detail, p.icon, acts) })
+    }
+    out
+}

@@ -1,0 +1,91 @@
+namespace blood_type
+
+const FORGE_MS: u64 = 600_000
+const FORGE_OUTPUT: u64 = 1_048_576
+const FORGE_CHECK_MS: u64 = 10_000
+const FORGE_CHECK_OUTPUT: u64 = 65_536
+const FORGE_PARSE: str = "import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read(), 'script')"
+
+fn forge_drafts(h: PlateletHost) -> str { "${h.data}/platelet-drafts" }
+
+fn forge_work(h: PlateletHost) -> str { "${forge_drafts(h)}/work" }
+
+fn forge_clear(path: str) needs { std.sys.Fs } fails { Trouble } {
+    if !(std.sys.Fs.exists(path) ?? true) { return }
+    std.sys.Fs.remove_tree(path) catch { std.sys.IoError { kind, .. } => fail .Broken { why: "the draft folder cannot be cleared: ${kind.message()}" } }
+}
+
+fn forge_ready(h: PlateletHost, old: Option<PlateletFound>) needs { std.sys.Fs } fails { Trouble } {
+    let work = forge_work(h)
+    forge_clear(work)?
+    std.sys.Fs.make_dir_all(work) catch { std.sys.IoError { kind, .. } => fail .Broken { why: "the draft folder cannot be made: ${kind.message()}" } }
+    let .Some(one) = old else { return }
+    for file in one.files {
+        let to = "$work/$file"
+        let held: Result<Vec<u8>, std.sys.IoError> = try std.sys.Fs.read("${one.folder}/$file")
+        let .Ok(bytes) = move held else { fail .Broken { why: "a file of ${one.platelet.name} cannot be read" } }
+        files_replace(platelet_parent(to), to, bytes.view_of(), "the draft")?
+    }
+}
+
+fn forge_syntax(h: PlateletHost, work: str, file: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let read: Option<str> = try std.sys.Fs.read_text("$work/$file")
+    let .Some(text) = move read else { return "$file is no text" }
+    if !text.starts_with("#!") { return "$file needs a first line that names its program, such as #!/usr/bin/env bash" }
+    let first = text[0..text.find("\n") ?? text.len()].clone()
+    let argv: Vec<str> = if first.contains("python") { [platelet_program(h, "python3"), "-I", "-c", FORGE_PARSE, "$work/$file"] } else if first.ends_with("bash") || first.ends_with("/sh") || first.ends_with(" sh") { ["/bin/bash", "-n", "$work/$file"] } else { [] }
+    if argv.is_empty() { return "" }
+    if argv[0].is_empty() { return "$file needs python3, which is not on this computer. Write it in bash" }
+    let asked = try run(argv, FORGE_CHECK_OUTPUT, FORGE_CHECK_MS, { => false })
+    match asked {
+        .Ok(said) => if said.ok() { "" } else { "$file cannot be read by its program: ${platelet_cut(std.text.replace(std.text.trim(said.errors), "$work/", ""), 600)}" }
+        .Err(why) => "$file could not be checked: ${trouble_sentence(why)}"
+    }
+}
+
+fn forge_check(h: PlateletHost, others: [Platelet], old: Option<Platelet>) -> (PlateletFound, Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let work = forge_work(h)
+    let found = platelet_look_as(h, work, "")
+    for file in found.files { if file.starts_with("scripts/") { let _ = try run(["/bin/chmod", "700", "$work/$file"], FORGE_CHECK_OUTPUT, FORGE_CHECK_MS, { => false }) } }
+    found = platelet_look_as(h, work, "")
+    let out: Vec<str> = [if one.line > 0 { "platelet.yml:${one.line}: ${one.what}" } else { one.what.clone() } for one in found.faults]
+    for line in forge_clashes(found.platelet, others, old) { out.push(line.clone()) }
+    for name in found.platelet.may.programs { if platelet_program(h, name).is_empty() { out.push("the program $name is not on this computer. Do it without") } }
+    for file in found.files {
+        if !file.starts_with("scripts/") { continue }
+        let fault = forge_syntax(h, work, file)
+        if !fault.is_empty() { out.push(fault) }
+    }
+    out.truncate(24)
+    (found, out)
+}
+
+fn forge_run(maker: ChatMaker, folder: str, prompt: str, stop: () -> bool) -> bool needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let output = run_fed(maker.argv, maker.env, folder, prompt, FORGE_OUTPUT, FORGE_MS, stop) catch {
+        Trouble.TimedOut { .. } => fail .TimedOut { what: maker.name.clone() }
+        other => fail other
+    }
+    if output.stopped { return false }
+    if !output.ok() {
+        fail .Broken { why: platelet_end(maker.name, if std.text.trim(output.errors).is_empty() { output.text() } else { output.errors }) }
+    }
+    true
+}
+
+fn forge_settle(h: PlateletHost, id: str, old: bool) needs { std.sys.Fs } fails { Trouble } {
+    if !platelet_is_id(id) { fail .Refused { why: "this is no platelet id" } }
+    let target = "${platelets_folder(h)}/$id"
+    let before = "${forge_drafts(h)}/before-$id"
+    let made: Option<()> = try std.sys.Fs.make_dir_all(platelets_folder(h))
+    if made is .None { fail .Broken { why: "the folder for platelets cannot be made" } }
+    if !old && (std.sys.Fs.exists(target) ?? true) { fail .Refused { why: "there is a folder named $id already" } }
+    if old {
+        forge_clear(before)?
+        std.sys.Fs.rename(target, before) catch { std.sys.IoError { kind, .. } => fail .Broken { why: "the version before cannot be kept: ${kind.message()}" } }
+    }
+    let moved = try std.sys.Fs.rename(forge_work(h), target)
+    if moved is .Err(e) {
+        if old { let _ = try std.sys.Fs.rename(before, target) }
+        fail .Broken { why: "the platelet cannot be put in its place: ${e.kind.message()}" }
+    }
+}

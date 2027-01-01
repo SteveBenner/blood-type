@@ -245,7 +245,7 @@ pub layer blood_type.Desk.Win(move env: std.sys.EnvMap): blood_type.Desk needs {
         if !(verb is .Open | .Switch) { fail .Unsupported { what: "this action" } }
         match entry.kind {
             .App | .Folder | .File => start_target(env, entry.path)?
-            .Emoji | .Action | .Clip => fail .Unsupported { what: "opening this kind of result" }
+            .Emoji | .Action | .Clip | .Chat | .Math | .Row => fail .Unsupported { what: "opening this kind of result" }
         }
     }
 
@@ -260,6 +260,8 @@ pub layer blood_type.Desk.Win(move env: std.sys.EnvMap): blood_type.Desk needs {
             .Trash => fail .Unsupported { what: "the Recycle Bin on Windows" }
         }
     }
+
+    fn to_front(_holder: blood_type.ChatHolder, _startup: Option<str>) -> bool fails { blood_type.Trouble } { false }
 
     fn choices(_entry: blood_type.Entry) -> Vec<blood_type.Entry> { [] }
 

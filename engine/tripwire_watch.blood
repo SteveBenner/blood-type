@@ -1,0 +1,118 @@
+namespace blood_type
+
+const TRIPWIRE_LOOK_NS: u64 = 5_000_000_000
+
+struct TripwireDesk {
+    host: PlateletHost
+    held: Vec<Tripwire> = []
+    looked_at: u64 = 0
+    told: Vec<(str, str)> = []
+    rings: Vec<Ring> = []
+    flight: FlightDesk = FlightDesk {}
+}
+
+fn tripwires_keep(mail: Mail, d: TripwireDesk, at: Places) needs { std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let saved = try tripwires_save(d.host, d.held)
+    if saved is .Err(why) { note(at, "tripwires_unsaved", [("why", trouble_name(why))]) }
+    mail.answer(.TripwiresSeen { held: d.held.clone() })
+}
+
+fn tripwires_set(mail: Mail, mut d: TripwireDesk, at: Places, input: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Net } fails { Trouble } {
+    if d.held.len() >= TRIPWIRES_MAX { fail .Refused { why: "there are $TRIPWIRES_MAX tripwires already" } }
+    let read: Option<Tripwire> = try std.json.decode(input)
+    let .Some(one) = move read else { fail .Broken { why: "this tripwire cannot be read" } }
+    let id: u64 = 1
+    for held in d.held { id = std.num.max(id, held.id + 1) }
+    d.held.push(Tripwire { id, seen: 0, missed: 0, ..one.clone() })
+    d.looked_at = 0
+    tripwires_keep(mail, d, at)
+    "Tripwire set"
+}
+
+fn tripwires_drop(mail: Mail, mut d: TripwireDesk, at: Places, row: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Net } fails { Trouble } {
+    let id = std.num.parse_u64(row) ?? 0
+    let kept: Vec<Tripwire> = []
+    for one in d.held { if one.id != id { kept.push(one.clone()) } }
+    if kept.len() == d.held.len() { fail .Missing { what: "this tripwire. It may have gone off" } }
+    d.held = kept
+    tripwires_keep(mail, d, at)
+    "Tripwire is off"
+}
+
+fn tripwire_tells(d: TripwireDesk, at: Places, title: str, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let told = try desk_tell(d.host.mac, title, text)
+    if told is .Err(why) { note(at, "tripwire_silent", [("why", trouble_name(why))]) }
+}
+
+fn tripwire_goes(mut d: TripwireDesk, at: Places, one: Tripwire, places: [ChatPlace]) needs { Chats, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let title = "${one.watch_name} ${tripwire_state(one.when)}"
+    if one.tell.is_empty() {
+        tripwire_tells(d, at, title, if one.text.is_empty() { "You asked to be told." } else { one.text.clone() })
+        return
+    }
+    let .Some(place) = tripwire_place(places, one.tell, 0) else {
+        tripwire_tells(d, at, title, "${one.tell_name} is closed, so it was not told: ${one.text}")
+        return
+    }
+    let sent: Result<(), Trouble> = try Chats.relay(place, one.text)
+    match sent {
+        .Ok(_) => {
+            d.told.push((place.id.clone(), one.tell_name.clone()))
+            if d.flight.on { flight_keep(d.host, at, [flight_note("sent", place, one.text)]) }
+            if d.told.len() > TRIPWIRES_MAX { d.told.drop_front(1) }
+            tripwire_tells(d, at, title, "${one.tell_name} is being told: ${one.text}")
+        }
+        .Err(why) => {
+            note(at, "tripwire_unsent", [("why", trouble_name(why))])
+            tripwire_tells(d, at, title, "${one.tell_name} was not told. ${trouble_sentence(why)}")
+        }
+    }
+}
+
+fn tripwires_look(mail: Mail, mut d: TripwireDesk, at: Places) needs { Chats, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    let now = std.sys.Clock.now()
+    let due = !d.held.is_empty() && (d.looked_at == 0 || now >= d.looked_at + TRIPWIRE_LOOK_NS)
+    if !due && !flight_due(d.flight, now) { return }
+    if due { d.looked_at = now }
+    let list = Chats.claude_open()
+    if list.trouble is .Some(_) {
+        d.flight.looked_at = now
+        return
+    }
+    flight_see(mut d.flight, d.host, at, list.places)
+    if !due { return }
+    let kept: Vec<Tripwire> = []
+    let gone: Vec<(Tripwire, TripwireStep)> = []
+    for held in d.held {
+        let one = held.clone()
+        let step = tripwire_look(mut one, list.places)
+        if step is .Waits { kept.push(one) } else { gone.push((one, step)) }
+    }
+    d.held = kept
+    if gone.is_empty() { return }
+    tripwires_keep(mail, d, at)
+    for (one, step) in gone {
+        if step is .Fires { tripwire_goes(mut d, at, one, list.places) } else { tripwire_tells(d, at, "${one.watch_name} closed", "It did not come to: ${tripwire_title(one)}. The tripwire is off.") }
+    }
+}
+
+fn tripwires_hear(mut d: TripwireDesk, at: Places, news: ChatNews) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let name = ""
+    for one in d.told { if one.0 == news.id { name = one.1.clone() } }
+    if name.is_empty() { return }
+    let bad = match news.word {
+        .Lost { why } => "The message was not delivered. $why"
+        .Held { text } => if text.is_empty() { "It holds the message until you allow it there." } else { text.clone() }
+        .Reached { .. } | .Answer { .. } => ""
+    }
+    d.told = [one.clone() for one in d.told if one.0 != news.id]
+    if !bad.is_empty() { tripwire_tells(d, at, name, bad) }
+}
+
+fn tripwires_wait(d: TripwireDesk) -> Option<u64> needs { std.sys.Clock } {
+    if d.held.is_empty() && !d.flight.on { return .None }
+    let next = std.u64.MAX
+    if !d.held.is_empty() { next = d.looked_at + TRIPWIRE_LOOK_NS }
+    if d.flight.on { next = std.num.min(next, d.flight.looked_at + flight_rest(d.flight)) }
+    .Some(std.num.clamp(next.saturating_sub(std.sys.Clock.now()), 1_000_000, FLIGHT_REST_NS))
+}

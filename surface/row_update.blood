@@ -1,0 +1,206 @@
+namespace blood_type
+
+priv const ROW_SURE_MS: u64 = 600
+
+pub fn rows_count(s: blood_type.State) -> u64 {
+    let count: u64 = 0u64
+    for one in s.panel.hits { if one.entry.kind is .Row { count += 1u64 } }
+    count
+}
+
+pub fn row_of(s: blood_type.State, entry: Entry) -> Option<Row> {
+    if !(entry.kind is .Row) { return .None }
+    for one in s.panel.leads { if one.entry.id == entry.id { return .Some(one.clone()) } }
+    .None
+}
+
+pub fn rows_lead(s: blood_type.State) -> bool { s.panel.lead_serial == s.panel.query_serial && s.panel.page_serial == s.panel.query_serial }
+
+pub fn rows_ask(mut s: blood_type.State, query: Query) {
+    s.panel.sure = ""
+    s.panel.act_due = false
+    if !(query.mode is .All) || query.text.is_empty() {
+        s.panel.leads = []
+        s.panel.lead_serial = query.serial
+        return
+    }
+    s.shared.ask(Ask.FindRows { text: query.text.clone(), serial: query.serial })
+}
+
+pub fn rows_place(mut s: blood_type.State) {
+    let plain: Vec<Hit> = []
+    for one in s.panel.hits { if !(one.entry.kind is .Row) { plain.push(one.clone()) } }
+    let at: u64 = 0u64
+    let word = lead_of(panel_typed(s)).word
+    if s.panel.lead_bare { while at < plain.len() && plain[at].entry.kind is .App && std.text.lower(plain[at].entry.name).contains(word) { at += 1u64 } }
+    let out: Vec<Hit> = []
+    for i in 0..plain.len() + 1u64 {
+        if i == at { for row in s.panel.leads { out.push(Hit { entry: row.entry.clone(), score: 0, marks: [] }) } }
+        if i < plain.len() { out.push(plain[i].clone()) }
+    }
+    s.panel.hits = out
+    s.panel.verdict = if s.panel.leads.is_empty() { s.panel.page_verdict.clone() } else { .Quiet }
+}
+
+priv fn row_known(s: blood_type.State) -> bool {
+    let word = lead_of(s.panel.field.value).word
+    for one in s.shared.lead_words { if one == word { return true } }
+    false
+}
+
+pub fn rows_waits(mut s: blood_type.State, entry: Option<Entry>) -> bool {
+    if !(s.panel.mode is .All) || rows_lead(s) { return false }
+    let row = entry is .Some(on) && on.kind is .Row
+    if !row && !row_known(s) { return false }
+    s.panel.act_due = true
+    true
+}
+
+pub fn row_enter(mut s: blood_type.State, entry: Entry, at: u64) {
+    let .Some(row) = row_of(s, entry) else { return }
+    if at >= row.acts.len() { return }
+    let act = row.acts[at].act.clone()
+    if row_busy(s) || ring_early(s, entry) { return }
+    if row_ends(act) {
+        let key = "$at ${entry.id}"
+        let now = std.num.max(s.shared.now_ns, 1u64)
+        let early = s.shared.now_ns < s.panel.sure_at + panel_ns(ROW_SURE_MS)
+        if s.panel.sure != key || early {
+            s.panel.sure = key
+            s.panel.sure_at = now
+            return
+        }
+    }
+    s.panel.sure = ""
+    row_do(mut s, entry, act)
+}
+
+pub fn row_do(mut s: blood_type.State, entry: Entry, act: RowDo) {
+    match act {
+        .Nothing => (),
+        .Copy { text } => panel_launch(mut s, Entry { words: text.clone(), ..entry.clone() }, .Copy),
+        .Open { address } => {
+            s.shared.ask(Ask.OpenPage { address: address.clone() })
+            panel_close(mut s)
+        },
+        .Reveal { path } => panel_ask(mut s, Entry { kind: .File, path: path.clone(), ..entry.clone() }, .Reveal),
+        .Fill { text } => row_fill(mut s, text),
+        .Again => {
+            s.panel.holding = true
+            panel_find(mut s)
+        },
+        .Settings => {
+            let action = Entry { kind: .Action, id: ACTION_PLATELETS, name: "", detail: "", path: "", icon: "", words: "" }
+            s.shared.wish(Wish.Open { entry: action, verb: .Run, query: "" })
+            panel_close(mut s)
+        },
+        .Prompt { name } => prompt_send(mut s, name),
+        .KeepPrompt { name, text } => s.shared.ask(Ask.KeepPrompt { name: name.clone(), text: text.clone(), was: "" }),
+        .Visit { id } => agent_visit(mut s, id),
+        .Message { id } => agent_message(mut s, id),
+        .NewChat { title, text } => flight_chat(mut s, title, text),
+        .Reply { ring, reply } => ring_reply(mut s, ring, reply),
+        .Forge { text } => forge_ask(mut s, text),
+        .StopForge => s.shared.ask(Ask.StopForge),
+        .Platelet { id } => {
+            forge_look(mut s, id)
+            row_do(mut s, entry, RowDo.Settings)
+        },
+        .WriteReply { ring } => {
+            s.panel.ring_write = ring.clone()
+            row_fill(mut s, "")
+        },
+        .Run { platelet, step, input, row, ends: _ } => {
+            s.panel.failure = ""
+            s.panel.said_at = 0u64
+            s.panel.run_serial = s.panel.query_serial
+            s.shared.ask(Ask.RunRow { platelet: platelet.clone(), step: step.clone(), input: input.clone(), row: row.clone(), serial: s.panel.query_serial })
+        },
+    }
+}
+
+pub fn row_fill(mut s: blood_type.State, text: str) {
+    s.panel.field.set(text)
+    s.panel.failure = ""
+    s.panel.holding = false
+    s.panel.peek = false
+    s.panel.preview_scroll = 0u64
+    panel_find(mut s)
+    panel_resize(mut s)
+}
+
+pub fn row_settle(mut s: blood_type.State) {
+    if !s.panel.act_due || !rows_lead(s) { return }
+    s.panel.act_due = false
+    let .Some(entry) = panel_entry(s) else { return }
+    if entry.kind is .Row { row_enter(mut s, entry, 0u64) } else if !(entry.kind is .Folder || entry.kind is .Chat) { panel_launch(mut s, entry, entry.verb) }
+}
+
+pub fn rows_hear(mut s: blood_type.State, serial: u64, rows: Vec<Row>, bare: bool) {
+    if serial != s.panel.query_serial || !s.panel.shown { return }
+    let again = s.panel.lead_serial == serial
+    let first = s.panel.chosen == 0u64 && !again
+    let held = if s.panel.chosen < s.panel.hits.len() { s.panel.hits[s.panel.chosen].entry.id.clone() } else { "" }
+    s.panel.leads = rows.clone()
+    s.panel.lead_bare = bare
+    s.panel.lead_serial = serial
+    if s.panel.page_serial != serial { return }
+    rows_place(mut s)
+    let chosen: u64 = 0u64
+    if !first { for i in 0..s.panel.hits.len() { if s.panel.hits[i].entry.id == held { chosen = i } } }
+    s.panel.chosen = chosen
+    s.panel.mark_at = 0u64
+    panel_relay(mut s)
+    row_settle(mut s)
+}
+
+pub fn row_busy(s: blood_type.State) -> bool { s.panel.run_serial != 0u64 && s.panel.run_serial == s.panel.query_serial }
+
+pub fn row_ran(mut s: blood_type.State, serial: u64, done: str, trouble: str, again: bool, fill: str) {
+    if s.panel.run_serial == serial { s.panel.run_serial = 0u64 }
+    if serial == s.panel.query_serial && rows_own(s) && trouble.is_empty() {
+        if s.panel.shown && !done.is_empty() { panel_say(mut s, done) }
+        return
+    }
+    if !trouble.is_empty() {
+        s.panel.failure = trouble.clone()
+        s.panel.said_at = 0u64
+        return
+    }
+    if serial != s.panel.query_serial || !s.panel.shown { return }
+    if !fill.is_empty() {
+        row_fill(mut s, fill)
+    } else if again {
+        s.panel.holding = true
+        panel_find(mut s)
+    }
+    if done.is_empty() { s.panel.said_at = 0u64 } else { panel_say(mut s, done) }
+}
+
+pub fn rows_seen(mut s: blood_type.State, built: Vec<Platelet>, own: Vec<PlateletFound>) {
+    s.shared.platelets_built = built.clone()
+    s.shared.platelets_own = own.clone()
+    rows_words(mut s)
+}
+
+pub fn rows_words(mut s: blood_type.State) {
+    let words: Vec<str> = []
+    for one in s.shared.platelets_built { for command in one.commands { for word in command.words { words.push(word.clone()) } } }
+    for one in s.shared.platelets_own { for command in one.platelet.commands { for word in command.words { words.push(word.clone()) } } }
+    for one in s.shared.settings.quick_links { words.push(one.word.clone()) }
+    s.shared.lead_words = words
+}
+
+pub fn row_word(row: Row) -> str {
+    if row.acts.is_empty() { return "" }
+    let label = row.acts[0u64].label.clone()
+    if label.len() <= 8u64 { return label }
+    let cut = label.find(" ") ?? label.len()
+    label[0u64..cut].clone()
+}
+
+pub fn row_sure(s: blood_type.State, entry: Entry) -> str {
+    let .Some(row) = row_of(s, entry) else { return "" }
+    for i in 0..row.acts.len() { if s.panel.sure == "$i ${entry.id}" { return row.acts[i].label.clone() } }
+    ""
+}

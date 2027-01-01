@@ -1,0 +1,152 @@
+namespace blood_type
+
+priv const ROWS_FRESH_MS: u64 = 1_500
+
+pub fn rows_own(s: blood_type.State) -> bool { s.panel.mode is .Prompts || s.panel.mode is .Agents || s.panel.mode is .Ring || s.panel.mode is .Make }
+
+priv fn rows_groups(s: blood_type.State) -> Vec<RowGroup> {
+    if s.panel.mode is .Prompts { return [RowGroup { title: "", rows: prompt_rows(s.shared.prompts.view_of(), panel_typed(s), s.shared.chats, s.wall_s) }] }
+    if s.panel.mode is .Ring && ring_open(s) is .Some(ring) { return [ring_writing(ring, s.panel.field.value)] }
+    if s.panel.mode is .Make { return [RowGroup { title: "", rows: forge_rows(panel_typed(s), s.shared.forge, [one.platelet.clone() for one in s.shared.platelets_own if one.faults.is_empty()], s.shared.chats) }] }
+    let out: Vec<RowGroup> = []
+    if panel_typed(s).is_empty() { for one in s.shared.rings { out.push(ring_group(one)) } }
+    if s.panel.mode is .Ring { return out }
+    for one in agent_groups(send_places(s).view_of(), s.shared.tripwires.view_of(), panel_typed(s), s.shared.places.home, s.wall_s) { out.push(RowGroup { title: one.title.clone(), rows: one.rows.clone() }) }
+    out
+}
+
+priv fn rows_place_own(mut s: blood_type.State, held: str) {
+    let hits: Vec<Hit> = []
+    let leads: Vec<Row> = []
+    let headings: Vec<PanelHeading> = []
+    let tops: Vec<f32> = []
+    let y: f32 = if s.panel.mode is .Prompts || s.panel.mode is .Make { 6.0 } else { 0.0 }
+    for group in rows_groups(s) {
+        if !group.title.is_empty() {
+            headings.push(PanelHeading { y, title: group.title.clone() })
+            y += PANEL_HEADING
+        }
+        for row in group.rows {
+            tops.push(y)
+            y += PANEL_ROW
+            hits.push(Hit { entry: row.entry.clone(), score: 0, marks: [] })
+            leads.push(row.clone())
+        }
+    }
+    s.panel.leads = leads
+    s.panel.lead_serial = s.panel.query_serial
+    s.panel.lead_bare = false
+    let loads = s.panel.mode is .Agents && s.panel.send.loading
+    s.panel.verdict = if hits.is_empty() && !loads { .NoAgents } else { .Quiet }
+    s.panel.chosen = 0u64
+    for i in 0..hits.len() { if hits[i].entry.id == held { s.panel.chosen = i } }
+    send_lay(mut s, hits, headings, tops, loads)
+}
+
+priv fn rows_held(s: blood_type.State) -> str { if s.panel.chosen < s.panel.hits.len() && s.panel.hits[s.panel.chosen].entry.kind is .Row { s.panel.hits[s.panel.chosen].entry.id.clone() } else { "" } }
+
+pub fn rows_find_own(mut s: blood_type.State) {
+    let now = std.num.max(s.shared.now_ns, 1u64)
+    if s.panel.mode is .Agents {
+        send_ask(mut s, now)
+    } else if s.panel.mode is .Ring || s.panel.mode is .Make {
+        s.panel.holding = false
+    } else if s.panel.prompts_at == 0u64 || !panel_within(now, s.panel.prompts_at, ROWS_FRESH_MS) {
+        s.panel.prompts_at = now
+        s.shared.ask(Ask.FindPrompts)
+    }
+    rows_place_own(mut s, if s.panel.holding { rows_held(s) } else { "" })
+    s.panel.holding = false
+}
+
+pub fn rows_renew(mut s: blood_type.State) {
+    if !s.panel.shown || s.panel.closing_at != 0u64 || !rows_own(s) { return }
+    let first = s.panel.chosen == 0u64 && !s.panel.pointer_moved
+    rows_place_own(mut s, if first && s.panel.mode is .Agents && !s.panel.send.settled { "" } else { rows_held(s) })
+}
+
+pub fn forge_seen(mut s: blood_type.State, forge: Forge) {
+    s.shared.forge = forge.clone()
+    if s.panel.mode is .Make { rows_renew(mut s) }
+}
+
+pub fn forge_ask(mut s: blood_type.State, text: str) {
+    s.shared.forge = Forge { stage: .Writing, text: text.clone() }
+    s.shared.ask(Ask.Forge { text: text.clone() })
+    row_fill(mut s, "make: ")
+}
+
+pub fn forge_look(mut s: blood_type.State, id: str) {
+    for i in 0..s.shared.platelets_own.len() { if s.shared.platelets_own[i].platelet.id == id { s.settings.platelet_open = .Some(i) } }
+    if s.shared.forge.id == id { s.shared.forge = Forge {} }
+}
+
+pub fn prompts_seen(mut s: blood_type.State, prompts: Vec<Prompt>) {
+    s.shared.prompts = prompts.clone()
+    if s.panel.mode is .Prompts { rows_renew(mut s) }
+}
+
+pub fn tripwires_seen(mut s: blood_type.State, held: Vec<Tripwire>) {
+    s.shared.tripwires = held.clone()
+    if s.panel.mode is .Agents { rows_renew(mut s) }
+}
+
+pub fn prompt_kept(mut s: blood_type.State, name: str) {
+    if !s.panel.shown || s.panel.closing_at != 0u64 || !(s.panel.mode is .Prompts) { return }
+    row_fill(mut s, "# ")
+    for i in 0..s.panel.hits.len() { if s.panel.hits[i].entry.id == "prompt/$name" { s.panel.chosen = i } }
+    panel_say(mut s, "Prompt saved")
+}
+
+pub fn prompt_send(mut s: blood_type.State, name: str) {
+    let .Some(one) = prompt_find(s.shared.prompts.view_of(), name) else { return }
+    if one.text.is_empty() {
+        s.panel.failure = "${one.name} is empty. Write its text first."
+        return
+    }
+    s.panel.send.message = one.text.clone()
+    s.panel.send.prompt = one.name.clone()
+    s.panel.send.fresh = false
+    s.panel.send.seeking = true
+    s.panel.mode = .Send
+    s.panel.hits = []
+    row_fill(mut s, "")
+}
+
+pub fn flight_chat(mut s: blood_type.State, title: str, text: str) {
+    s.panel.send.message = text.clone()
+    s.panel.send.prompt = title.clone()
+    s.panel.send.fresh = true
+    s.panel.send.seeking = true
+    s.panel.mode = .Send
+    s.panel.hits = []
+    row_fill(mut s, "")
+}
+
+pub fn prompt_draft(mut s: blood_type.State, name: str) {
+    let .Some(one) = prompt_find(s.shared.prompts.view_of(), name) else { return }
+    if !s.shared.chats { return }
+    if prompt_is_long(one.text) || one.text.is_empty() {
+        prompt_send(mut s, name)
+        return
+    }
+    s.panel.send.drafted = one.name.clone()
+    row_fill(mut s, "> ${one.text}")
+}
+
+pub fn prompt_from_message(mut s: blood_type.State) {
+    let text = if s.panel.mode is .Send && !send_seeks(s) { chat_text(s.panel.field.value) } else if s.panel.mode is .All { std.text.trim(s.panel.field.value) } else { "" }
+    if text.is_empty() { return }
+    row_fill(mut s, "# ${prompt_auto_name(text)} = $text")
+}
+
+pub fn agent_visit(mut s: blood_type.State, id: str) {
+    let .Some(place) = ring_place(s, id) ?? send_place(s, id) else { return }
+    s.shared.wish(Wish.Visit { place: place })
+    panel_close(mut s)
+}
+
+pub fn agent_message(mut s: blood_type.State, id: str) {
+    s.panel.send.pick = id.clone()
+    row_fill(mut s, "> ")
+}

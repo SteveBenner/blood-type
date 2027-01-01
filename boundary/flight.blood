@@ -1,0 +1,59 @@
+namespace blood_type
+
+const FLIGHT_BYTES: u64 = 4_194_304
+
+fn flight_folder(h: PlateletHost) -> str { "${h.data}/flight" }
+
+fn flight_file_day(at: i64) -> str {
+    let date = std.time.civil_from_days(at.div_floor(86_400))
+    let month = date.month.to_u64()
+    let day = date.day.to_u64()
+    "${date.year}-${if month < 10 { "0" } else { "" }}$month-${if day < 10 { "0" } else { "" }}$day"
+}
+
+fn flight_write(h: PlateletHost, notes: [FlightNote]) needs { std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    if notes.is_empty() { return }
+    let text = ""
+    for one in notes { text.push("${std.json.encode(one)}\n") }
+    let path = "${flight_folder(h)}/${flight_file_day(platelet_now())}.jsonl"
+    try {
+        std.sys.Fs.make_dir_all(flight_folder(h))?
+        if log_size(path) + text.len() > FLIGHT_BYTES { return }
+        let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.Append, 0o600)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+    } catch {
+        std.sys.IoError { kind, .. } => fail .Broken { why: "the history cannot be written: ${kind.message()}" }
+    }
+}
+
+pub fn flight_read(h: PlateletHost, from: i64, to: i64) -> Vec<FlightNote> needs { std.sys.Fs } {
+    let out: Vec<FlightNote> = []
+    let day = from.div_floor(86_400)
+    while day <= to.div_floor(86_400) {
+        let held: Result<std.bytes.Bytes, std.sys.IoError> = try std.sys.Fs.read_regular_bounded("${flight_folder(h)}/${flight_file_day(day * 86_400)}.jsonl", FLIGHT_BYTES)
+        if held is .Ok(bytes) {
+            for line in std.text.split_views(std.text.from_utf8_lossy(bytes.view_of()), "\n") {
+                let one: Option<FlightNote> = try std.json.decode(line)
+                if one is .Some(found) { out.push(found.clone()) }
+            }
+        }
+        day += 1
+    }
+    flight_names(out)
+}
+
+fn flight_files(h: PlateletHost) -> Vec<str> needs { std.sys.Fs } {
+    let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(flight_folder(h))
+    let .Some(entries) = move listed else { return [] }
+    [one.name.clone() for one in entries if one.kind is .File && one.name.len() == 16 && one.name.ends_with(".jsonl")]
+}
+
+fn flight_drop(h: PlateletHost, before: str) -> u64 needs { std.sys.Fs } {
+    let left: u64 = 0
+    for name in flight_files(h) {
+        if !before.is_empty() && !(name < before) { continue }
+        if (try std.sys.Fs.remove("${flight_folder(h)}/$name")) is .Err(_) { left += 1 }
+    }
+    left
+}

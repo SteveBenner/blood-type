@@ -1,0 +1,57 @@
+namespace blood_type
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct QuickLink {
+    word: str
+    name: str
+    address: str
+}
+
+@derive(std.Eq, std.Show)
+pub enum RowDo {
+    Nothing
+    Copy { text: str }
+    Open { address: str }
+    Reveal { path: str }
+    Fill { text: str }
+    Again
+    Settings
+    Prompt { name: str }
+    KeepPrompt { name: str, text: str }
+    Visit { id: str }
+    Message { id: str }
+    NewChat { title: str, text: str }
+    Reply { ring: str, reply: RingReply }
+    Forge { text: str }
+    StopForge
+    Platelet { id: str }
+    WriteReply { ring: str }
+    Run { platelet: str, step: str, input: str, row: str, ends: bool }
+}
+
+@derive(std.Eq, std.Show)
+pub struct RowAct {
+    label: str
+    act: RowDo
+}
+
+@derive(std.Eq, std.Show)
+pub struct Row {
+    entry: Entry
+    acts: Vec<RowAct>
+    body: str = ""
+    note: str = ""
+    count: u64 = 0
+}
+
+pub fn row_make(id: str, name: str, detail: str, icon: str, move acts: Vec<RowAct>) -> Row {
+    Row { entry: Entry { kind: .Row, id: id.clone(), name: name.clone(), detail: detail.clone(), path: "", icon: icon.clone(), words: "", verb: .Pick }, acts: move acts }
+}
+
+pub fn row_hint(id: str, name: str, detail: str, icon: str, fill: str) -> Row {
+    row_make(id, name, detail, icon, [RowAct { label: "Fill in", act: RowDo.Fill { text: fill.clone() } }])
+}
+
+pub fn row_plain(id: str, name: str, detail: str, icon: str) -> Row { row_make(id, name, detail, icon, []) }
+
+pub fn row_ends(act: RowDo) -> bool { act is .Run { ends, .. } && ends }

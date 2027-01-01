@@ -1,0 +1,98 @@
+namespace blood_type
+
+const PLATELET_BODY_MAX: u64 = 65_536
+const PLATELET_COPY_MAX: u64 = 32_000
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct PlateletRow {
+    id: str
+    title: str
+    detail: str = ""
+    copy: str = ""
+    open: str = ""
+    actions: Vec<str> = []
+    body: str = ""
+    score: i64 = 0
+}
+
+@derive(std.Json)
+struct PlateletLine {
+    row: Option<PlateletRow> = .None
+    note: str = ""
+    trouble: str = ""
+    done: str = ""
+}
+
+@derive(std.Json)
+pub struct PlateletAsk {
+    platelet: i64 = PLATELET_CONTRACT
+    command: str
+    input: str = ""
+    row: str = ""
+    rows: Vec<PlateletRow> = []
+    system: str
+    from: str = "user"
+}
+
+@derive(std.Eq, std.Show)
+pub struct PlateletSaid {
+    rows: Vec<PlateletRow> = []
+    note: str = ""
+    trouble: str = ""
+    done: str = ""
+}
+
+fn platelet_cut(text: str, most: u64) -> str {
+    let plain = std.text.trim(text)
+    if plain.len() <= most { return plain }
+    let end = most
+    while end > 0 && !std.text.is_char_boundary(plain, end) { end -= 1 }
+    plain[0..end].clone()
+}
+
+fn platelet_one_line(text: str, most: u64) -> str { platelet_cut(std.text.join(std.text.split_whitespace(text), " "), most) }
+
+fn platelet_may_open(address: str) -> bool {
+    if address.contains("\n") || address.len() > 4_000 { return false }
+    address.starts_with("https://") || address.starts_with("http://") || (address.starts_with("/") && !address.contains("/../"))
+}
+
+fn platelet_row(row: PlateletRow, known: [PlateletAction]) -> PlateletRow {
+    let actions: Vec<str> = []
+    for one in known { if platelet_among(row.actions, one.id) { actions.push(one.id.clone()) } }
+    PlateletRow {
+        id: row.id.clone()
+        title: platelet_one_line(row.title, 200)
+        detail: platelet_one_line(row.detail, 300)
+        copy: platelet_cut(row.copy, PLATELET_COPY_MAX)
+        open: if platelet_may_open(row.open) { row.open.clone() } else { "" }
+        actions
+        body: platelet_cut(row.body, PLATELET_BODY_MAX)
+        score: std.num.clamp(row.score, 0, 100)
+    }
+}
+
+pub fn platelet_said(output: str, known: [PlateletAction], most: u64) -> PlateletSaid {
+    let said = PlateletSaid {}
+    let strange: u64 = 0
+    for line in std.text.split(output, "\n") {
+        if std.text.trim(line).is_empty() { continue }
+        let read: Result<PlateletLine, std.json.Bad> = try std.json.decode(line)
+        let .Ok(one) = move read else {
+            strange += 1
+            continue
+        }
+        if one.row is .Some(row) {
+            if row.id.is_empty() || row.id.len() > 200 || std.text.trim(row.title).is_empty() {
+                strange += 1
+            } else if said.rows.len() < most {
+                said.rows.push(platelet_row(row, known))
+            }
+        }
+        if !one.note.is_empty() { said.note = platelet_one_line(one.note, 200) }
+        if !one.trouble.is_empty() { said.trouble = platelet_one_line(one.trouble, 300) }
+        if !one.done.is_empty() { said.done = platelet_one_line(one.done, 200) }
+    }
+    if strange > 0 && said.trouble.is_empty() && said.rows.is_empty() && said.done.is_empty() { said.trouble = "It answered in a form that BloodType does not know." }
+    said
+}

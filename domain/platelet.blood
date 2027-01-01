@@ -1,0 +1,439 @@
+namespace blood_type
+
+pub const PLATELET_CONTRACT: i64 = 1
+const PLATELET_BYTES: u64 = 65_536
+const PLATELET_FAULTS: u64 = 60
+const PLATELET_ROOT_KEYS: [str; 13] = ["platelet", "id", "name", "version", "icon", "about", "author", "license", "systems", "commands", "actions", "may", "model"]
+pub const PLATELET_ICONS: [str; 16] = ["app", "chat", "code", "date", "file", "folder", "key", "link", "list", "picture", "platelet", "port", "prompt", "text", "timer", "tripwire"]
+const PLATELET_SECRETS: [str; 9] = ["~/.ssh", "~/.gnupg", "~/.password-store", "~/.aws", "~/.local/share/keyrings", "~/Library/Keychains", "~/.config/blood-type", "~/.local/share/blood-type", "~/Library/Application Support/blood-type"]
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Effect { Reads, Changes, Ends }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum PlateletKind { Text, Number, Port, Duration, File, Folder }
+
+@derive(std.Eq, std.Show)
+pub struct PlateletRun {
+    script: str = ""
+    built_in: str = ""
+    words: Vec<str> = []
+}
+
+@derive(std.Eq, std.Show)
+pub struct PlateletInput {
+    name: str
+    kind: PlateletKind
+    needed: bool
+    example: str
+}
+
+@derive(std.Eq, std.Show)
+pub struct PlateletCommand {
+    id: str
+    words: Vec<str>
+    title: str
+    takes: Option<PlateletInput>
+    typing: bool
+    by: PlateletRun
+    effect: Effect
+    for_agents: bool
+    after: str
+    seconds: u64
+    rows: u64
+}
+
+@derive(std.Eq, std.Show)
+pub struct PlateletAction {
+    id: str
+    title: str
+    by: PlateletRun
+    effect: Effect
+}
+
+@derive(std.Eq, std.Show)
+pub struct PlateletMay {
+    read: Vec<str> = []
+    write: Vec<str> = []
+    network: bool = false
+    network_why: str = ""
+    processes: bool = false
+    programs: Vec<str> = []
+}
+
+@derive(std.Eq, std.Show)
+pub struct PlateletModel {
+    used: bool = false
+    why: str = ""
+    steps: Vec<str> = []
+}
+
+@derive(std.Eq, std.Show)
+pub struct Platelet {
+    id: str = ""
+    name: str = ""
+    version: str = ""
+    about: str = ""
+    icon: str = "platelet"
+    author: str = ""
+    license: str = ""
+    systems: Vec<str> = []
+    commands: Vec<PlateletCommand> = []
+    actions: Vec<PlateletAction> = []
+    may: PlateletMay = PlateletMay {}
+    model: PlateletModel = PlateletModel {}
+}
+
+@derive(std.Eq, std.Show)
+pub struct PlateletFault {
+    line: u64
+    what: str
+}
+
+pub struct PlateletRead {
+    platelet: Platelet
+    faults: Vec<PlateletFault>
+}
+
+struct PlateletText {
+    doc: yaml.Doc
+    lines: Vec<u64>
+    faults: Vec<PlateletFault> = []
+    own: bool
+}
+
+fn platelet_lines(doc: yaml.Doc, text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    let line: u64 = 1
+    for i in 0..doc.node_count() {
+        let id = yaml.NodeId { idx: i.to_u32() }
+        if doc.kind(id) is .Scalar {
+            let word = doc.as_str(id) ?? ""
+            if !word.is_empty() && !word.contains("\n") && !word.contains("\\") && !word.contains("\"") {
+                let found: Result<u64, std.NotFound> = try text[at..text.len()].find(word)
+                if found is .Ok(step) {
+                    for k in at..at + step { if text.byte(k) == '\n' { line += 1 } }
+                    at += step
+                }
+            }
+        }
+        out.push(line)
+    }
+    out
+}
+
+fn platelet_blame(mut t: PlateletText, at: yaml.NodeId, what: str) {
+    if t.faults.len() >= PLATELET_FAULTS { return }
+    let i = at.idx.to_u64()
+    t.faults.push(PlateletFault { line: if i < t.lines.len() { t.lines[i] } else { 0 }, what: what.clone() })
+}
+
+fn platelet_children(t: PlateletText, at: yaml.NodeId) -> Vec<yaml.NodeId> {
+    let out: Vec<yaml.NodeId> = []
+    let next = t.doc.first_child(at)
+    while next is .Some(one) {
+        out.push(one)
+        next = t.doc.next_child(at, one)
+    }
+    out
+}
+
+fn platelet_map(mut t: PlateletText, at: yaml.NodeId, spot: str, known: [str], needed: [str]) -> bool {
+    if !(t.doc.kind(at) is .Map) {
+        platelet_blame(mut t, at, "$spot must be a map of names and values")
+        return false
+    }
+    let all = platelet_children(t, at)
+    let seen: Vec<str> = []
+    let i: u64 = 0
+    while i < all.len() {
+        let key = t.doc.as_str(all[i]) ?? ""
+        if !platelet_among(known, key) { platelet_blame(mut t, all[i], "$spot has no key named \"$key\"") }
+        seen.push(key)
+        i += 2
+    }
+    for name in needed {
+        if !platelet_among(seen, name) { platelet_blame(mut t, at, "$spot needs \"$name\"") }
+    }
+    true
+}
+
+fn platelet_spot(t: PlateletText, at: yaml.NodeId, key: str) -> yaml.NodeId { t.doc.get(at, key) ?? at }
+
+fn platelet_among(all: [str], word: str) -> bool {
+    for one in all { if one == word { return true } }
+    false
+}
+
+fn platelet_text(mut t: PlateletText, at: yaml.NodeId, key: str, most: u64) -> str {
+    let .Some(found) = t.doc.get(at, key) else { return "" }
+    platelet_word(mut t, found, key, most)
+}
+
+fn platelet_word(mut t: PlateletText, at: yaml.NodeId, key: str, most: u64) -> str {
+    if !(t.doc.kind(at) is .Scalar) {
+        platelet_blame(mut t, at, "\"$key\" must be text")
+        return ""
+    }
+    let said = std.text.trim(t.doc.as_str(at) ?? "")
+    if said.is_empty() { platelet_blame(mut t, at, "\"$key\" is empty") }
+    if said.len() > most { platelet_blame(mut t, at, "\"$key\" is longer than $most characters") }
+    said
+}
+
+fn platelet_flag(mut t: PlateletText, at: yaml.NodeId, key: str, otherwise: bool) -> bool {
+    let .Some(found) = t.doc.get(at, key) else { return otherwise }
+    let said = t.doc.as_str(found) ?? ""
+    if said == "true" || said == "yes" { return true }
+    if !(said == "false" || said == "no") { platelet_blame(mut t, found, "\"$key\" must be yes or no") }
+    false
+}
+
+fn platelet_count(mut t: PlateletText, at: yaml.NodeId, key: str, otherwise: u64, most: u64) -> u64 {
+    let .Some(found) = t.doc.get(at, key) else { return otherwise }
+    let count = std.num.parse_u64(t.doc.as_str(found) ?? "") ?? 0
+    if count == 0 || count > most {
+        platelet_blame(mut t, found, "\"$key\" must be a whole number from 1 to $most")
+        return otherwise
+    }
+    count
+}
+
+fn platelet_items(mut t: PlateletText, at: yaml.NodeId, key: str, most: u64) -> Vec<yaml.NodeId> {
+    let .Some(found) = t.doc.get(at, key) else { return [] }
+    if !(t.doc.kind(found) is .Seq) {
+        platelet_blame(mut t, found, "\"$key\" must be a list")
+        return []
+    }
+    let all = platelet_children(t, found)
+    if all.len() > most { platelet_blame(mut t, found, "\"$key\" has more than $most entries") }
+    all.truncate(most)
+    all
+}
+
+fn platelet_words(mut t: PlateletText, at: yaml.NodeId, key: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in platelet_items(mut t, at, key, most) { out.push(platelet_word(mut t, one, key, 200)) }
+    out
+}
+
+pub fn platelet_is_id(text: str) -> bool {
+    if text.len() < 2 || text.len() > 40 || text.ends_with("-") || text.contains("--") { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let letter = b >= 'a' && b <= 'z'
+        if !(letter || (i > 0 && (b == '-' || (b >= '0' && b <= '9')))) { return false }
+    }
+    true
+}
+
+fn platelet_id(mut t: PlateletText, at: yaml.NodeId, taken: [str]) -> str {
+    let said = platelet_text(mut t, at, "id", 40)
+    if !said.is_empty() && !platelet_is_id(said) {
+        platelet_blame(mut t, platelet_spot(t, at, "id"), "\"$said\" is no id: use 2 to 40 of a to z, 0 to 9, and single hyphens, and start with a letter")
+    }
+    if platelet_among(taken, said) { platelet_blame(mut t, platelet_spot(t, at, "id"), "the id \"$said\" is used twice") }
+    said
+}
+
+fn platelet_is_version(text: str) -> bool {
+    let parts = std.text.split(text, ".")
+    if parts.len() != 3 { return false }
+    for part in parts {
+        if part.is_empty() || part.len() > 6 { return false }
+        for i in 0..part.len() { if part.byte(i) < '0' || part.byte(i) > '9' { return false } }
+    }
+    true
+}
+
+fn platelet_run(mut t: PlateletText, at: yaml.NodeId, spot: str) -> PlateletRun {
+    let .Some(by) = t.doc.get(at, "by") else { return PlateletRun {} }
+    if !platelet_map(mut t, by, "$spot: by", ["script", "built_in", "words"], []) { return PlateletRun {} }
+    let script = platelet_text(mut t, by, "script", 200)
+    let built_in = platelet_text(mut t, by, "built_in", 60)
+    if script.is_empty() == built_in.is_empty() { platelet_blame(mut t, by, "$spot: by needs one of \"script\" and \"built_in\"") }
+    if !built_in.is_empty() && !t.own { platelet_blame(mut t, by, "$spot: only BloodType's own platelets may use \"built_in\"") }
+    if !script.is_empty() && !platelet_is_script(script) { platelet_blame(mut t, by, "$spot: the script must be a path inside scripts/") }
+    PlateletRun { script, built_in, words: platelet_words(mut t, by, "words", 8) }
+}
+
+fn platelet_is_script(path: str) -> bool {
+    if !path.starts_with("scripts/") || path.len() < 9 { return false }
+    for part in std.text.split(path, "/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}
+
+fn platelet_effect(mut t: PlateletText, at: yaml.NodeId, spot: str) -> Effect {
+    let .Some(found) = t.doc.get(at, "effect") else { return .Reads }
+    match t.doc.as_str(found) ?? "" {
+        "reads" => .Reads
+        "changes" => .Changes
+        "ends" => .Ends
+        _ => {
+            platelet_blame(mut t, found, "$spot: effect must be reads, changes, or ends")
+            .Ends
+        }
+    }
+}
+
+fn platelet_input(mut t: PlateletText, at: yaml.NodeId, spot: str) -> Option<PlateletInput> {
+    let .Some(takes) = t.doc.get(at, "takes") else { return .None }
+    if !platelet_map(mut t, takes, "$spot: takes", ["name", "kind", "needed", "example"], ["name", "kind", "example"]) { return .None }
+    let kind: PlateletKind = match platelet_text(mut t, takes, "kind", 20) {
+        "text" => .Text
+        "number" => .Number
+        "port" => .Port
+        "duration" => .Duration
+        "file" => .File
+        "folder" => .Folder
+        _ => {
+            platelet_blame(mut t, takes, "$spot: kind must be text, number, port, duration, file, or folder")
+            .Text
+        }
+    }
+    .Some(PlateletInput { name: platelet_text(mut t, takes, "name", 40), kind, needed: platelet_flag(mut t, takes, "needed", true), example: platelet_text(mut t, takes, "example", 80) })
+}
+
+fn platelet_command(mut t: PlateletText, at: yaml.NodeId, taken: [str]) -> Option<PlateletCommand> {
+    if !platelet_map(mut t, at, "a command", ["id", "words", "title", "takes", "runs", "by", "effect", "for_agents", "after", "seconds", "rows"], ["id", "words", "title", "by"]) { return .None }
+    let id = platelet_id(mut t, at, taken)
+    let words = platelet_words(mut t, at, "words", 6)
+    if words.is_empty() && !t.own { platelet_blame(mut t, at, "the command \"$id\" needs at least one word") }
+    for word in words {
+        if word != std.text.lower(word) || word.contains(" ") { platelet_blame(mut t, platelet_spot(t, at, "words"), "the word \"$word\" must be one word in lower case") }
+    }
+    let runs = platelet_text(mut t, at, "runs", 20)
+    if !(runs.is_empty() || runs == "typing" || runs == "enter") { platelet_blame(mut t, platelet_spot(t, at, "runs"), "the command \"$id\": runs must be typing or enter") }
+    let typing = runs == "typing"
+    let effect = platelet_effect(mut t, at, "the command \"$id\"")
+    if typing && !(effect is .Reads) { platelet_blame(mut t, platelet_spot(t, at, "effect"), "the command \"$id\" runs while typing, so it may only read") }
+    let after = platelet_text(mut t, at, "after", 82)
+    let parts = std.text.split(after, "/")
+    if !after.is_empty() && (parts.len() != 2 || !platelet_is_id(parts[0]) || !platelet_is_id(parts[1])) { platelet_blame(mut t, platelet_spot(t, at, "after"), "the command \"$id\": \"after\" names a command as PLATELET/COMMAND, not \"$after\"") }
+    if !after.is_empty() && typing { platelet_blame(mut t, platelet_spot(t, at, "after"), "the command \"$id\" comes after another command, so it must run on enter") }
+    .Some(PlateletCommand {
+        id: id.clone()
+        words
+        title: platelet_text(mut t, at, "title", 60)
+        takes: platelet_input(mut t, at, "the command \"$id\"")
+        typing
+        by: platelet_run(mut t, at, "the command \"$id\"")
+        effect
+        for_agents: platelet_flag(mut t, at, "for_agents", false)
+        after
+        seconds: platelet_count(mut t, at, "seconds", if typing { 2 } else { 5 }, if typing { 2 } else { 60 })
+        rows: platelet_count(mut t, at, "rows", 20, 100)
+    })
+}
+
+fn platelet_action(mut t: PlateletText, at: yaml.NodeId, taken: [str]) -> Option<PlateletAction> {
+    if !platelet_map(mut t, at, "an action", ["id", "title", "by", "effect"], ["id", "title", "by", "effect"]) { return .None }
+    let id = platelet_id(mut t, at, taken)
+    .Some(PlateletAction { id: id.clone(), title: platelet_text(mut t, at, "title", 40), by: platelet_run(mut t, at, "the action \"$id\""), effect: platelet_effect(mut t, at, "the action \"$id\"") })
+}
+
+fn platelet_path_fault(path: str, writes: bool) -> str {
+    if !(path.starts_with("~/") || path.starts_with("/")) { return "must start with ~/ or /" }
+    for part in std.text.split(path, "/") { if part == ".." || part == "." { return "must not contain . or .. as a folder" } }
+    let bare = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+    if bare == "~" || bare == "/" || bare == "/home" || bare == "/Users" { return if writes { "is too wide: name the folder that is needed" } else { "" } }
+    for secret in PLATELET_SECRETS {
+        if bare == secret || bare.starts_with("$secret/") { return "is never open to a platelet" }
+        if writes && secret.starts_with("$bare/") { return "is too wide: it holds $secret" }
+    }
+    ""
+}
+
+fn platelet_paths(mut t: PlateletText, at: yaml.NodeId, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in platelet_items(mut t, at, key, 12) {
+        let path = platelet_word(mut t, one, key, 400)
+        let fault = platelet_path_fault(path, key == "write")
+        if !fault.is_empty() { platelet_blame(mut t, one, "may: $key: \"$path\" $fault") }
+        out.push(path)
+    }
+    out
+}
+
+fn platelet_may(mut t: PlateletText, root: yaml.NodeId) -> PlateletMay {
+    let .Some(at) = t.doc.get(root, "may") else { return PlateletMay {} }
+    if !platelet_map(mut t, at, "may", ["read", "write", "network", "network_why", "processes", "programs"], []) { return PlateletMay {} }
+    let network = platelet_flag(mut t, at, "network", false)
+    let why = platelet_text(mut t, at, "network_why", 200)
+    if network && why.is_empty() { platelet_blame(mut t, at, "may: the network needs \"network_why\": the addresses and the reason") }
+    PlateletMay { read: platelet_paths(mut t, at, "read"), write: platelet_paths(mut t, at, "write"), network, network_why: why, processes: platelet_flag(mut t, at, "processes", false), programs: platelet_words(mut t, at, "programs", 20) }
+}
+
+fn platelet_model(mut t: PlateletText, root: yaml.NodeId, ids: [str]) -> PlateletModel {
+    let .Some(at) = t.doc.get(root, "model") else { return PlateletModel {} }
+    if !platelet_map(mut t, at, "model", ["used", "why", "steps"], ["used"]) { return PlateletModel {} }
+    let used = platelet_flag(mut t, at, "used", false)
+    let why = platelet_text(mut t, at, "why", 300)
+    let steps = platelet_words(mut t, at, "steps", 24)
+    if used && why.is_empty() { platelet_blame(mut t, at, "model: say under \"why\" which step needs a model, and why a script cannot do it") }
+    if used && steps.is_empty() { platelet_blame(mut t, at, "model: name under \"steps\" the commands or actions that use it") }
+    for step in steps { if !platelet_among(ids, step) { platelet_blame(mut t, at, "model: there is no command or action named \"$step\"") } }
+    PlateletModel { used, why, steps }
+}
+
+fn platelet_contract(mut t: PlateletText, root: yaml.NodeId) {
+    let .Some(found) = t.doc.get(root, "platelet") else { return }
+    let number = std.num.parse_i64(t.doc.as_str(found) ?? "") ?? 0
+    if number > PLATELET_CONTRACT { platelet_blame(mut t, found, "this platelet needs a newer BloodType") }
+    if number < 1 { platelet_blame(mut t, found, "\"platelet\" must be 1, the version of the contract") }
+}
+
+pub fn platelet_read(text: str, own: bool) -> PlateletRead {
+    if text.len() > PLATELET_BYTES { return PlateletRead { platelet: Platelet {}, faults: [PlateletFault { line: 0, what: "platelet.yml is larger than 64 KiB" }] } }
+    let parsed: Result<yaml.Doc, yaml.Error> = try yaml.parse_with(text, yaml.Options { allow_duplicate_keys: false, max_depth: 12, max_nodes: 4_000, max_input_bytes: PLATELET_BYTES })
+    let doc = match move parsed {
+        .Ok(doc) => doc
+        .Err(e) => return PlateletRead { platelet: Platelet {}, faults: [PlateletFault { line: e.line, what: "this is no valid YAML: ${e.msg}" }] }
+    }
+    let lines = platelet_lines(doc, text)
+    let t = PlateletText { doc, lines, own }
+    let .Some(root) = t.doc.root_id() else { return PlateletRead { platelet: Platelet {}, faults: [PlateletFault { line: 1, what: "platelet.yml is empty" }] } }
+    let known: Vec<str> = []
+    for key in PLATELET_ROOT_KEYS { known.push(key.clone()) }
+    if !platelet_map(mut t, root, "a platelet", known, ["platelet", "id", "name", "version", "about", "commands"]) { return PlateletRead { platelet: Platelet {}, faults: t.faults.clone() } }
+    platelet_contract(mut t, root)
+    let id = platelet_id(mut t, root, [])
+    let version = platelet_text(mut t, root, "version", 20)
+    if !version.is_empty() && !platelet_is_version(version) { platelet_blame(mut t, platelet_spot(t, root, "version"), "\"version\" must be three numbers, such as 1.0.0") }
+    let ids: Vec<str> = []
+    let commands: Vec<PlateletCommand> = []
+    for one in platelet_items(mut t, root, "commands", 12) {
+        if platelet_command(mut t, one, ids) is .Some(found) {
+            ids.push(found.id.clone())
+            commands.push(found.clone())
+        }
+    }
+    if commands.is_empty() { platelet_blame(mut t, root, "a platelet needs at least one command") }
+    let actions: Vec<PlateletAction> = []
+    for one in platelet_items(mut t, root, "actions", 12) {
+        if platelet_action(mut t, one, ids) is .Some(found) {
+            ids.push(found.id.clone())
+            actions.push(found.clone())
+        }
+    }
+    let systems = platelet_words(mut t, root, "systems", 2)
+    for one in systems { if !(one == "linux" || one == "macos") { platelet_blame(mut t, root, "\"systems\" knows linux and macos, not \"$one\"") } }
+    let icon = platelet_text(mut t, root, "icon", 20)
+    if !icon.is_empty() && !platelet_among(PLATELET_ICONS, icon) { platelet_blame(mut t, platelet_spot(t, root, "icon"), "\"icon\" must be one of ${std.text.join(PLATELET_ICONS.to_vec(), ", ")}") }
+    let platelet = Platelet {
+        id
+        name: platelet_text(mut t, root, "name", 40)
+        version
+        about: platelet_text(mut t, root, "about", 160)
+        icon: if icon.is_empty() { "platelet" } else { icon }
+        author: platelet_text(mut t, root, "author", 80)
+        license: platelet_text(mut t, root, "license", 40)
+        systems
+        commands
+        actions
+        may: platelet_may(mut t, root)
+        model: platelet_model(mut t, root, ids)
+    }
+    PlateletRead { platelet, faults: t.faults.clone() }
+}

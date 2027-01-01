@@ -1,0 +1,70 @@
+namespace blood_type
+
+const PLATELET_HELP: str = "blood-type platelet check FOLDER          report every fault in a platelet
+blood-type platelet list                  list the platelets and their state
+blood-type platelet try ID/COMMAND [TEXT]  run one command of an allowed platelet and print what it answers
+blood-type platelet contract              print the contract"
+
+fn platelet_say(text: str) needs { std.sys.Stdio } {
+    let said = try std.sys.Stdio.write_out_no_sigpipe("$text\n")
+    if said is .Err(_) { std.sys.Stdio.eprintln("blood-type: the output is closed") }
+}
+
+fn platelet_check(h: PlateletHost, folder: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let real: Option<str> = try std.sys.Fs.resolve(folder)
+    let .Some(at) = real else {
+        std.sys.Stdio.eprintln("There is no folder $folder")
+        return 1
+    }
+    let found = platelet_look(h, at)
+    for fault in found.faults { platelet_say(if fault.line > 0 { "platelet.yml:${fault.line}: ${fault.what}" } else { fault.what.clone() }) }
+    if !found.faults.is_empty() { return 1 }
+    platelet_say("${found.platelet.name} ${found.platelet.version} follows the contract.")
+    for line in platelet_asks(found.platelet) { platelet_say("  $line") }
+    for name in found.platelet.may.programs { if platelet_program(h, name).is_empty() { platelet_say("  $name is not installed on this computer") } }
+    0
+}
+
+fn platelet_list(h: PlateletHost) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    for one in platelets_built() { platelet_say("${one.id}  built in  ${one.about}") }
+    for one in platelets_list(h) {
+        let state = if !one.faults.is_empty() { "has faults" } else if one.granted { "allowed" } else { "waits for permission" }
+        platelet_say("${path_base(one.folder)}  $state  ${one.platelet.about}")
+    }
+    0
+}
+
+fn platelet_try(h: PlateletHost, what: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let parts = std.text.split(what, "/")
+    if parts.len() != 2 {
+        std.sys.Stdio.eprintln(PLATELET_HELP)
+        return 2
+    }
+    let ran = try platelet_start(h, parts[0], parts[1], text, "", "user", 1, { => false })
+    match move ran {
+        .Ok(said) => {
+            for row in said.rows { platelet_say("${row.title}${if row.detail.is_empty() { "" } else { "  (${row.detail})" }}") }
+            for line in [said.note, said.done] { if !line.is_empty() { platelet_say(line) } }
+            if !said.trouble.is_empty() { std.sys.Stdio.eprintln(said.trouble) }
+            if said.trouble.is_empty() { 0 } else { 1 }
+        }
+        .Err(why) => {
+            std.sys.Stdio.eprintln(trouble_sentence(why))
+            1
+        }
+    }
+}
+
+pub fn platelet_command_line(at: Places, args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let h = platelet_host(at, std.os.target() is .MacOs)
+    let first = if args.len() == 0 { "" } else { args[0].clone() }
+    if first == "check" && args.len() == 2 { return platelet_check(h, args[1]) }
+    if first == "list" && args.len() == 1 { return platelet_list(h) }
+    if first == "try" && (args.len() == 2 || args.len() == 3) { return platelet_try(h, args[1], if args.len() == 3 { args[2].clone() } else { "" }) }
+    if first == "contract" && args.len() == 1 {
+        platelet_say(PLATELET_CONTRACT_TEXT)
+        return 0
+    }
+    std.sys.Stdio.eprintln(PLATELET_HELP)
+    2
+}

@@ -1,0 +1,111 @@
+namespace blood_type
+
+priv const PROMPTS_TOP: f32 = 76.0
+priv const PROMPTS_LIST: f32 = 232.0
+priv const PROMPT_ROW: f32 = 52.0
+
+pub fn prompts_height(s: State) -> f32 { PROMPTS_LIST + std.num.max(s.shared.prompts.len(), 1).to_f32() * PROMPT_ROW + 48.0 }
+
+pub fn prompt_field_fault(s: State) -> str {
+    let text = std.text.trim(s.settings.prompt_field.value)
+    let .Some((name, words)) = prompt_typed(text) else { return "Write a name, then =, then the prompt." }
+    let fault = prompt_name_fault(name)
+    if !fault.is_empty() { return fault }
+    let was = s.settings.prompt_was.clone()
+    let old = prompt_find(s.shared.prompts.view_of(), name)
+    if old is .Some(one) && one.name != was { return if was.is_empty() { "You have a prompt with this name. Press its pencil to change it." } else { "You have another prompt with this name." } }
+    if words.is_empty() && was.is_empty() { return "Write the prompt after the equals sign." }
+    if was.is_empty() && s.shared.prompts.len() >= PROMPTS_MAX { return "There are $PROMPTS_MAX prompts. Remove one first." }
+    ""
+}
+
+pub fn prompts_stops(s: State) -> Vec<Act> {
+    let out: Vec<Act> = [.PromptInput]
+    if prompt_field_fault(s).is_empty() { out.push(.PromptSave) }
+    if !s.settings.prompt_was.is_empty() { out.push(.PromptStop) }
+    out.push(.PromptsFolder)
+    for ix in 0..s.shared.prompts.len() {
+        out.push(Act.PromptEdit { ix })
+        out.push(Act.PromptOpen { ix })
+        out.push(Act.PromptRemove { ix })
+    }
+    out
+}
+
+pub fn prompts_span(act: Act) -> Option<(f32, f32)> {
+    match act {
+        .PromptEdit { ix } | .PromptOpen { ix } | .PromptRemove { ix } => .Some((PROMPTS_LIST + ix.to_f32() * PROMPT_ROW, PROMPTS_LIST + (ix + 1).to_f32() * PROMPT_ROW)),
+        .PromptsFolder => .Some((PROMPTS_LIST - 48.0, PROMPTS_LIST)),
+        _ => .Some((0.0, PROMPTS_LIST - 48.0)),
+    }
+}
+
+priv fn prompt_button(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, glyph: Glyph, tip: str, x: f32, y: f32) {
+    settings_ring(s, k, mut v, act, x, y, 28.0, 28.0, 6.0)
+    settings_place(k, mut v, "$act", x, y, 28.0, 28.0, ui.Style {}) { mut v =>
+        if settings_hit(mut v, act) { settings_fill(k, mut v, 0.0, 0.0, 28.0, 28.0, settings_hovered_ground(k, k.canvas), 6.0) }
+        settings_icon(k, mut v, "glyph", glyph, 6.0, 6.0, 16.0, k.text_quiet)
+        settings_tooltip(k, mut v, tip, 28.0, 28.0, act)
+    }
+}
+
+pub fn draw_prompts(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    settings_text(k, mut v, "Prompts", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    settings_text(k, mut v, "Type # in the bar to find a prompt and send it to one agent. The number tells how often you sent it.", .Meta, k.text_quiet, 0.0, 60.0, 672.0, .Left)
+    let was = s.settings.prompt_was.clone()
+    let _ = settings_group(k, mut v, PROMPTS_TOP, if was.is_empty() { "New prompt" } else { "Change “$was”" })
+    let fault = prompt_field_fault(s)
+    let empty = std.text.trim(s.settings.prompt_field.value).is_empty()
+    settings_input(s, k, mut v, .PromptInput, s.settings.prompt_field, "review = Review my unsaved changes and name the three biggest risks", 0.0, PROMPTS_TOP + 48.0, if was.is_empty() { 584.0 } else { 496.0 }, .Body, false, "prompt")
+    if !was.is_empty() { settings_button(s, k, mut v, .PromptStop, "Cancel", 504.0, PROMPTS_TOP + 48.0, 80.0, .Quiet, false, k.canvas, "") }
+    settings_button(s, k, mut v, .PromptSave, "Save", 592.0, PROMPTS_TOP + 48.0, 80.0, .Primary, !fault.is_empty(), k.canvas, "")
+    let told = if !s.settings.prompt_note.is_empty() { s.settings.prompt_note.clone() } else if empty || fault.is_empty() { if was.is_empty() { "For a prompt with several lines, save its first line, then open its file." } else { "Leave the text empty to change only the name." } } else { fault }
+    settings_text(k, mut v, told, .Meta, if s.settings.prompt_note.is_empty() { k.text_quiet } else { k.danger }, 0.0, PROMPTS_TOP + 84.0, 672.0, .Left)
+    let _ = settings_group(k, mut v, PROMPTS_LIST - 48.0, "Your prompts")
+    let _ = settings_quiet_right(s, k, mut v, .PromptsFolder, "Open the folder", 672.0, PROMPTS_LIST - 30.0, .Quiet, false, k.canvas, "")
+    if s.shared.prompts.is_empty() { settings_text(k, mut v, "None yet.", .Meta, k.text_quiet, 0.0, PROMPTS_LIST + 4.0, 672.0, .Left) }
+    for ix in 0..s.shared.prompts.len() {
+        let one = s.shared.prompts[ix].clone()
+        let y = PROMPTS_LIST + ix.to_f32() * PROMPT_ROW
+        settings_text(k, mut v, one.name, .Name, k.text, 0.0, y + 4.0, 480.0, .Left)
+        settings_text(k, mut v, prompt_first_line(one.text), .Meta, k.text_quiet, 0.0, y + 26.0, 500.0, .Left)
+        if one.runs > 0 { settings_text(k, mut v, "${one.runs}", .Meta, k.text_quiet, 508.0, y + 14.0, 56.0, .Right) }
+        prompt_button(s, k, mut v, Act.PromptEdit { ix }, .Pencil, "Change", 576.0, y + 8.0)
+        prompt_button(s, k, mut v, Act.PromptOpen { ix }, .File, "Open its file", 608.0, y + 8.0)
+        prompt_button(s, k, mut v, Act.PromptRemove { ix }, .Close, "Move to the trash", 640.0, y + 8.0)
+    }
+}
+
+pub fn prompts_act(mut s: State, act: Act) {
+    s.settings.prompt_note = ""
+    match act {
+        .PromptsFolder => s.shared.ask(.OpenPrompts),
+        .PromptSave => if prompt_field_fault(s).is_empty() {
+            let .Some((name, text)) = prompt_typed(std.text.trim(s.settings.prompt_field.value)) else { return }
+            s.shared.ask(Ask.KeepPrompt { name, text, was: s.settings.prompt_was.clone() })
+        },
+        .PromptStop => {
+            s.settings.prompt_was = ""
+            s.settings.prompt_field.set("")
+            s.settings.focus = .Some(.PromptInput)
+        },
+        .PromptEdit { ix } => if ix < s.shared.prompts.len() {
+            let one = s.shared.prompts[ix].clone()
+            s.settings.prompt_was = one.name.clone()
+            s.settings.prompt_field.set(if prompt_is_long(one.text) { "${one.name} = " } else { "${one.name} = ${one.text}" })
+        },
+        .PromptOpen { ix } => if ix < s.shared.prompts.len() { s.shared.ask(Ask.OpenPage { address: s.shared.prompts[ix].path.clone() }) },
+        .PromptRemove { ix } => if ix < s.shared.prompts.len() {
+            let one = s.shared.prompts[ix].clone()
+            s.shared.ask(Ask.Alternate { entry: Entry { kind: .File, id: one.path.clone(), name: one.name.clone(), detail: "", path: one.path.clone(), icon: "", words: "" }, act: .Trash })
+        },
+        _ => {},
+    }
+}
+
+pub fn prompts_hear_kept(mut s: State, name: str, was: str) {
+    let .Some((typed, _)) = prompt_typed(std.text.trim(s.settings.prompt_field.value)) else { return }
+    if typed != name || was != s.settings.prompt_was { return }
+    s.settings.prompt_was = ""
+    s.settings.prompt_field.set("")
+}

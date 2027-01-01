@@ -3,7 +3,7 @@ namespace blood_type
 @derive(std.Eq, Copy, std.Show)
 pub enum Glyph {
     Search, Sliders, Folder, File, Text, Code, Picture, Page, App, Action, Emoji, Clipboard,
-    Enter, Close, ChevronDown, ChevronRight, Check, Plus, Reset, Warn, Swap, Working, TypeMark, Update, Flag,
+    Enter, Close, ChevronDown, ChevronRight, Check, Plus, Reset, Warn, Swap, Working, TypeMark, Update, Flag, Chat, Math, Date, Key, Link, List, Platelet, Port, Timer, Prompt, Pencil, Tripwire, Agents,
 }
 
 priv fn icons_at(x: f32, y: f32, s: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * s, y * s) }
@@ -91,6 +91,74 @@ priv fn icons_paint(mut c: ui.canvas.Ctx, glyph: Glyph, s: f32, pen: ui.canvas.S
             icons_arc(mut c, s, pen, 8.0, 8.0, 3.2, 25.0, 155.0)
             icons_line(mut c, s, pen, 5.9, 6.0, 5.9, 6.4)
             icons_line(mut c, s, pen, 10.1, 6.0, 10.1, 6.4)
+        },
+        .Chat => {
+            icons_poly(mut c, s, pen, [2.5, 3.0, 13.5, 3.0, 13.5, 11.0, 7.5, 11.0, 4.5, 14.0, 4.5, 11.0, 2.5, 11.0, 2.5, 3.0])
+            icons_line(mut c, s, pen, 5.0, 5.8, 11.0, 5.8)
+            icons_line(mut c, s, pen, 5.0, 8.2, 9.0, 8.2)
+        },
+        .Math => {
+            icons_poly(mut c, s, pen, [3.0, 2.0, 13.0, 2.0, 13.0, 14.0, 3.0, 14.0, 3.0, 2.0])
+            icons_line(mut c, s, pen, 5.5, 5.0, 10.5, 5.0)
+            icons_line(mut c, s, pen, 5.5, 8.3, 5.9, 8.3)
+            icons_line(mut c, s, pen, 10.1, 8.3, 10.5, 8.3)
+            icons_line(mut c, s, pen, 5.5, 11.2, 5.9, 11.2)
+            icons_line(mut c, s, pen, 10.1, 11.2, 10.5, 11.2)
+        },
+        .Date => {
+            icons_poly(mut c, s, pen, [2.5, 3.5, 13.5, 3.5, 13.5, 13.5, 2.5, 13.5, 2.5, 3.5])
+            icons_line(mut c, s, pen, 2.5, 6.8, 13.5, 6.8)
+            icons_line(mut c, s, pen, 5.5, 2.0, 5.5, 4.6)
+            icons_line(mut c, s, pen, 10.5, 2.0, 10.5, 4.6)
+        },
+        .Key => {
+            icons_ring(mut c, s, pen, 5.0, 11.0, 2.8)
+            icons_line(mut c, s, pen, 7.0, 9.0, 13.5, 2.5)
+            icons_line(mut c, s, pen, 11.2, 4.8, 13.2, 6.8)
+        },
+        .Link => {
+            icons_ring(mut c, s, pen, 8.0, 8.0, 6.0)
+            icons_line(mut c, s, pen, 2.0, 8.0, 14.0, 8.0)
+            icons_arc(mut c, s, pen, 3.5, 8.0, 7.5, -53.0, 53.0)
+            icons_arc(mut c, s, pen, 12.5, 8.0, 7.5, 127.0, 233.0)
+        },
+        .List => {
+            for y in [4.0f32, 8.0f32, 12.0f32] {
+                icons_line(mut c, s, pen, 2.8, y, 3.0, y)
+                icons_line(mut c, s, pen, 6.0, y, 13.5, y)
+            }
+        },
+        .Platelet => {
+            icons_ring(mut c, s, pen, 8.0, 8.0, 5.8)
+            icons_ring(mut c, s, pen, 8.0, 8.0, 2.2)
+        },
+        .Port => {
+            icons_poly(mut c, s, pen, [4.5, 6.0, 11.5, 6.0, 11.5, 9.0, 9.5, 11.0, 6.5, 11.0, 4.5, 9.0, 4.5, 6.0])
+            icons_line(mut c, s, pen, 6.2, 2.5, 6.2, 6.0)
+            icons_line(mut c, s, pen, 9.8, 2.5, 9.8, 6.0)
+            icons_line(mut c, s, pen, 8.0, 11.0, 8.0, 14.0)
+        },
+        .Prompt => {
+            icons_poly(mut c, s, pen, [3.5, 2.5, 12.5, 2.5, 12.5, 13.5, 8.0, 10.2, 3.5, 13.5, 3.5, 2.5])
+        },
+        .Pencil => {
+            icons_poly(mut c, s, pen, [3.0, 13.0, 3.6, 10.2, 10.8, 3.0, 13.0, 5.2, 5.8, 12.4, 3.0, 13.0])
+            icons_line(mut c, s, pen, 9.2, 4.6, 11.4, 6.8)
+        },
+        .Tripwire => {
+            icons_line(mut c, s, pen, 2.5, 13.0, 2.5, 5.5)
+            icons_line(mut c, s, pen, 13.5, 13.0, 13.5, 5.5)
+            icons_line(mut c, s, pen, 2.5, 9.5, 13.5, 9.5)
+            icons_poly(mut c, s, pen, [8.0, 2.0, 8.0, 6.2])
+        },
+        .Agents => {
+            icons_ring(mut c, s, pen, 8.0, 5.2, 2.7)
+            icons_arc(mut c, s, pen, 8.0, 14.2, 5.0, 190.0, 350.0)
+        },
+        .Timer => {
+            icons_ring(mut c, s, pen, 8.0, 8.8, 5.2)
+            icons_line(mut c, s, pen, 8.0, 8.8, 8.0, 5.8)
+            icons_line(mut c, s, pen, 6.3, 1.8, 9.7, 1.8)
         },
         .Clipboard => {
             icons_poly(mut c, s, pen, [5.5, 3.5, 3.5, 3.5, 3.5, 14.0, 12.5, 14.0, 12.5, 3.5, 10.5, 3.5])

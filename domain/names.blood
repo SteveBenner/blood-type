@@ -212,7 +212,7 @@ priv fn other_of(n: Names, record: Record) -> [u8] {
     }
     match record.kind {
         .File | .Folder => folders[span.at.to_u64()..span.at.to_u64() + span.len.to_u64()],
-        .App | .Emoji | .Action | .Clip => folders[0..0],
+        .App | .Emoji | .Action | .Clip | .Chat | .Math | .Row => folders[0..0],
     }
 }
 

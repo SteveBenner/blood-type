@@ -1,7 +1,7 @@
 schema: bstack.design/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.3
+version: 0.2.11
 surface: launcher panel, preview, emoji grid, settings window, and tray menu
 renderer: "Blood 0.0.26 with its ui package. Native GPU window. No HTML, no CSS, no browser."
 recorded_at: "2026-12-30"
@@ -12,7 +12,7 @@ read_line: "Read: a launcher for one person at a keyboard, doing find and open i
 
 record:
   id: blood-type-surface
-  feature: "BloodType 0.2.3: launcher panel, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
+  feature: "BloodType 0.2.11: launcher panel, calculator, platelets and their settings page, saved prompts and their settings page, list of open agents, questions from agents, messages to Claude Code and Codex, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
   app: blood-type
   surface: "surface/"
   profile: native-blood-ui
@@ -342,6 +342,7 @@ icons:
     action: {poly: [[3.5, 4, 7.5, 8, 3.5, 12]], line: [[8.5, 12, 13, 12]]}
     emoji: {ring: [[8, 8, 6]], arc: [[8, 8, 3.2, 25, 155]], line: [[5.9, 6, 5.9, 6.4], [10.1, 6, 10.1, 6.4]]}
     clipboard: {poly: [[5.5, 3.5, 3.5, 3.5, 3.5, 14, 12.5, 14, 12.5, 3.5, 10.5, 3.5], [5.5, 2, 10.5, 2, 10.5, 5, 5.5, 5, 5.5, 2]]}
+    chat: {poly: [[2.5, 3, 13.5, 3, 13.5, 11, 7.5, 11, 4.5, 14, 4.5, 11, 2.5, 11, 2.5, 3]], line: [[5, 5.8, 11, 5.8], [5, 8.2, 9, 8.2]]}
     enter: {poly: [[13, 3.5, 13, 9, 3.5, 9], [6.5, 6, 3.5, 9, 6.5, 12]]}
     close: {line: [[4.5, 4.5, 11.5, 11.5], [11.5, 4.5, 4.5, 11.5]]}
     chevron_down: {poly: [[4.5, 6.5, 8, 10, 11.5, 6.5]]}
@@ -354,20 +355,21 @@ icons:
     swap: {poly: [[10.5, 2.5, 13.5, 5.5, 10.5, 8.5], [5.5, 7.5, 2.5, 10.5, 5.5, 13.5]], line: [[4, 5.5, 13.5, 5.5], [2.5, 10.5, 12, 10.5]]}
     working: {arc: [[8, 8, 5.5, -90, 180]]}
     type_mark: {line: [[4.5, 2.5, 4.5, 13.5], [8, 13.5, 13.5, 13.5]]}
-  by_kind: {App: "the app's own picture, else app", Folder: folder, Action: action, Emoji: "the emoji's picture", Clip: clipboard, File: "picture for images and video, page for PDF and Office, code for source files, text for plain text and Markdown, else file"}
+  by_kind: {Row: "the icon that the platelet names, warn for a failure", App: "the app's own picture, else app", Folder: folder, Action: action, Emoji: "the emoji's picture", Clip: clipboard, Chat: chat, Math: "calculator: an upright outline with a display line and four keys", File: "picture for images and video, page for PDF and Office, code for source files, text for plain text and Markdown, else file"}
   by_state: {problem: "warn in the warn role", failure: "warn in the danger role", done: "check in the ok role", busy: "working in text_quiet"}
   pictures_budget: "Blood holds 255 uploaded pictures. Keep at most 32 app icons, 160 emoji, 4 previews, and 2 for the color picker. Drop the least recently drawn."
 
 states:
   field:
     empty: {glyph: search, text: "placeholder text in the placeholder role", right: "mode hints", rule: "Blood uses one color for the placeholder and the typed text. Set Style.color to placeholder while the value is empty and to text from the first letter on", caret_gap: "A thin space, U+2009, stands before the placeholder, so its first letter does not touch the caret"}
-    typing: {text: text role, right: "clear button. The mode word stands to its left in emoji, folder, and clipboard mode"}
+    typing: {text: text role, right: "clear button. The mode word stands to its left in emoji, folder, clipboard, and message mode"}
     searching: {when: "no answer after 150 ms", glyph: "working, one turn in 1,200 ms", list: "the earlier results stay until the new ones arrive, never an empty flash"}
     no_results: {glyph: search, text: text role, change: "none. The panel says it"}
     error: {glyph: "warn in the warn role", text: text role, panel: "results that are available stay, and the footer note names the problem"}
     emoji_mode: {glyph: emoji, mode_word: Emoji}
     folder_mode: {glyph: folder, mode_word: Folders}
     clipboard_mode: {glyph: clipboard, mode_word: Clipboard, exists: "only while ClipSource.present() is true"}
+    message_mode: {glyph: chat, mode_word: Message, exists: "only while Chats.present() is true"}
     clear_button: {rest: text_quiet, hover: "row_hover square of 28 with the row radius, glyph in text", pressed: row_pressed}
     mode_hint: {rest: "key cap in raised, word in text_quiet", hover: "word in text", pressed: "types the character into the field"}
     focus: "The field always has the focus while the panel is open. The caret shows it. No ring is drawn."
@@ -376,6 +378,7 @@ states:
     - {mode: Emoji, prefix: ":", shows: "the emoji grid"}
     - {mode: Path, prefix: "/ or ~", shows: "the content of that folder"}
     - {mode: Clip, prefix: ";", shows: "clipboard history in the same two halves", exists: "only while ClipSource.present() is true. Otherwise no hint, no tray entry, no setting, and a semicolon is ordinary text"}
+    - {mode: Send, prefix: ">", shows: "the places a message can go to. Tab swaps the message for a search over them, and Tab, Enter, or Escape brings the message back", exists: "only while Chats.present() is true"}
   row:
     lines: "Always two. Name, then the quiet line."
     second_line: {App: "Entry.detail, or App", File: "folder with ~ for home", Folder: "parent folder with ~ for home", Emoji: Emoji, Action: BloodType, Clip: "source app and time"}
@@ -426,6 +429,8 @@ states:
       App: "Centered: icon 64 at y 56, name in strong at y 136, summary in meta on at most 2 lines at y 160. Facts line: App, version, and source."
       Emoji: "Centered: picture 96 at y 56, name in strong at y 168, keywords in meta at y 192. Below the box, six skin tone cells of 36, 8 apart, centered, when the emoji has tones."
       Action: "Centered: glyph 32 at y 88, name in strong at y 136, what it does in meta at y 160"
+      Math: "Glyph 32 at y 56, the question in meta at y 108, the answer in title at y 130, and a note on radians in meta at y 176 when one is needed. The footer offers Tab, Keep going, and Alt+Enter, Copy all. An answer that does not exist has no action word and no footer hints"
+      Chat: "Before a message to an existing chat: name in strong at y 16, what Enter will do in meta on at most 3 lines, then one line of 22 a fact, label at x 16 and value at x 108: status, ID, process, started, last message or last used, model, branch. A new chat or a place of the user's own has no facts and stays centered: glyph 32 at y 72, name at y 120. The list has headings of 28 as in emoji mode: Chosen, Last used, Open agents, Your own places, Recent chats, New chat. The bar says To and the name where other modes show their word. Afterwards the talk: the agent's name on top, then newest part first, You or Answer in meta_strong, text in body, and the state in meta, in the danger role when it failed. Without the preview, the state or the answer stands on the quiet line of the row"
       Facts: "Centered: glyph 32 at y 24, sentence in body at y 68. From y 108 up to six rows of 24. Labels end 8 left of the box's center in text_quiet, values start 8 right of it in text."
     failed: "Same place as Facts, with the warn glyph and the reason. The fact rows stay."
     too_large: "Same place as Facts, with the kind glyph and the limit. The fact rows stay."
@@ -622,6 +627,11 @@ settings:
         shown: "Only while a clipboard source is present"
         rows:
           - {label: Clipboard history, description: "Type a semicolon to search it."}
+      - title: Messages to Claude Code and Codex
+        shown: "Only while one of them is installed"
+        rows:
+          - {label: Send at once, description: "Type > and your message. When off, BloodType fills it in or copies it, and you send it.", control: switch, field: send_at_once, default: true}
+          - {label: Your own places, description: "A name and a command that runs in a terminal. {message} is where your text goes.", control: "input in code type with Add, then rows of 28 with name, command, and Remove. Remove puts the line back into the input"}
 
   index:
     title: Index
@@ -741,13 +751,15 @@ copy:
     placeholder_emoji: "Search emoji"
     placeholder_folder: "Type a folder path"
     placeholder_clipboard: "Search the clipboard"
+    placeholder_places: "Find a chat, a project, or an app"
     hint_emoji: "Emoji"
     hint_folders: "Folders"
     hint_clipboard: "Clipboard"
+    hint_message: "Message"
     clear_tooltip: "Clear"
   rows: {running: "Running", app: "App", emoji: "Emoji", type: "BloodType", loading_more: "Loading more", more_failed: "Could not load more.", again: "Try again"}
-  action_words: {Open: "Open", Browse: "Browse", Switch: "Switch", Insert: "Insert", Copy: "Copy", Run: "Run"}
-  hints: {reveal: "Show in folder", copy_path: "Copy path", copied: "Path copied", folder: "Open folder", tone: "Skin tone"}
+  action_words: {Open: "Open", Browse: "Browse", Switch: "Switch", Insert: "Insert", Copy: "Copy", Run: "Run", Pick: "Choose", Send: "Send", Fill: "Fill in", Paste: "Copy"}
+  hints: {reveal: "Show in folder", copy_path: "Copy path", copied: "Path copied", folder: "Open folder", tone: "Skin tone", place: "Find another place", back: "Back to the message"}
   menu:
     file: [["Open", "Show in folder"], {heading: "Open with", items: "at most 4 other apps"}, ["Open in terminal", "Copy path", "Copy name"], ["Hide from results", "Move to Trash"]]
     folder: [["Browse", "Open folder", "Show in folder"], {heading: "Open with", items: "at most 4 other apps"}, ["Open in terminal", "Copy path", "Copy name"], ["Hide from results", "Move to Trash"]]
@@ -771,6 +783,7 @@ copy:
     locked_folder: {title: "This folder cannot be read", line: "Your account has no access to it."}
     search_failed: {title: "The search failed", line: "{reason}", button: "Try again"}
     clipboard_empty: {title: "Nothing copied yet", line: "What you copy appears here."}
+    no_chats: {title: "No chat or project matches", line: "Try another word, or press Escape to go back."}
     not_opened: {title: "Nothing was opened", line: "Could not open {name}. {reason}", glyph: warn, shown: "only when the empty field has nothing to list. Otherwise the footer says it"}
   notes:
     index_working: "The index is updating. {files} files so far."
@@ -879,6 +892,8 @@ copy:
     tone: ["Skin tone", "Tab changes it in the emoji grid."]
     recents: ["Recent emoji", "{count} remembered.", "Nothing remembered yet.", "Clear"]
     clipboard: ["Clipboard history", "Type a semicolon to search it."]
+    send: ["Send at once", "Type > and your message. When off, BloodType fills it in or copies it, and you send it."]
+    places: ["Your own places", "A name and a command that runs in a terminal. {message} is where your text goes.", "You have no places of your own yet."]
   index_status:
     ready: "Ubuntu's index holds {files} files."
     working: "Ubuntu is reading your files. {files} files so far."

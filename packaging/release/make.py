@@ -18,6 +18,15 @@ LINUX_FILES = ["packaging/linux/install.sh", "packaging/linux/io.github.SteveBen
                "packaging/linux/io.github.SteveBenner.BloodType.svg", "THIRD-PARTY.md", "LICENSE", "README.md"]
 
 
+def versions_after(version, since):
+    known = re.findall(r"^## \[(\d+\.\d+\.\d+)\]", (ROOT / "CHANGELOG.md").read_text(), re.M)
+    if not since:
+        return [version]
+    if version not in known or since not in known or known.index(since) <= known.index(version):
+        sys.exit(f"CHANGELOG.md has no {since} before {version}")
+    return known[known.index(version):known.index(since)]
+
+
 def notes_of(version):
     text = (ROOT / "CHANGELOG.md").read_text()
     entry = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.S | re.M)
@@ -53,11 +62,15 @@ def main():
     ask.add_argument("--macos", required=True, help="BloodType.app, packed with ditto as a zip")
     ask.add_argument("--key", required=True, help="the Ed25519 release key, a PEM file kept outside the repository")
     ask.add_argument("--openssl", default="openssl", help="OpenSSL 3 or newer")
+    ask.add_argument("--since", default="", help="the version published before, to also tell what changed between the two")
     ask.add_argument("--out", required=True, help="a new folder")
     want = ask.parse_args()
 
     version = (ROOT / "VERSION").read_text().strip()
-    notes, security, text = notes_of(version)
+    told = {one: notes_of(one) for one in versions_after(version, want.since)}
+    notes = [note for found, _, _ in told.values() for note in found]
+    security = any(found for _, found, _ in told.values())
+    text = told[version][2] if len(told) == 1 else "\n\n".join(f"## {one}\n\n{found[2]}" for one, found in told.items())
     out = pathlib.Path(want.out).resolve()
     out.mkdir(parents=True)
 

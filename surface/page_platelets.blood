@@ -1,0 +1,248 @@
+namespace blood_type
+
+priv const PLATELETS_TOP: f32 = 76.0
+priv const PLATELET_GROUP: f32 = 52.0
+priv const PLATELET_ROW: f32 = 52.0
+priv const PLATELET_LINE: f32 = 18.0
+
+priv struct PlateletSpot {
+    ix: u64
+    y: f32
+    tall: f32
+    open: bool
+}
+
+priv fn platelets_built_tall(s: State) -> f32 { s.shared.platelets_built.len().to_f32() * PLATELET_ROW }
+
+priv fn platelets_own_top(s: State) -> f32 { PLATELETS_TOP + PLATELET_GROUP + platelets_built_tall(s) }
+
+pub fn platelet_asks(p: Platelet) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in p.commands { out.push("Type ${std.text.join(one.words, " or ")}: ${one.title}${if one.effect is .Ends { ". It asks for a second press" } else { "" }}") }
+    if !p.may.read.is_empty() { out.push("Reads ${std.text.join(p.may.read, ", ")}") }
+    if !p.may.write.is_empty() { out.push("Reads and writes ${std.text.join(p.may.write, ", ")}") }
+    if p.may.network { out.push("Uses the network, and the limits cannot hold it to one address: ${p.may.network_why}") }
+    if p.may.processes { out.push("Sees and can stop your other programs, and can reach what they can reach, your files included") }
+    if !p.may.programs.is_empty() { out.push("Starts ${std.text.join(p.may.programs, ", ")}") }
+    if p.may.read.is_empty() && p.may.write.is_empty() && !p.may.network && !p.may.processes { out.push("Touches nothing outside its own folder") }
+    out.push(if p.model.used { "Uses a model for ${std.text.join(p.model.steps, ", ")}: ${p.model.why}" } else { "Uses no model" })
+    out
+}
+
+priv fn platelet_clashes(s: State, ix: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let mine = s.shared.platelets_own[ix].platelet.clone()
+    let before = s.shared.platelets_built.clone()
+    for at in 0..ix { if s.shared.platelets_own[at].faults.is_empty() { before.push(s.shared.platelets_own[at].platelet.clone()) } }
+    for step in mine.commands {
+        for word in step.words {
+            for other in before {
+                for theirs in other.commands { if platelet_among(theirs.words, word) { out.push("The word $word belongs to ${other.name} already, which keeps it") } }
+            }
+        }
+    }
+    out
+}
+
+priv fn platelet_told(one: PlateletFound) -> Vec<str> {
+    if !one.faults.is_empty() { return [if fault.line > 0 { "Line ${fault.line}: ${fault.what}" } else { fault.what.clone() } for fault in one.faults] }
+    let out = platelet_asks(one.platelet)
+    let by = if one.platelet.author.is_empty() { "" } else { " by ${one.platelet.author}" }
+    out.push("Version ${one.platelet.version}$by, ${one.files.len()} files")
+    out
+}
+
+priv fn platelet_lines_of(s: State, ix: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let all = platelet_told(s.shared.platelets_own[ix])
+    for line in platelet_clashes(s, ix) { all.push(line.clone()) }
+    for line in all {
+        let left = line.clone()
+        while left.len() > 100 {
+            let cut = left[0..std.text.floor_char_boundary(left, 100)].rfind(" ") ?? 0
+            if cut == 0 { cut = std.text.floor_char_boundary(left, 100) }
+            out.push(left[0..cut].clone())
+            left = "  ${std.text.trim(left[cut..left.len()])}"
+        }
+        out.push(left)
+    }
+    out.truncate(24)
+    out
+}
+
+priv fn platelets_spots(s: State) -> Vec<PlateletSpot> {
+    let out: Vec<PlateletSpot> = []
+    let y = platelets_own_top(s) + PLATELET_GROUP
+    for ix in 0..s.shared.platelets_own.len() {
+        let open = s.settings.platelet_open == .Some(ix)
+        let tall = if open { PLATELET_ROW + platelet_lines_of(s, ix).len().to_f32() * PLATELET_LINE + 48.0 } else { PLATELET_ROW }
+        out.push(PlateletSpot { ix, y, tall, open })
+        y += tall
+    }
+    out
+}
+
+priv fn platelets_own_end(s: State) -> f32 {
+    let spots = platelets_spots(s)
+    if spots.is_empty() { return platelets_own_top(s) + PLATELET_GROUP + 28.0 }
+    let last = spots[spots.len() - 1].clone()
+    last.y + last.tall
+}
+
+priv fn platelets_links_top(s: State) -> f32 { platelets_own_end(s) + 20.0 }
+
+pub fn platelets_height(s: State) -> f32 { platelets_links_top(s) + 148.0 + s.shared.settings.quick_links.len().to_f32() * 28.0 + 24.0 }
+
+pub fn link_typed(text: str, links: [QuickLink]) -> (QuickLink, str) {
+    let plain = std.text.trim(text)
+    let cut = plain.find("=") ?? plain.len()
+    let word = std.text.trim(plain[0..cut])
+    let address = if cut < plain.len() { std.text.trim(plain[cut + 1..plain.len()]) } else { "" }
+    let parts = std.text.split(address, "/")
+    let host = if parts.len() > 2 { std.text.replace(parts[2], "www.", "") } else { "" }
+    let made = QuickLink { word, name: host, address }
+    let fault = if cut == plain.len() { "Write a word, then =, then the address." } else { link_fault(made, links) }
+    (made, fault)
+}
+
+pub fn platelets_stops(s: State) -> Vec<Act> {
+    let out: Vec<Act> = []
+    for ix in 0..s.shared.platelets_built.len() { out.push(Act.PlateletSwitch { ix }) }
+    out.push(.PlateletsFolder)
+    for spot in platelets_spots(s) {
+        out.push(Act.PlateletOpen { ix: spot.ix })
+        if spot.open {
+            if s.shared.platelets_own[spot.ix].faults.is_empty() { out.push(Act.PlateletAllow { ix: spot.ix }) }
+            out.push(Act.PlateletFolder { ix: spot.ix })
+        }
+    }
+    out.push(.LinkInput)
+    let (_, fault) = link_typed(s.settings.link_field.value, s.shared.settings.quick_links)
+    if fault.is_empty() { out.push(.LinkAdd) }
+    for ix in 0..s.shared.settings.quick_links.len() { out.push(Act.LinkRemove { ix }) }
+    out
+}
+
+pub fn platelets_span(s: State, act: Act) -> Option<(f32, f32)> {
+    let links = platelets_links_top(s)
+    match act {
+        .PlateletSwitch { ix } => .Some((PLATELETS_TOP + PLATELET_GROUP + ix.to_f32() * PLATELET_ROW, PLATELETS_TOP + PLATELET_GROUP + (ix + 1).to_f32() * PLATELET_ROW)),
+        .PlateletsFolder => .Some((platelets_own_top(s), platelets_own_top(s) + PLATELET_GROUP)),
+        .PlateletOpen { ix } | .PlateletAllow { ix } | .PlateletFolder { ix } => {
+            for spot in platelets_spots(s) { if spot.ix == ix { return .Some((spot.y, spot.y + spot.tall)) } }
+            .None
+        },
+        .LinkInput | .LinkAdd => .Some((links, links + 148.0)),
+        .LinkRemove { ix } => .Some((links + 148.0 + ix.to_f32() * 28.0, links + 176.0 + ix.to_f32() * 28.0)),
+        _ => .Some((0.0, 40.0)),
+    }
+}
+
+priv fn platelet_state(one: PlateletFound, off: bool) -> (str, bool) {
+    if !one.faults.is_empty() { return (if one.faults.len() == 1 { "1 fault" } else { "${one.faults.len()} faults" }, true) }
+    if !one.granted { return ("Waits for you", true) }
+    if off { ("Off", false) } else { ("Allowed", false) }
+}
+
+priv fn platelet_own_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, spot: PlateletSpot) {
+    let one = s.shared.platelets_own[spot.ix].clone()
+    let named = if one.platelet.name.is_empty() { path_base(one.folder) } else { one.platelet.name.clone() }
+    let act = Act.PlateletOpen { ix: spot.ix }
+    settings_ring(s, k, mut v, act, 0.0, spot.y, 672.0, PLATELET_ROW - 4.0, 6.0)
+    settings_place(k, mut v, "$act", 0.0, spot.y, 672.0, PLATELET_ROW - 4.0, ui.Style {}) { mut v =>
+        if settings_hit(mut v, act) { settings_fill(k, mut v, 0.0, 0.0, 672.0, PLATELET_ROW - 4.0, settings_hovered_ground(k, k.canvas), 6.0) }
+        settings_icon(k, mut v, "chevron", if spot.open { .ChevronDown } else { .ChevronRight }, 4.0, 16.0, 16.0, k.text_quiet)
+        settings_text(k, mut v, named, .Name, k.text, 28.0, 4.0, 480.0, .Left)
+        settings_text(k, mut v, one.platelet.about, .Meta, k.text_quiet, 28.0, 26.0, 500.0, .Left)
+        let (state, loud) = platelet_state(one, platelet_among(s.shared.settings.platelets_off, one.platelet.id))
+        settings_text(k, mut v, state, .Meta, if loud { k.warn } else { k.text_quiet }, 540.0, 16.0, 124.0, .Right)
+    }
+    if !spot.open { return }
+    let y = spot.y + PLATELET_ROW
+    for line in platelet_lines_of(s, spot.ix) {
+        settings_text(k, mut v, line, .Meta, k.text, 28.0, y, 640.0, .Left)
+        y += PLATELET_LINE
+    }
+    if one.faults.is_empty() { settings_button(s, k, mut v, Act.PlateletAllow { ix: spot.ix }, if one.granted { "Take back" } else { "Allow" }, 28.0, y + 8.0, 104.0, if one.granted { .Quiet } else { .Primary }, false, k.canvas, "") }
+    settings_button(s, k, mut v, Act.PlateletFolder { ix: spot.ix }, "Read its files", if one.faults.is_empty() { 140.0 } else { 28.0 }, y + 8.0, 120.0, .Quiet, false, k.canvas, "")
+}
+
+pub fn draw_platelets(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    settings_text(k, mut v, "Platelets", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    settings_text(k, mut v, "Small functions for the bar. Each one says what it may touch, and your own run inside those limits.", .Meta, k.text_quiet, 0.0, 60.0, 672.0, .Left)
+    let _ = settings_group(k, mut v, PLATELETS_TOP, "Built in")
+    for ix in 0..s.shared.platelets_built.len() {
+        let one = s.shared.platelets_built[ix].clone()
+        let y = PLATELETS_TOP + PLATELET_GROUP + ix.to_f32() * PLATELET_ROW
+        settings_text(k, mut v, one.name, .Name, k.text, 0.0, y + 4.0, 600.0, .Left)
+        settings_text(k, mut v, one.about, .Meta, k.text_quiet, 0.0, y + 26.0, 612.0, .Left)
+        settings_switch(s, k, mut v, Act.PlateletSwitch { ix }, !platelet_among(s.shared.settings.platelets_off, one.id), 636.0, y + 14.0, false, k.canvas)
+    }
+    let own = platelets_own_top(s)
+    let _ = settings_group(k, mut v, own, "Your own")
+    let _ = settings_quiet_right(s, k, mut v, .PlateletsFolder, "Open the folder", 672.0, own + 18.0, .Quiet, false, k.canvas, "")
+    if s.shared.platelets_own.is_empty() { settings_text(k, mut v, "None yet. Type make: and what you want in the bar, or put a folder with a platelet.yml there.", .Meta, k.text_quiet, 0.0, own + PLATELET_GROUP, 672.0, .Left) }
+    for spot in platelets_spots(s) { platelet_own_draw(s, k, mut v, spot) }
+    if !s.settings.platelet_note.is_empty() { settings_text(k, mut v, s.settings.platelet_note, .Meta, k.danger, 0.0, platelets_own_end(s) + 4.0, 672.0, .Left) }
+    let links = platelets_links_top(s)
+    let set = s.shared.settings.quick_links.clone()
+    let _ = settings_group(k, mut v, links, "Quick links")
+    settings_text(k, mut v, "A word and an address. {text} is where the rest of your line goes.", .Meta, k.text_quiet, 0.0, links + PLATELET_GROUP, 672.0, .Left)
+    let text = std.text.trim(s.settings.link_field.value)
+    let (_, fault) = link_typed(text, set)
+    let full = set.len() >= LINKS_MAX
+    settings_input(s, k, mut v, .LinkInput, s.settings.link_field, "gh = https://github.com/search?q={text}", 0.0, links + 76.0, 584.0, .Code, false, "quick link")
+    settings_button(s, k, mut v, .LinkAdd, "Add", 592.0, links + 76.0, 80.0, .Quiet, !fault.is_empty() || full, k.canvas, "")
+    let told = if full { "There are $LINKS_MAX links. Remove one first." } else if !text.is_empty() { fault } else if set.is_empty() { "You have no quick links yet." } else { "" }
+    settings_text(k, mut v, told, .Meta, k.text_quiet, 0.0, links + 112.0, 672.0, .Left)
+    for ix in 0..set.len() {
+        let at = links + 148.0 + ix.to_f32() * 28.0
+        settings_text(k, mut v, set[ix].word, .Name, k.text, 0.0, at + 4.0, 180.0, .Left)
+        settings_text(k, mut v, set[ix].address, .Code, k.text_quiet, 192.0, at + 4.0, 444.0, .Left)
+        let act = Act.LinkRemove { ix }
+        settings_ring(s, k, mut v, act, 648.0, at + 2.0, 24.0, 24.0, 6.0)
+        settings_place(k, mut v, "$act", 648.0, at + 2.0, 24.0, 24.0, ui.Style {}) { mut v =>
+            if settings_hit(mut v, act) { settings_fill(k, mut v, 0.0, 0.0, 24.0, 24.0, settings_hovered_ground(k, k.canvas), 6.0) }
+            settings_icon(k, mut v, "glyph", .Close, 4.0, 4.0, 16.0, k.text_quiet)
+            settings_tooltip(k, mut v, "Remove", 24.0, 24.0, act)
+        }
+    }
+}
+
+pub fn platelets_act(mut s: State, act: Act) {
+    match act {
+        .PlateletSwitch { ix } => if ix < s.shared.platelets_built.len() {
+            let id = s.shared.platelets_built[ix].id.clone()
+            let was = platelet_among(s.shared.settings.platelets_off, id)
+            let off: Vec<str> = []
+            for one in s.shared.settings.platelets_off { if one != id { off.push(one.clone()) } }
+            if !was { off.push(id) }
+            s.shared.settings.platelets_off = off
+            s.shared.keep_settings()
+        },
+        .PlateletsFolder => s.shared.ask(.OpenPlatelets),
+        .PlateletOpen { ix } => s.settings.platelet_open = if s.settings.platelet_open == .Some(ix) { .None } else { .Some(ix) },
+        .PlateletAllow { ix } => if ix < s.shared.platelets_own.len() {
+            let one = s.shared.platelets_own[ix].clone()
+            s.settings.platelet_note = ""
+            s.shared.ask(Ask.AllowPlatelet { id: one.platelet.id.clone(), digest: if one.granted { "" } else { one.digest.clone() } })
+        },
+        .PlateletFolder { ix } => if ix < s.shared.platelets_own.len() { s.shared.ask(Ask.OpenPage { address: s.shared.platelets_own[ix].folder.clone() }) },
+        .LinkAdd => {
+            let (made, fault) = link_typed(s.settings.link_field.value, s.shared.settings.quick_links)
+            if !fault.is_empty() || s.shared.settings.quick_links.len() >= LINKS_MAX { return }
+            s.shared.settings.quick_links.push(made)
+            s.settings.link_field.set("")
+            s.shared.keep_settings()
+        },
+        .LinkRemove { ix } => {
+            let all = s.shared.settings.quick_links.clone()
+            if ix >= all.len() { return }
+            s.settings.link_field.set("${all[ix].word} = ${all[ix].address}")
+            s.shared.settings.quick_links = [all[i].clone() for i in 0..all.len() if i != ix]
+            s.settings.focus = .None
+            s.shared.keep_settings()
+        },
+        _ => {},
+    }
+}

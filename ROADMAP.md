@@ -66,6 +66,8 @@ These follow limits that have already worked in a file manager by the same autho
 
 Select an app in the results, press Tab, type a question, and get that app's answers as results in BloodType, much as Spotlight on macOS does. For example: Tab on Mail and type a name to list the matching messages, or Tab on Notes and type a line to add it as a note.
 
+Since 0.2.7, platelets cover the adapter, contract, and definition language below: an adapter will be a platelet, and the contract grows from `specs/platelet.yml`. What is still open is the Ask mode and the ways to reach each app.
+
 ### Parts
 
 | Part | Plan |

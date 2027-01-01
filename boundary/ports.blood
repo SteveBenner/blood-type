@@ -1,0 +1,163 @@
+namespace blood_type
+
+const PORTS_BYTES: u64 = 4_194_304
+const PORTS_MS: u64 = 1_500
+const PORTS_STOP_TRIES: u64 = 30
+const PORTS_STOP_NS: i64 = 100
+const PORTS_TERM: i32 = 15
+
+pub struct PortUse {
+    port: u64
+    address: str
+    name: str
+    pid: u64
+    born: str = ""
+    folder: str = ""
+    line: str = ""
+}
+
+fn ports_cut(local: str) -> (str, u64) {
+    let at = local.rfind(":") ?? 0
+    let address = local[0..at].clone()
+    let cut = address.find("%") ?? address.len()
+    (address[0..cut].clone(), std.num.parse_u64(local[at + 1..local.len()]) ?? 0)
+}
+
+fn ports_between(text: str, from: str, to: str) -> str {
+    let at = text.find(from) ?? text.len()
+    if at == text.len() { return "" }
+    let rest = text[at + from.len()..text.len()].clone()
+    let end = rest.find(to) ?? rest.len()
+    rest[0..end].clone()
+}
+
+fn ports_keep(mut all: Vec<PortUse>, one: PortUse) {
+    for i in 0..all.len() {
+        if all[i].port == one.port && all[i].pid == one.pid {
+            if !ports_is_near(one.address) { all[i].address = one.address.clone() }
+            return
+        }
+    }
+    all.push(one.clone())
+}
+
+fn ports_is_near(address: str) -> bool { address.starts_with("127.") || address == "[::1]" || address == "localhost" || address.starts_with("[::ffff:127.") }
+
+fn ports_linux(stop: () -> bool) -> Vec<PortUse> needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let said = run(["ss", "-ltnpH"], PORTS_BYTES, PORTS_MS, stop)?
+    let all: Vec<PortUse> = []
+    for line in std.text.split(said.text(), "\n") {
+        let words = std.text.split_whitespace(line)
+        if words.len() < 5 { continue }
+        let (address, port) = ports_cut(words[3])
+        if port == 0 { continue }
+        let who = if words.len() > 5 { words[5].clone() } else { "" }
+        ports_keep(mut all, PortUse { port, address, name: ports_between(who, "((\"", "\""), pid: std.num.parse_u64(ports_between(who, "pid=", ",")) ?? 0 })
+    }
+    all
+}
+
+fn ports_mac(stop: () -> bool) -> Vec<PortUse> needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let said = run(["/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-FpcnL"], PORTS_BYTES, PORTS_MS * 2, stop)?
+    let all: Vec<PortUse> = []
+    let pid: u64 = 0
+    let name = ""
+    for line in std.text.split(said.text(), "\n") {
+        if line.len() < 2 { continue }
+        let rest = line[1..line.len()].clone()
+        match line.byte(0) {
+            'p' => pid = std.num.parse_u64(rest) ?? 0
+            'c' => name = rest
+            'n' => {
+                let (address, port) = ports_cut(rest)
+                if port > 0 { ports_keep(mut all, PortUse { port, address, name: name.clone(), pid }) }
+            }
+            _ => {}
+        }
+    }
+    all
+}
+
+fn ports_facts(mut one: PortUse) needs { std.sys.Fs } {
+    if one.pid == 0 { return }
+    let line: Option<str> = try std.sys.Fs.read_text("/proc/${one.pid}/cmdline")
+    one.line = std.text.trim(std.text.replace(line ?? "", "\0", " "))
+    let stat: Option<str> = try std.sys.Fs.read_text("/proc/${one.pid}/stat")
+    let all = stat ?? ""
+    let after = all.rfind(")") ?? 0
+    let parts = std.text.split_whitespace(all[after..all.len()])
+    one.born = if parts.len() > 20 { parts[20].clone() } else { "" }
+    let folder: Option<str> = try std.sys.Fs.read_link("/proc/${one.pid}/cwd")
+    one.folder = folder ?? ""
+}
+
+fn ports_facts_mac(mut all: Vec<PortUse>, stop: () -> bool) needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let pids: Vec<str> = []
+    for one in all { if one.pid > 0 && !platelet_among(pids, "${one.pid}") { pids.push("${one.pid}") } }
+    if pids.is_empty() { return }
+    let said = run(["/bin/ps", "-ww", "-o", "pid=,lstart=,command=", "-p", std.text.join(pids, ",")], PORTS_BYTES, PORTS_MS, stop)?
+    for line in std.text.split(said.text(), "\n") {
+        let words = std.text.split_whitespace(line)
+        if words.len() < 7 { continue }
+        let pid = std.num.parse_u64(words[0]) ?? 0
+        let born = std.text.join(words[1..6].to_vec(), "-")
+        let line = std.text.join(words[6..words.len()].to_vec(), " ")
+        for i in 0..all.len() {
+            if all[i].pid == pid {
+                all[i].born = born.clone()
+                all[i].line = line.clone()
+            }
+        }
+    }
+}
+
+pub fn ports_used(mac: bool, want: str, most: u64, stop: () -> bool) -> Vec<PortUse> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let all = if mac { ports_mac(stop)? } else { ports_linux(stop)? }
+    let number = std.num.parse_u64(want) ?? 0
+    let low = std.text.lower(want)
+    let out: Vec<PortUse> = []
+    for one in all {
+        if number > 0 && one.port != number { continue }
+        if number == 0 && !want.is_empty() && !std.text.lower(one.name).contains(low) { continue }
+        out.push(one.clone())
+    }
+    out.sort_by { a, b => a.port.cmp(b.port) }
+    out.truncate(most)
+    if mac { ports_facts_mac(mut out, stop)? } else { for i in 0..out.len() { ports_facts(mut out[i]) } }
+    out
+}
+
+pub fn ports_row(one: PortUse, home: str, input: str, mine: u64) -> Row {
+    let name = if one.name.is_empty() { "Another user's program" } else { one.name.clone() }
+    let reach = if ports_is_near(one.address) { "This computer only" } else { "Open to the network" }
+    let detail = reach
+    if !one.folder.is_empty() && one.folder != "/" { detail = "$detail, in ${shown_folder(one.folder, home)}" }
+    let acts: Vec<RowAct> = []
+    if one.pid > 0 && !one.born.is_empty() && one.pid != mine { acts.push(RowAct { label: "Stop $name", act: RowDo.Run { platelet: "port-finder", step: "stop", input: input.clone(), row: "${one.port}:${one.pid}:${one.born}", ends: true } }) }
+    acts.push(RowAct { label: "Open in the browser", act: RowDo.Open { address: "http://localhost:${one.port}" } })
+    if one.pid > 0 { acts.push(RowAct { label: "Copy the process number", act: RowDo.Copy { text: "${one.pid}" } }) }
+    if !one.line.is_empty() { acts.push(RowAct { label: "Copy the command", act: RowDo.Copy { text: one.line.clone() } }) }
+    let body = "Port ${one.port}\n$reach, at ${one.address}"
+    if one.pid > 0 { body = "$body\nProcess ${one.pid}" }
+    if !one.folder.is_empty() { body = "$body\nFolder ${shown_folder(one.folder, home)}" }
+    if !one.line.is_empty() { body = "$body\n\n${one.line}" }
+    Row { body, ..row_make("port-finder/${one.port}:${one.pid}", "$name on port ${one.port}", detail, "port", acts) }
+}
+
+pub fn ports_stop(mac: bool, row: str, stop: () -> bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let parts = std.text.split(row, ":")
+    if parts.len() != 3 { fail .Refused { why: "this is no program on a port" } }
+    let pid = std.num.parse_u64(parts[1]) ?? 0
+    if pid < 2 || pid == std.sys.Process.pid().to_u64() { fail .Refused { why: "BloodType does not stop this program" } }
+    let name = ""
+    for one in ports_used(mac, parts[0], 100, stop)? { if one.pid == pid && one.born == parts[2] { name = one.name.clone() } }
+    if name.is_empty() { fail .Missing { what: "the program on port ${parts[0]}" } }
+    std.sys.Process.kill(pid, PORTS_TERM) catch { _ => fail .Refused { why: "the system did not let BloodType stop $name" } }
+    for _ in 0..PORTS_STOP_TRIES {
+        std.time.sleep(std.time.millis(PORTS_STOP_NS))
+        let left = false
+        for one in ports_used(mac, parts[0], 100, stop)? { if one.pid == pid { left = true } }
+        if !left { return "$name stopped. Port ${parts[0]} is free" }
+    }
+    fail .Broken { why: "$name was asked to stop and still holds port ${parts[0]}" }
+}

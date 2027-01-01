@@ -1,0 +1,45 @@
+namespace blood_type
+
+fn rings_look(mail: Mail, mut d: TripwireDesk, at: Places) needs { Chats, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    let calls = rings_list(at)
+    let known: Vec<str> = [one.call.id.clone() for one in d.rings]
+    let fresh = false
+    for call in calls { if !known.contains(call.id) { fresh = true } }
+    let places: Vec<ChatPlace> = if fresh { Chats.claude_open().places.clone() } else { [] }
+    let out: Vec<Ring> = []
+    let news: Vec<Ring> = []
+    for call in calls {
+        if known.contains(call.id) {
+            for old in d.rings { if old.call.id == call.id { out.push(old.clone()) } }
+            continue
+        }
+        let (name, place) = ring_who(call, places)
+        let one = Ring { call: call.clone(), name, place }
+        news.push(one.clone())
+        if !call.tell { out.push(one) }
+    }
+    d.rings = out
+    mail.answer(.RingsSeen { rings: d.rings.clone() })
+    for one in news {
+        if d.flight.on && !one.call.tell { flight_keep(d.host, at, [FlightNote { at: platelet_now(), kind: "ask", key: one.call.id.clone(), name: one.name.clone(), folder: one.call.folder.clone(), text: one.call.question.clone() }]) }
+        if one.call.tell { ring_drop(at, one.call.id) }
+        tripwire_tells(d, at, if one.call.tell { one.name.clone() } else { "${one.name} asks" }, one.call.question)
+    }
+}
+
+fn ring_answer(mail: Mail, mut d: PlateletDesk, at: Places, call: RingCall, reply: RingReply) needs { std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let said = reply.clone()
+    if call.allow && reply.how == "choice" && call.platelet == "timer" {
+        let ran: Result<str, Trouble> = if platelet_among(d.off, "timer") { .Err(Trouble.Refused { why: "the timer is switched off" }) } else { try timer_start(mut d.timers, d.host, call.input) }
+        said = match ran {
+            .Ok(text) => RingReply { how: "done", text }
+            .Err(why) => RingReply { how: "failed", text: trouble_sentence(why) }
+        }
+    }
+    if !platelet_among(d.off, FLIGHT_ID) { flight_keep(d.host, at, [FlightNote { at: platelet_now(), kind: "answer", key: call.id.clone(), folder: call.folder.clone(), text: if reply.how == "no" { "(no answer)" } else { reply.text.clone() } }]) }
+    let put = try ring_put_reply(at, call.id, said)
+    if put is .Err(why) {
+        note(at, "ring_unanswered", [("why", trouble_name(why))])
+        mail.answer(.RingFailed { id: call.id.clone(), why: why.clone() })
+    }
+}

@@ -1,7 +1,7 @@
 namespace blood_type
 
 @derive(std.Eq, Copy, std.Show)
-pub enum SettingsPage { Appearance, Search, Index, Shortcut, Updates, Report, About }
+pub enum SettingsPage { Appearance, Search, Prompts, Platelets, Index, Shortcut, Updates, Report, About }
 
 @derive(std.Eq, Copy, std.Show)
 pub enum SettingsSeg { Theme, EditTheme, Shape }
@@ -46,6 +46,25 @@ pub enum Act {
     Pointer
     Tone { tone: u64 }
     ClearRecents
+    SendNow
+    ChatInput
+    ChatAdd
+    ChatRemove { ix: u64 }
+    PlateletSwitch { ix: u64 }
+    PlateletsFolder
+    PlateletOpen { ix: u64 }
+    PlateletAllow { ix: u64 }
+    PlateletFolder { ix: u64 }
+    PromptInput
+    PromptSave
+    PromptStop
+    PromptsFolder
+    PromptEdit { ix: u64 }
+    PromptOpen { ix: u64 }
+    PromptRemove { ix: u64 }
+    LinkInput
+    LinkAdd
+    LinkRemove { ix: u64 }
     DriveSwitch { ix: u64 }
     GroupOpen { group: u64 }
     GroupSwitch { group: u64 }
@@ -174,6 +193,13 @@ pub struct SettingsState {
     tip: Option<SettingsTip> = .None
     open_groups: Vec<u64> = []
     own_field: ui.TextField = ui.TextField {}
+    chat_field: ui.TextField = ui.TextField {}
+    link_field: ui.TextField = ui.TextField {}
+    prompt_field: ui.TextField = ui.TextField {}
+    prompt_was: str = ""
+    prompt_note: str = ""
+    platelet_open: Option<u64> = .None
+    platelet_note: str = ""
     glob_serial: u64 = 0
     glob_stamp: u64 = 0
     glob_of: str = ""

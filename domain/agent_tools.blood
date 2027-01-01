@@ -1,0 +1,97 @@
+namespace blood_type
+
+pub const AGENT_ASK: str = "ask_user"
+pub const AGENT_TELL: str = "tell_user"
+pub const AGENT_SKILLS: str = "platelet_skills"
+pub const AGENT_WAIT_LEAST: u64 = 10
+pub const AGENT_WAIT_MOST: u64 = 3_600
+pub const AGENT_WAIT: u64 = 600
+
+pub const AGENT_INTRO: str = "BloodType is the launcher on this person's desktop. Use ask_user when you need a decision and the person may not be looking at this chat. Use tell_user for one short message. The other tools are platelets, small functions that run on this computer. Prefer them to working something out yourself."
+
+pub const AGENT_ASK_FORM: str = r#"{"type":"object","properties":{"question":{"type":"string","description":"One short question, at most 300 bytes"},"detail":{"type":"string","description":"What the person needs to know to decide, at most 4000 bytes"},"choices":{"type":"array","items":{"type":"string"},"maxItems":6,"description":"Up to 6 short answers, the one you suggest first. The person can also write an own answer"},"wait_seconds":{"type":"integer","minimum":10,"maximum":3600,"description":"How long to wait, 600 if left out"}},"required":["question"]}"#
+
+pub const AGENT_TELL_FORM: str = r#"{"type":"object","properties":{"text":{"type":"string","description":"At most 300 bytes"}},"required":["text"]}"#
+
+pub const AGENT_EMPTY_FORM: str = r#"{"type":"object","properties":{}}"#
+
+@derive(std.Json)
+pub struct AgentAsk {
+    question: str
+    detail: str = ""
+    choices: Vec<str> = []
+    wait_seconds: u64 = AGENT_WAIT
+}
+
+@derive(std.Json)
+pub struct AgentText {
+    text: str = ""
+}
+
+@derive(std.Eq, std.Show)
+pub struct AgentSkill {
+    name: str
+    platelet: str
+    path: str
+}
+
+pub struct AgentTool {
+    name: str
+    platelet: Platelet
+    command: PlateletCommand
+    built: bool
+}
+
+pub fn agent_tools(built: [Platelet], own: [Platelet], off: [str]) -> Vec<AgentTool> {
+    let out: Vec<AgentTool> = []
+    let names: Vec<str> = []
+    for (all, ours) in [(built.to_vec(), true), (own.to_vec(), false)] {
+        for one in all {
+            if platelet_among(off, one.id) { continue }
+            for command in one.commands {
+                let name = "${one.id}_${command.id}"
+                if !command.for_agents || names.contains(name) || name.len() > 64 { continue }
+                names.push(name.clone())
+                out.push(AgentTool { name, platelet: one.clone(), command: command.clone(), built: ours })
+            }
+        }
+    }
+    out
+}
+
+pub fn agent_tool_about(tool: AgentTool) -> str {
+    let p = tool.platelet
+    let more = match tool.command.effect {
+        .Reads => ""
+        .Changes => " This changes something, so the person is asked first."
+        .Ends => " This ends something, so the person is asked first."
+    }
+    "${tool.command.title}. ${p.about}.$more"
+}
+
+pub fn agent_tool_form(tool: AgentTool) -> str {
+    let .Some(takes) = tool.command.takes else { return AGENT_EMPTY_FORM }
+    let about = std.json.encode("${takes.name}${if takes.example.is_empty() { "" } else { ", such as ${takes.example}" }}")
+    let needs = if takes.needed { r#","required":["text"]"# } else { "" }
+    let head = r#"{"type":"object","properties":{"text":{"type":"string","description":"#
+    std.text.join([head, about, "}}", needs, "}"], "")
+}
+
+pub fn agent_said(said: PlateletSaid) -> str {
+    let out: Vec<str> = []
+    for row in said.rows {
+        let line = row.title.clone()
+        if !row.detail.is_empty() { line = "$line (${row.detail})" }
+        if !row.copy.is_empty() && row.copy != row.title { line = "$line: ${row.copy}" }
+        out.push(line)
+        if !row.body.is_empty() { out.push(row.body.clone()) }
+    }
+    for line in [said.note.clone(), said.done.clone(), said.trouble.clone()] { if !line.is_empty() { out.push(line.clone()) } }
+    if out.is_empty() { "Nothing was found." } else { std.text.join(out, "\n") }
+}
+
+pub fn agent_rows_said(rows: [Row]) -> str {
+    let out: Vec<str> = []
+    for row in rows { out.push(if row.body.is_empty() { "${row.entry.name}${if row.entry.detail.is_empty() { "" } else { " (${row.entry.detail})" }}" } else { "${row.entry.name}\n${row.body}" }) }
+    if out.is_empty() { "Nothing was found." } else { std.text.join(out, "\n") }
+}

@@ -1,0 +1,110 @@
+namespace blood_type
+
+const CHAT_LISTEN_NS: u64 = 150_000_000
+
+fn chat_trouble(before: str, list: ChatList) -> str {
+    if list.trouble is .Some(why) { return trouble_sentence(why) }
+    before.clone()
+}
+
+fn chat_find(mail: Mail) needs { Chats, std.sys.Net } {
+    let claude = Chats.claude_places()
+    let trouble = chat_trouble("", claude)
+    mail.answer(.ChatsFound { places: claude.places.clone(), codex: false, done: false, trouble: trouble.clone() })
+    let codex = Chats.codex_places()
+    trouble = chat_trouble(trouble, codex)
+    mail.answer(.ChatsFound { places: codex.places.clone(), codex: true, done: true, trouble })
+}
+
+fn chat_send(mail: Mail, d: TripwireDesk, at: Places, place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) needs { Chats, std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let sent: Result<(), Trouble> = if way is .Relay { try Chats.relay(place, text) } else { try Chats.begin(place, text, way, startup) }
+    match sent {
+        .Ok(_) => {
+            if d.flight.on && !(way is .Fill) { flight_keep(d.host, at, [flight_note("sent", place, text)]) }
+            mail.answer(.ChatSent { place: place.clone(), way })
+        }
+        .Err(why) => {
+            note(at, "send_failed", [("why", trouble_name(why)), ("way", "$way")])
+            mail.answer(.ChatFailed { place: place.clone(), text: text.clone(), why })
+        }
+    }
+}
+
+fn chat_front(place: ChatPlace, holder: ChatHolder, startup: Option<str>) needs { Desk } fails { Trouble } {
+    if Desk.to_front(holder, startup)? { return }
+    fail .Unsupported { what: "bringing its window to the front${if place.folder.is_empty() { "" } else { ". It runs in the folder ${path_base(place.folder)}" }}" }
+}
+
+fn chat_visit(mail: Mail, at: Places, place: ChatPlace, startup: Option<str>) needs { Chats, std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let held: Result<ChatHolder, Trouble> = try Chats.holder(place, startup)
+    match held {
+        .Ok(holder) => if !holder.opened { mail.answer(.ChatHeld { place: place.clone(), holder: holder.clone(), startup: startup.clone() }) }
+        .Err(why) => {
+            note(at, "visit_failed", [("why", trouble_name(why))])
+            mail.answer(.OpenFailed { name: place.name.clone(), why: why.clone() })
+        }
+    }
+}
+
+fn chat_raise(mail: Mail, at: Places, place: ChatPlace, holder: ChatHolder, startup: Option<str>) needs { Desk, std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let went: Result<(), Trouble> = try chat_front(place, holder, startup)
+    if went is .Err(why) {
+        note(at, "visit_failed", [("why", trouble_name(why))])
+        mail.answer(.OpenFailed { name: place.name.clone(), why: why.clone() })
+    }
+}
+
+pub fn chat_lane(mail: Mail, at: Places, host: PlateletHost) needs { Chats, Desk, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    let d = TripwireDesk { host: host.clone(), held: tripwires_load(host) }
+    mail.answer(.TripwiresSeen { held: d.held.clone() })
+    rings_look(mail, mut d, at)
+    loop {
+        tripwires_look(mail, mut d, at)
+        let listens = Chats.relaying()
+        let wait: Option<u64> = if listens { .Some(CHAT_LISTEN_NS) } else { tripwires_wait(d) }
+        if wait is .Some(ns) {
+            let came = mail.chat.recv_timeout(ns)
+            match move came {
+                .Ok(ask) => chat_obey(mail, mut d, at, ask)
+                .Err(.Timeout) => {}
+                .Err(.Closed) => {
+                    flight_tune(mut d.flight, host, at, false)
+                    return
+                }
+            }
+        } else {
+            let came: Result<Ask, std.sync.ChannelClosed> = try mail.chat.recv()
+            let .Ok(ask) = move came else {
+                flight_tune(mut d.flight, host, at, false)
+                return
+            }
+            chat_obey(mail, mut d, at, ask)
+        }
+        if listens {
+            for news in Chats.hear() {
+                tripwires_hear(mut d, at, news)
+                flight_heard(d.flight, host, at, news)
+                mail.answer(.ChatHeard { news: news.clone() })
+            }
+        }
+    }
+}
+
+fn chat_obey(mail: Mail, mut d: TripwireDesk, at: Places, ask: Ask) needs { Chats, Desk, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    match ask {
+        .TuneFlight { on } => flight_tune(mut d.flight, d.host, at, on)
+        .FindRings => rings_look(mail, mut d, at)
+        .FindChats => chat_find(mail)
+        .SendChat { place, text, way, startup } => chat_send(mail, d, at, place, text, way, startup)
+        .VisitChat { place, startup } => chat_visit(mail, at, place, startup)
+        .RaiseChat { place, holder, startup } => chat_raise(mail, at, place, holder, startup)
+        .RunRow { step, input, row, serial, .. } => if step == "clear" {
+            platelet_answer_ran(mail, serial, try flight_clear(mut d.flight, d.host, at), "")
+        } else if step == "drop" {
+            platelet_answer_ran(mail, serial, try tripwires_drop(mail, mut d, at, row), "")
+        } else {
+            platelet_answer_ran(mail, serial, try tripwires_set(mail, mut d, at, input), "when")
+        }
+        _ => {}
+    }
+}

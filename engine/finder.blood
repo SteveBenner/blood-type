@@ -93,6 +93,7 @@ fn finder_near(mut f: Finder, now: i64) -> Vec<Hit> needs { Desk } {
         emoji.truncate(EMOJI_IN_ALL)
         for one in emoji { out.push(one.clone()) }
     }
+    if math_hit(text) is .Some(found) { out.push(found) }
     finder_sort(mut out)
     out
 }
@@ -208,7 +209,7 @@ pub fn Finder.begin(mut f: Finder, query: Query, newest: std.sync.Atomic<u64>) -
             }
         }
         .Path => f.near = finder_folder(mut f, now)
-        .Emoji | .Clip => {}
+        .Emoji | .Clip | .Send | .Prompts | .Agents | .Ring | .Make => {}
     }
     true
 }
@@ -230,7 +231,7 @@ pub fn Finder.can_dig(f: Finder) -> bool {
     match f.query.mode {
         .Clip => true
         .All => f.query.text.len() >= DIG_LEAST_LETTERS
-        .Emoji | .Path => false
+        .Emoji | .Path | .Send | .Prompts | .Agents | .Ring | .Make => false
     }
 }
 

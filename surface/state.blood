@@ -31,6 +31,8 @@ pub enum Wish {
     Open { entry: Entry, verb: Verb, query: str }
     Choose { entry: Entry, choice: Entry, query: str }
     Bind { want: Shortcut }
+    Send { place: ChatPlace, text: str, way: ChatWay }
+    Visit { place: ChatPlace }
     StopCount
     StopRelease
     Quit
@@ -44,6 +46,7 @@ pub struct Shared {
     platform: Platform
     places: Places
     clips: bool = false
+    chats: bool = false
     shortcut: ShortcutState = ShortcutState.Waiting
     rival: Option<str> = .None
     index: Option<IndexReport> = .None
@@ -63,6 +66,13 @@ pub struct Shared {
     today: str = ""
     yesterday: str = ""
     wishes: Vec<Wish> = []
+    platelets_built: Vec<Platelet> = []
+    platelets_own: Vec<PlateletFound> = []
+    lead_words: Vec<str> = []
+    prompts: Vec<Prompt> = []
+    tripwires: Vec<Tripwire> = []
+    rings: Vec<Ring> = []
+    forge: Forge = Forge {}
 }
 
 pub struct State {

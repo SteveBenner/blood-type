@@ -1,6 +1,5 @@
 namespace blood_type
 
-@derive(Copy)
 pub struct PanelRow {
     wide: bool
     chosen: bool
@@ -8,6 +7,9 @@ pub struct PanelRow {
     pressed: bool
     image: Option<ui.ImageId>
     at: Option<u64>
+    word: str = ""
+    sure: str = ""
+    count: u64 = 0
 }
 
 pub fn panel_field_id() -> ui.Id {
@@ -76,6 +78,28 @@ pub fn panel_file_glyph(name: str) -> Glyph {
     }
 }
 
+pub fn row_glyph(name: str) -> Glyph {
+    match name {
+        "app" => .App,
+        "chat" => .Chat,
+        "code" => .Code,
+        "date" => .Date,
+        "file" => .File,
+        "folder" => .Folder,
+        "key" => .Key,
+        "link" => .Link,
+        "list" => .List,
+        "picture" => .Picture,
+        "port" => .Port,
+        "prompt" => .Prompt,
+        "tripwire" => .Tripwire,
+        "text" => .Text,
+        "timer" => .Timer,
+        "warn" => .Warn,
+        _ => .Platelet,
+    }
+}
+
 pub fn panel_kind_glyph(entry: Entry) -> Glyph {
     match entry.kind {
         .App => .App,
@@ -84,6 +108,9 @@ pub fn panel_kind_glyph(entry: Entry) -> Glyph {
         .Emoji => .Emoji,
         .Action => .Action,
         .Clip => .Clipboard,
+        .Chat => .Chat,
+        .Math => .Math,
+        .Row => row_glyph(entry.icon),
     }
 }
 
@@ -94,6 +121,10 @@ pub fn panel_verb(verb: Verb) -> str {
         .Insert => "Insert",
         .Copy => "Copy",
         .Run => "Run",
+        .Send => "Send",
+        .Fill => "Fill in",
+        .Paste => "Copy",
+        .Pick => "Choose",
     }
 }
 
@@ -104,7 +135,7 @@ priv fn panel_second(entry: Entry) -> str {
         .App => if entry.detail.is_empty() { "App" } else { entry.detail.clone() },
         .Emoji => "Emoji",
         .Action => "BloodType",
-        .Folder | .File | .Clip => entry.detail.clone(),
+        .Folder | .File | .Clip | .Chat | .Math | .Row => entry.detail.clone(),
     }
 }
 
@@ -183,20 +214,24 @@ pub fn panel_row(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, hit: Hit, at:
         let text_x = k.u(48.0)
         let room = k.u(if look.wide { 248.0 } else { 488.0 })
         let shown = k.fit(mut v, entry.name, .Name, room, .Middle)
-        let second = panel_second(entry)
-        k.ink(mut v, shown, .Name, k.text, ui.Rect.new(text_x, k.u(4.0), room, k.u(20.0)), .Left, .Right)
-        let quiet = if look.pressed { k.text } else { k.text_quiet }
-        let cut: ui.tokens.Cut = if entry.kind is .App { .Right } else { .Left }
+        let second = if look.sure.is_empty() { panel_second(entry) } else { "Press Enter again: ${look.sure}" }
+        let name_y: f32 = if second.is_empty() { 12.0 } else { 4.0 }
+        k.ink(mut v, shown, .Name, k.text, ui.Rect.new(text_x, k.u(name_y), room, k.u(20.0)), .Left, .Right)
+        let quiet = if !look.sure.is_empty() { k.danger } else if look.pressed { k.text } else { k.text_quiet }
+        let cut: ui.tokens.Cut = if entry.kind is .App || entry.kind is .Chat || entry.kind is .Row { .Right } else { .Left }
         k.ink(mut v, second, .Meta, quiet, ui.Rect.new(text_x, k.u(24.0), room, k.u(16.0)), .Left, cut)
-        panel_rules(k, mut v, entry.name, shown, hit.marks, text_x, room, .Name, k.u(22.5))
+        panel_rules(k, mut v, entry.name, shown, hit.marks, text_x, room, .Name, k.u(name_y + 18.5))
         let right = k.u(if look.wide { 376.0 } else { 616.0 })
-        if look.chosen {
-            let word = panel_word(entry)
+        if look.chosen && !(entry.kind is .Math && entry.words.is_empty()) && !(entry.kind is .Row && look.word.is_empty()) {
+            let word = if entry.kind is .Row { look.word.clone() } else { panel_word(entry) }
             let wide = k.width(mut v, word, .MetaStrong)
             k.ink(mut v, word, .MetaStrong, k.text, ui.Rect.new(right - k.u(28.0) - wide, k.u(14.0), wide, k.u(16.0)), .Right, .Right)
             k.place(mut v, "cap", ui.Rect.new(right - k.u(20.0), k.u(12.0), k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
                 k.cap(mut v, "enter", "enter", true)
             }
+            if look.count > 0u64 { k.ink(mut v, "${look.count}", .Meta, k.text_quiet, ui.Rect.new(right - k.u(40.0) - wide - k.u(44.0), k.u(14.0), k.u(44.0), k.u(16.0)), .Right, .Right) }
+        } else if look.count > 0u64 {
+            k.ink(mut v, "${look.count}", .Meta, k.text_quiet, ui.Rect.new(right - k.u(44.0), k.u(14.0), k.u(44.0), k.u(16.0)), .Right, .Right)
         } else if entry.running {
             k.ink(mut v, "Running", .Meta, k.text_quiet, ui.Rect.new(right - k.u(72.0), k.u(14.0), k.u(72.0), k.u(16.0)), .Right, .Right)
         }
@@ -263,12 +298,17 @@ priv fn panel_list(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) 
         let across = k.u(if wide { 388.0 } else { 628.0 })
         let count = s.panel.hits.len()
         if count > 0u64 {
-            let target = 6.0 + s.panel.chosen.to_f32() * PANEL_ROW
+            let target = panel_row_top(s, s.panel.chosen).0
             let top: f32 = if progress >= 1.0 { target } else { s.panel.mark_from + (target - s.panel.mark_from) * progress }
             k.fill(mut v, ui.Rect.new(k.u(6.0), k.u(top), across, k.u(PANEL_ROW)), k.selected, k.row_radius())
         }
-        let first = (std.f32.max(0.0, shift - 6.0) / PANEL_ROW).to_u64()
+        let first: u64 = 0u64
+        while first + 1u64 < count && panel_row_top(s, first).0 + PANEL_ROW <= shift { first += 1u64 }
         let last = std.num.min(count, first + 10u64)
+        for heading in s.panel.headings {
+            if heading.y + PANEL_HEADING <= shift || heading.y >= shift + view { continue }
+            k.ink(mut v, heading.title, .MetaStrong, k.text_quiet, ui.Rect.new(k.u(20.0), k.u(heading.y + 8.0), across - k.u(28.0), k.u(16.0)), .Left, .Right)
+        }
         for i in std.num.min(first, count)..last {
             let hit = s.panel.hits[i].clone()
             let row = PanelRow {
@@ -278,13 +318,16 @@ priv fn panel_list(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) 
                 pressed: s.panel.pressed == .Some(i)
                 image: panel_image(s, hit.entry, 24.0)
                 at: .Some(i)
+                word: if row_of(s, hit.entry) is .Some(known) { row_word(known) } else { "" }
+                sure: row_sure(s, hit.entry)
+                count: if row_of(s, hit.entry) is .Some(counted) { counted.count } else { 0u64 }
             }
-            panel_row(k, mut v, "row$i", hit, ui.Rect.new(k.u(6.0), k.u(6.0 + i.to_f32() * PANEL_ROW), across, k.u(PANEL_ROW)), row)
+            panel_row(k, mut v, "row$i", hit, ui.Rect.new(k.u(6.0), k.u(panel_row_top(s, i).0), across, k.u(PANEL_ROW)), row)
         }
         if panel_note_shown(s) {
-            k.ink(mut v, s.panel.page_note, .Meta, k.text_quiet, ui.Rect.new(k.u(54.0), k.u(20.0 + count.to_f32() * PANEL_ROW), across - k.u(60.0), k.u(16.0)), .Left, .Right)
+            k.ink(mut v, s.panel.page_note, .Meta, k.text_quiet, ui.Rect.new(k.u(54.0), k.u(14.0 + panel_row_top(s, count).0), across - k.u(60.0), k.u(16.0)), .Left, .Right)
         } else if panel_lines_shown(s) > 0u64 {
-            panel_loading_row(k, s, mut v, k.u(6.0 + count.to_f32() * PANEL_ROW), width)
+            panel_loading_row(k, s, mut v, k.u(panel_row_top(s, count).0), width)
         }
     }, { mut v => panel_wheel(mut v) })
 }
@@ -326,6 +369,8 @@ priv fn panel_message(verdict: PanelVerdict) -> PanelMessage {
         .EmptyFolder => panel_message_of(.Folder, "This folder is empty", "Shift+Tab goes one folder up."),
         .NoFolder => panel_message_of(.Folder, "There is no such folder", "Check the path."),
         .Locked => panel_message_of(.Folder, "This folder cannot be read", "Your account has no access to it."),
+        .NoAgents => panel_message_of(.Agents, "No open agent matches", "Agents show here while they are open in Claude Code or Codex."),
+        .NoChats => panel_message_of(.Chat, "No chat or project matches", "Try another word, or press Escape to go back."),
         .ClipboardEmpty => panel_message_of(.Clipboard, "Nothing copied yet", "What you copy appears here."),
         .Unopened => PanelMessage { glyph: .Warn, title: "Nothing was opened", line: "", label: "", id: "", bad: true },
         .Failed { why } => PanelMessage { glyph: .Warn, title: "The search failed", line: why.clone(), label: "Try again", id: "retry", bad: true },
@@ -376,6 +421,7 @@ priv fn panel_note_of(text: str, move glyph: Option<Glyph>, bad: bool, fix: bool
 priv fn panel_note(s: blood_type.State) -> PanelNote {
     if !s.panel.failure.is_empty() && !(s.panel.verdict is .Unopened) { return panel_note_of(s.panel.failure, .Some(.Warn), true, false) }
     if s.panel.verdict is .Failed { why } && !s.panel.hits.is_empty() { return panel_note_of("The search failed. $why", .Some(.Warn), true, false) }
+    if s.panel.mode is .Send { return if s.panel.send.trouble.is_empty() { panel_note_of("", .None, false, false) } else { panel_note_of(s.panel.send.trouble, .Some(.Warn), false, false) } }
     if !s.shared.settings_note.is_empty() && !s.panel.note_seen { return panel_note_of(s.shared.settings_note, .Some(.Warn), false, false) }
     let linux = s.shared.platform is .Linux
     let system = if s.shared.platform is .MacOs { "Spotlight" } else { "Windows Search" }
@@ -413,6 +459,24 @@ priv fn panel_hints(s: blood_type.State) -> Vec<PanelHint> {
     if panel_grid(s) {
         if said { out.push(done) } else if !s.panel.tones.is_empty() { out.push(panel_hint(["Tab"], "Skin tone")) }
         out.push(PanelHint { caps: ["enter"], word: panel_verb(entry.verb), done: false, verb: true })
+        return out
+    }
+    if s.panel.mode is .Send {
+        if said { out.push(done) }
+        if s.panel.send.seeking { out.push(panel_hint(["Esc"], if s.panel.send.prompt.is_empty() { "Back to the message" } else if s.panel.send.fresh { "Back to the history" } else { "Back to the prompts" })) } else { out.push(panel_hint(["Tab"], "Find another place")) }
+        return out
+    }
+    if entry.kind is .Math {
+        if said || entry.words.is_empty() { return out }
+        out.push(panel_hint(["Tab"], "Keep going"))
+        out.push(panel_hint([alt, "enter"], "Copy all"))
+        return out
+    }
+    if entry.kind is .Row {
+        if row_busy(s) { out.push(panel_hint([], "Working")) } else if said { out.push(done) } else if row_of(s, entry) is .Some(row) {
+            if row.acts.len() > 1u64 { out.push(panel_hint([ctrl, "enter"], row.acts[1u64].label)) }
+            if row.acts.len() > 2u64 { out.push(panel_hint([alt, "enter"], row.acts[2u64].label)) }
+        }
         return out
     }
     if entry.kind is .Folder || entry.kind is .File || entry.kind is .App {
@@ -532,6 +596,11 @@ priv fn panel_mode_glyph(mode: Mode) -> Glyph {
         .Emoji => .Emoji,
         .Path => .Folder,
         .Clip => .Clipboard,
+        .Send => .Chat,
+        .Prompts => .Prompt,
+        .Agents => .Agents,
+        .Ring => .Chat,
+        .Make => .Platelet,
     }
 }
 
@@ -541,6 +610,11 @@ priv fn panel_placeholder(mode: Mode) -> str {
         .Emoji => "Search emoji",
         .Path => "Type a folder path",
         .Clip => "Search the clipboard",
+        .Send => "Find a chat, a project, or an app",
+        .Prompts => "Search your prompts",
+        .Agents => "Search the open agents",
+        .Ring => "Pick an answer, or search as usual",
+        .Make => "Say what you want",
     }
 }
 
@@ -550,6 +624,11 @@ priv fn panel_mode_word(mode: Mode) -> str {
         .Emoji => "Emoji",
         .Path => "Folders",
         .Clip => "Clipboard",
+        .Send => "Message",
+        .Prompts => "Prompts",
+        .Agents => "Agents",
+        .Ring => "",
+        .Make => "New platelet",
     }
 }
 
@@ -558,22 +637,27 @@ priv struct PanelWay {
     word: str
 }
 
-priv fn panel_ways(clips: bool) -> Vec<PanelWay> {
+priv fn panel_ways(clips: bool, chats: bool) -> Vec<PanelWay> {
     let out: Vec<PanelWay> = [PanelWay { mark: ":", word: "Emoji" }, PanelWay { mark: "/", word: "Folders" }]
     if clips { out.push(PanelWay { mark: ";", word: "Clipboard" }) }
+    if chats {
+        out.push(PanelWay { mark: ">", word: "Message" })
+        out.push(PanelWay { mark: "@", word: "Agents" })
+    }
+    out.push(PanelWay { mark: "#", word: "Prompts" })
     out
 }
 
-priv fn panel_ways_width(k: Kit, mut v: ui.View<blood_type.Msg>, clips: bool) -> f32 {
+priv fn panel_ways_width(k: Kit, mut v: ui.View<blood_type.Msg>, clips: bool, chats: bool) -> f32 {
     let total: f32 = 0.0
-    for way in panel_ways(clips) { total += k.u(28.0) + k.width(mut v, way.word, .Meta) + k.u(16.0) }
+    for way in panel_ways(clips, chats) { total += k.u(28.0) + k.width(mut v, way.word, .Meta) + k.u(16.0) }
     total - k.u(16.0)
 }
 
-priv fn panel_ways_draw(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, right: f32, clips: bool) {
-    let x = right - panel_ways_width(k, mut v, clips)
+priv fn panel_ways_draw(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, right: f32, clips: bool, chats: bool) {
+    let x = right - panel_ways_width(k, mut v, clips, chats)
     let i: u64 = 0u64
-    for way in panel_ways(clips) {
+    for way in panel_ways(clips, chats) {
         let mark = way.mark.clone()
         let word = way.word.clone()
         let words = k.width(mut v, word, .Meta)
@@ -593,7 +677,7 @@ priv fn panel_ways_draw(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.M
 
 priv fn panel_keys(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     let grid = panel_grid(s)
-    let main = if s.shared.platform is .MacOs { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
+    let main = ui.Mods { cmd: true }
     v.on_key(.Up, ui.Mods {}, Msg.Panel { msg: PanelMsg.Line { by: -1 } })
     v.on_key(.Down, ui.Mods {}, Msg.Panel { msg: PanelMsg.Line { by: 1 } })
     v.on_key(.PageUp, ui.Mods {}, Msg.Panel { msg: PanelMsg.Leap { by: if grid { -6 } else { -7 } } })
@@ -609,6 +693,7 @@ priv fn panel_keys(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     v.on_key(.Tab, ui.Mods { shift: true }, Msg.Panel { msg: PanelMsg.Tab { back: true } })
     v.on_key(.Escape, ui.Mods {}, Msg.Panel { msg: PanelMsg.Escape })
     v.on_key(ui.KeyIn.F { n: 10u8 }, ui.Mods { shift: true }, Msg.Panel { msg: PanelMsg.MenuKey })
+    v.on_key(ui.KeyIn.Char { ch: 115u32 }, main, Msg.Panel { msg: PanelMsg.KeepMessage })
     v.on_key(ui.KeyIn.Char { ch: 44u32 }, main, Msg.Panel { msg: PanelMsg.Settings })
     if grid {
         v.on_key(.Left, ui.Mods {}, Msg.Panel { msg: PanelMsg.Side { by: -1 } })
@@ -641,10 +726,12 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
             k.glyph(mut v, "glyph", panel_mode_glyph(mode), k.u(20.0), k.text_quiet)
         }
     }
+    let to = send_target(s)
+    let target = if to.is_empty() { "" } else { k.fit(mut v, "To $to", .Meta, k.u(if s.shared.settings.show_preview { 230.0 } else { 190.0 }), .Middle) }
     let right = wide - k.u(18.0)
-    let ways_from = right - panel_ways_width(k, mut v, s.shared.clips) - k.u(16.0)
+    let ways_from = right - panel_ways_width(k, mut v, s.shared.clips, s.shared.chats) - k.u(16.0)
     let ways = empty && mode is .All && ways_from >= k.u(334.0)
-    let end: f32 = if ways { ways_from } else if empty && mode is .All { right } else { wide - k.u(140.0) }
+    let end: f32 = if ways { ways_from } else if empty && mode is .All { right } else if target.is_empty() { wide - k.u(140.0) } else { wide - k.u(76.0) - k.width(mut v, target, .Meta) }
     let clear = ui.Color.clear()
     let ink = if empty { k.placeholder } else { k.text }
     let style = v.style(ui.Style {
@@ -659,14 +746,14 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
     let room = std.f32.max(k.u(40.0), end - k.u(54.0))
     let spec = ui.FieldSpec { w: ui.Sizing.Fixed { pt: room }, h: ui.Sizing.Fixed { pt: k.u(24.0) }, font: .Some(k.font(.Field)), style: style }
     k.place(mut v, "entry", ui.Rect.new(k.u(54.0), k.u(16.0), room, k.u(24.0)), ui.Style {}) { mut v =>
-        v.text_field("query", "\u{2009}${panel_placeholder(mode)}", s.panel.field, spec) { move c => Msg.Panel { msg: PanelMsg.Edit { change: move c } } }
+        v.text_field("query", "\u{2009}${if s.panel.ring_write.is_empty() { panel_placeholder(mode) } else { "Type your answer" }}", s.panel.field, spec) { move c => Msg.Panel { msg: PanelMsg.Edit { change: move c } } }
         panel_keys(s, mut v)
     }
     if ways {
-        panel_ways_draw(k, s, mut v, right, s.shared.clips)
+        panel_ways_draw(k, s, mut v, right, s.shared.clips, s.shared.chats)
         return
     }
-    let word = if waited && s.shared.reduced { "Loading" } else { panel_mode_word(mode) }
+    let word = if waited && s.shared.reduced { "Loading" } else if target.is_empty() { if s.panel.send.prompt.is_empty() { panel_mode_word(mode) } else { k.fit(mut v, "Send “${s.panel.send.prompt}”", .Meta, k.u(190.0), .Middle) } } else { target }
     let across = k.width(mut v, word, .Meta)
     if across > 0.0 {
         k.ink(mut v, word, .Meta, k.text_quiet, ui.Rect.new(wide - k.u(56.0) - across, k.u(20.0), across, k.u(16.0)), .Right, .Right)
@@ -779,7 +866,7 @@ priv fn panel_tips(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, 
         let name = s.panel.hits[at].entry.name.clone()
         let room = k.u(if s.shared.settings.show_preview { 248.0 } else { 488.0 })
         if k.width(mut v, name, .Name) > room {
-            panel_tip(k, mut v, name, sheet + k.u(54.0), top + k.u(6.0 + at.to_f32() * PANEL_ROW - s.panel.scroll + PANEL_ROW + 8.0), edge)
+            panel_tip(k, mut v, name, sheet + k.u(54.0), top + k.u(panel_row_top(s, at).0 - s.panel.scroll + PANEL_ROW + 8.0), edge)
         }
     }
 }

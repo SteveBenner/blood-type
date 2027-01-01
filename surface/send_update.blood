@@ -1,0 +1,337 @@
+namespace blood_type
+
+pub const SEND_ROW: str = "send"
+pub const SEND_FRESH_MS: u64 = 5_000
+priv const SEND_TALKS_MAX: u64 = 8
+priv const SEND_SAID_MAX: u64 = 40
+priv const SEND_WAITS: str = "Passing it on…"
+
+pub fn send_seeks(s: blood_type.State) -> bool { s.panel.send.seeking && s.panel.mode is .Send }
+
+pub fn send_places(s: blood_type.State) -> Vec<ChatPlace> {
+    let out = chat_own_places(s.shared.settings.own_chats.view_of())
+    for place in s.panel.send.claude { out.push(place.clone()) }
+    for place in s.panel.send.codex { out.push(place.clone()) }
+    out
+}
+
+pub fn send_place(s: blood_type.State, id: str) -> Option<ChatPlace> {
+    for place in send_places(s) { if place.id == id { return .Some(place.clone()) } }
+    .None
+}
+
+pub fn send_label(s: blood_type.State, place: ChatPlace) -> str { chat_label(send_places(s).view_of(), place) }
+
+pub fn send_target(s: blood_type.State) -> str {
+    if !(s.panel.mode is .Send) || s.panel.send.seeking || s.panel.chosen >= s.panel.hits.len() { return "" }
+    s.panel.hits[s.panel.chosen].entry.name.clone()
+}
+
+pub fn send_talk(s: blood_type.State, id: str) -> Option<u64> {
+    for i in 0..s.panel.send.talks.len() { if s.panel.send.talks[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn send_lines(s: blood_type.State, id: str) -> u64 {
+    let .Some(at) = send_talk(s, id) else { return 0u64 }
+    let count: u64 = 0u64
+    for one in s.panel.send.talks[at].said { count += 3u64 + send_tall(one.text) }
+    count
+}
+
+priv fn send_tall(text: str) -> u64 {
+    let count: u64 = 0u64
+    for part in std.text.split_views(text, "\n") { count += 1u64 + part.len() / 44u64 }
+    count
+}
+
+priv fn send_text(s: blood_type.State) -> str { chat_text(if send_seeks(s) { s.panel.send.message.clone() } else { s.panel.field.value.clone() }) }
+
+pub fn send_explained(s: blood_type.State, entry: Entry) -> str {
+    if entry.id == SEND_ROW { return "Choose where it goes in the next step." }
+    let .Some(place) = send_place(s, entry.id) else { return "" }
+    chat_explained(place, chat_way(place, s.shared.settings.send_at_once, send_text(s).len()))
+}
+
+priv fn send_latest(s: blood_type.State, id: str) -> str {
+    let .Some(at) = send_talk(s, id) else { return "" }
+    let said = s.panel.send.talks[at].said.clone()
+    if said.is_empty() { return "" }
+    let last = said[said.len() - 1u64].clone()
+    if last.mine { last.state.clone() } else { std.text.join(std.text.split_whitespace(last.text), " ") }
+}
+
+priv fn send_rows(mut s: blood_type.State, held: str) {
+    let held_name = if s.panel.chosen < s.panel.hits.len() && s.panel.hits[s.panel.chosen].entry.id == held { s.panel.hits[s.panel.chosen].entry.name.clone() } else { "" }
+    let set = s.shared.settings.clone()
+    let filter = if send_seeks(s) { panel_typed(s) } else { "" }
+    let places = send_places(s)
+    if s.panel.send.fresh { places = [one.clone() for one in places if one.chat.is_empty()] }
+    let rows = chat_rows(places.view_of(), s.panel.send.pick, set.recent_chats.view_of(), filter, s.shared.places.home, s.wall_s, set.send_at_once, send_text(s).len(), (send_seeks(s) && s.panel.send.prompt.is_empty()) || send_text(s).is_empty())
+    let hits: Vec<Hit> = []
+    let headings: Vec<PanelHeading> = []
+    let tops: Vec<f32> = []
+    let y: f32 = 0.0
+    let title = ""
+    for row in rows {
+        if row.title != title {
+            headings.push(PanelHeading { y, title: row.title.clone() })
+            title = row.title.clone()
+            y += PANEL_HEADING
+        }
+        tops.push(y)
+        y += PANEL_ROW
+        hits.push(row.hit.clone())
+    }
+    if !set.show_preview {
+        for i in 0..hits.len() {
+            let latest = send_latest(s, hits[i].entry.id)
+            if !latest.is_empty() { hits[i].entry.detail = latest }
+        }
+    }
+    s.panel.chosen = 0u64
+    let kept = held.is_empty()
+    for i in 0..hits.len() {
+        if hits[i].entry.id == held {
+            s.panel.chosen = i
+            kept = true
+        }
+    }
+    if !kept && !s.panel.send.seeking && !held_name.is_empty() {
+        s.panel.send.gone = held_name.clone()
+        s.panel.failure = "$held_name is gone. Check where your message goes now."
+    }
+    s.panel.verdict = if hits.is_empty() && !s.panel.send.loading { .NoChats } else { .Quiet }
+    send_lay(mut s, hits, headings, tops, s.panel.send.loading)
+}
+
+pub fn send_lay(mut s: blood_type.State, hits: Vec<Hit>, headings: Vec<PanelHeading>, tops: Vec<f32>, loads: bool) {
+    s.panel.waiting_since = if hits.is_empty() && loads { std.num.max(s.shared.now_ns, 1u64) } else { 0u64 }
+    s.panel.hits = hits.clone()
+    s.panel.slots = []
+    s.panel.headings = headings.clone()
+    s.panel.tops = tops.clone()
+    s.panel.page_serial = s.panel.query_serial
+    s.panel.page_note = ""
+    s.panel.more = false
+    s.panel.asked_more = false
+    s.panel.mark_at = 0u64
+    s.panel.tones = []
+    panel_resize(mut s)
+    if s.panel.chosen == 0u64 { s.panel.scroll = 0.0 } else { panel_reveal_chosen(mut s) }
+}
+
+pub fn send_find(mut s: blood_type.State) {
+    let now = std.num.max(s.shared.now_ns, 1u64)
+    let same = !s.panel.hits.is_empty() && s.panel.hits[0].entry.kind is .Chat && s.panel.hits[0].entry.id != SEND_ROW
+    let held = if same && !send_seeks(s) && s.panel.chosen < s.panel.hits.len() { s.panel.hits[s.panel.chosen].entry.id.clone() } else { "" }
+    send_ask(mut s, now)
+    send_rows(mut s, held)
+}
+
+pub fn send_ask(mut s: blood_type.State, now: u64) {
+    if s.panel.send.loading || (s.panel.send.asked_at > 0u64 && panel_within(now, s.panel.send.asked_at, SEND_FRESH_MS - 200u64)) { return }
+    s.panel.send.asked_at = now
+    s.panel.send.loading = true
+    s.shared.ask(Ask.FindChats)
+}
+
+pub fn send_refresh(mut s: blood_type.State) -> bool {
+    if !s.panel.shown || s.panel.closing_at != 0u64 || !(s.panel.mode is .Send || s.panel.mode is .Agents) { return false }
+    send_ask(mut s, std.num.max(s.shared.now_ns, 1u64))
+    true
+}
+
+pub fn send_found(mut s: blood_type.State, places: Vec<ChatPlace>, codex: bool, done: bool, trouble: str) {
+    let first = !s.panel.send.settled && s.panel.chosen == 0u64
+    if done { s.panel.send.settled = true }
+    if codex { s.panel.send.codex = places.clone() } else { s.panel.send.claude = places.clone() }
+    if done {
+        s.panel.send.loading = false
+        s.panel.send.trouble = trouble.clone()
+    }
+    if s.panel.mode is .Agents {
+        rows_renew(mut s)
+        return
+    }
+    if !(s.panel.mode is .Send) || !s.panel.shown { return }
+    let held = if !first && s.panel.chosen < s.panel.hits.len() { s.panel.hits[s.panel.chosen].entry.id.clone() } else { "" }
+    send_rows(mut s, held)
+}
+
+pub fn send_tail(mut s: blood_type.State, page: Page) {
+    if !s.shared.chats || !(s.panel.mode is .All) || page.trouble is .Some(_) || (s.panel.more && !s.panel.hits.is_empty()) { return }
+    let text = panel_typed(s)
+    if text.is_empty() { return }
+    if s.panel.hits.is_empty() {
+        if !(s.panel.verdict is .NoResults) { return }
+        s.panel.verdict = .Quiet
+        if s.panel.page_note.is_empty() && !s.panel.more { s.panel.page_note = "No app, file, or emoji matches" }
+    } else if s.panel.hits[s.panel.hits.len() - 1u64].entry.id == SEND_ROW {
+        return
+    }
+    s.panel.hits.push(Hit { entry: Entry { kind: .Chat, id: SEND_ROW, name: "Send “$text”", detail: "To Claude Code or Codex", path: "", icon: "", words: "", verb: .Pick }, score: 0, marks: [] })
+}
+
+pub fn send_found_rows(s: blood_type.State) -> u64 {
+    let count = s.panel.hits.len()
+    let found = count - rows_count(s)
+    if count > 0u64 && s.panel.hits[count - 1u64].entry.id == SEND_ROW { found - 1u64 } else { found }
+}
+
+pub fn send_back(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>) {
+    let message = if s.panel.send.prompt.is_empty() { s.panel.send.message.clone() } else if s.panel.send.fresh { "history " } else { "# " }
+    s.panel.send.fresh = false
+    s.panel.send.seeking = false
+    s.panel.send.prompt = ""
+    s.panel.send.message = ""
+    s.panel.hits = []
+    panel_type(mut s, mut cmds, if message.is_empty() { "> " } else { message })
+}
+
+priv fn send_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, id: str) {
+    s.panel.send.pick = id.clone()
+    send_back(mut s, mut cmds)
+}
+
+pub fn send_tab(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, back: bool) {
+    if !(s.panel.mode is .Send) {
+        if !back { panel_type(mut s, mut cmds, "> ${panel_typed(s)}") }
+        return
+    }
+    if s.panel.send.seeking {
+        if !s.panel.send.prompt.is_empty() && !back { return }
+        if !back && panel_entry(s) is .Some(entry) { send_pick(mut s, mut cmds, entry.id) } else { send_back(mut s, mut cmds) }
+        return
+    }
+    if back { return }
+    s.panel.send.message = s.panel.field.value.clone()
+    s.panel.send.seeking = true
+    panel_type(mut s, mut cmds, "")
+}
+
+priv fn send_say(mut s: blood_type.State, place: ChatPlace, text: str) {
+    let at = send_talk(s, place.id) ?? s.panel.send.talks.len()
+    if at == s.panel.send.talks.len() {
+        if at >= SEND_TALKS_MAX {
+            s.panel.send.talks = [s.panel.send.talks[i].clone() for i in 1u64..at]
+            at -= 1u64
+        }
+        s.panel.send.talks.push(SendTalk { id: place.id.clone(), name: send_label(s, place) })
+    }
+    send_add(mut s, at, SendSaid { mine: true, text: text.clone(), state: SEND_WAITS })
+}
+
+priv fn send_add(mut s: blood_type.State, at: u64, said: SendSaid) {
+    let kept = s.panel.send.talks[at].said.clone()
+    if kept.len() >= SEND_SAID_MAX { kept = [kept[i].clone() for i in 1u64..kept.len()] }
+    kept.push(said.clone())
+    s.panel.send.talks[at].said = kept
+}
+
+pub fn send_do(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, entry: Entry) {
+    if entry.id == SEND_ROW {
+        panel_type(mut s, mut cmds, "> ${panel_typed(s)}")
+        return
+    }
+    if s.panel.send.seeking && s.panel.send.prompt.is_empty() {
+        send_pick(mut s, mut cmds, entry.id)
+        return
+    }
+    if !s.panel.send.gone.is_empty() {
+        s.panel.send.gone = ""
+        s.panel.failure = ""
+        panel_say(mut s, "Press Enter again to send")
+        return
+    }
+    let text = send_text(s)
+    if text.is_empty() {
+        send_pick(mut s, mut cmds, entry.id)
+        panel_say(mut s, "Now type your message")
+        return
+    }
+    if text.len() > CHAT_TEXT_MAX {
+        s.panel.failure = "This message is too long. BloodType sends up to ${panel_thousands(CHAT_TEXT_MAX)} characters."
+        return
+    }
+    let .Some(place) = send_place(s, entry.id) else { return }
+    let way = chat_way(place, s.shared.settings.send_at_once, text.len())
+    chat_used(mut s.shared.settings.recent_chats, place.id)
+    s.shared.keep_settings()
+    let prompt = if s.panel.send.prompt.is_empty() { s.panel.send.drafted.clone() } else { s.panel.send.prompt.clone() }
+    if !prompt.is_empty() && !s.panel.send.fresh { s.shared.ask(Ask.CountPrompt { name: prompt }) }
+    let seeking = s.panel.send.seeking
+    s.panel.send.seeking = false
+    s.panel.send.message = ""
+    s.panel.send.prompt = ""
+    s.panel.send.drafted = ""
+    s.panel.send.fresh = false
+    if way is .Relay {
+        send_say(mut s, place, text)
+        s.shared.ask(Ask.SendChat { place: place.clone(), text: text, way: way, startup: .None })
+        s.panel.send.pick = place.id.clone()
+        panel_type(mut s, mut cmds, "> ")
+        return
+    }
+    s.shared.wish(Wish.Send { place: place.clone(), text: text, way: way })
+    if !(place.road is .Relay) { panel_close(mut s) } else if seeking {
+        s.panel.send.pick = place.id.clone()
+        panel_type(mut s, mut cmds, "> ")
+    }
+}
+
+priv fn send_state(mut s: blood_type.State, id: str, state: str, bad: bool) {
+    let .Some(at) = send_talk(s, id) else { return }
+    let last: Option<u64> = .None
+    let waits = false
+    for i in 0..s.panel.send.talks[at].said.len() {
+        let one = s.panel.send.talks[at].said[i].clone()
+        if !one.mine || waits { continue }
+        last = .Some(i)
+        waits = one.state == SEND_WAITS
+    }
+    let .Some(i) = last else { return }
+    s.panel.send.talks[at].said[i].state = state.clone()
+    s.panel.send.talks[at].said[i].bad = bad
+}
+
+priv fn send_answer(mut s: blood_type.State, id: str, text: str) {
+    let .Some(at) = send_talk(s, id) else { return }
+    for i in 0..s.panel.send.talks[at].said.len() {
+        let one = s.panel.send.talks[at].said[i].clone()
+        if one.mine && !one.bad && one.state != SEND_WAITS { s.panel.send.talks[at].said[i].state = "Delivered" }
+    }
+    send_add(mut s, at, SendSaid { mine: false, text: text.clone() })
+}
+
+priv fn send_redraw(mut s: blood_type.State) {
+    if s.panel.shown && s.panel.mode is .Send && !s.panel.send.seeking { send_find(mut s) }
+}
+
+priv fn send_named(s: blood_type.State, id: str) -> str { if send_talk(s, id) is .Some(at) { s.panel.send.talks[at].name.clone() } else { "the chat" } }
+
+pub fn send_heard(mut s: blood_type.State, news: ChatNews) {
+    match news.word {
+        .Reached { exact } => send_state(mut s, news.id, if exact { "Delivered to ${send_named(s, news.id)}. Its answer shows here if it sends one." } else { "Delivered to ${send_named(s, news.id)}, but the helper changed the wording." }, !exact),
+        .Held { text } => send_state(mut s, news.id, if text.is_empty() { "The chat holds this message until you allow it there." } else { text.clone() }, true),
+        .Lost { why } => send_state(mut s, news.id, "Not delivered. $why", true),
+        .Answer { text } => send_answer(mut s, news.id, text),
+    }
+    send_redraw(mut s)
+}
+
+pub fn send_failed(mut s: blood_type.State, place: ChatPlace, text: str, why: Trouble) {
+    let reason = trouble_sentence(why)
+    if place.road is .Relay { send_state(mut s, place.id, "Not delivered. $reason", true) }
+    if s.panel.shown && s.panel.closing_at == 0u64 {
+        let typed = std.text.trim(s.panel.field.value)
+        if typed.is_empty() || typed == ">" {
+            s.panel.send.pick = place.id.clone()
+            s.panel.field.set("> $text")
+            s.panel.hits = []
+            panel_find(mut s)
+        }
+    }
+    s.panel.failure = "The message was not sent to ${place.name}. $reason"
+    panel_resize(mut s)
+}

@@ -1,0 +1,127 @@
+namespace blood_type
+
+@derive(std.Eq, Copy, std.Show)
+pub enum UnitKind { Length, Mass, Heat, Volume, Area, Speed, Time, Data, Energy, Pressure, Power, Angle }
+
+pub struct Unit {
+    kind: UnitKind
+    label: str
+    words: str
+    factor: f64
+    offset: f64 = 0.0
+}
+
+fn unit(kind: UnitKind, label: str, words: str, factor: f64) -> Unit { Unit { kind, label: label.clone(), words: words.clone(), factor } }
+
+fn unit_heat(label: str, words: str, factor: f64, offset: f64) -> Unit { Unit { kind: .Heat, label: label.clone(), words: words.clone(), factor, offset } }
+
+fn units_everyday() -> Vec<Unit> {
+    [
+        unit(.Length, "mm", "mm|millimeter|millimeters|millimetre|millimetres", 0.001),
+        unit(.Length, "cm", "cm|centimeter|centimeters|centimetre|centimetres", 0.01),
+        unit(.Length, "m", "m|meter|meters|metre|metres", 1.0),
+        unit(.Length, "km", "km|kilometer|kilometers|kilometre|kilometres", 1000.0),
+        unit(.Length, "in", "in|inch|inches|\"", 0.0254),
+        unit(.Length, "ft", "ft|foot|feet|'", 0.3048),
+        unit(.Length, "yd", "yd|yard|yards", 0.9144),
+        unit(.Length, "mi", "mi|mile|miles", 1609.344),
+        unit(.Length, "nmi", "nmi|nautical mile|nautical miles", 1852.0),
+        unit(.Mass, "mg", "mg|milligram|milligrams", 0.000001),
+        unit(.Mass, "g", "g|gram|grams", 0.001),
+        unit(.Mass, "kg", "kg|kgs|kilo|kilos|kilogram|kilograms", 1.0),
+        unit(.Mass, "t", "t|tonne|tonnes|metric ton|metric tons", 1000.0),
+        unit(.Mass, "oz", "oz|ounce|ounces", 0.028349523125),
+        unit(.Mass, "lb", "lb|lbs|pound|pounds", 0.45359237),
+        unit(.Mass, "st", "st|stone|stones", 6.35029318),
+        unit(.Mass, "US ton", "ton|tons|us ton|us tons", 907.18474),
+        unit_heat("°C", "c|degc|celsius", 1.0, 273.15),
+        unit_heat("°F", "f|degf|fahrenheit", 5.0 / 9.0, 459.67 * 5.0 / 9.0),
+        unit_heat("K", "k|kelvin", 1.0, 0.0),
+        unit(.Volume, "ml", "ml|milliliter|milliliters|millilitre|millilitres", 0.001),
+        unit(.Volume, "cl", "cl|centiliter|centiliters", 0.01),
+        unit(.Volume, "dl", "dl|deciliter|deciliters", 0.1),
+        unit(.Volume, "l", "l|liter|liters|litre|litres", 1.0),
+        unit(.Volume, "m³", "m3|m^3|cubic meter|cubic meters", 1000.0),
+        unit(.Volume, "tsp", "tsp|teaspoon|teaspoons", 0.00492892159375),
+        unit(.Volume, "tbsp", "tbsp|tablespoon|tablespoons", 0.01478676478125),
+        unit(.Volume, "fl oz", "fl oz|floz|fluid ounce|fluid ounces", 0.0295735295625),
+        unit(.Volume, "cups", "cup|cups", 0.2365882365),
+        unit(.Volume, "pt", "pt|pint|pints", 0.473176473),
+        unit(.Volume, "qt", "qt|quart|quarts", 0.946352946),
+        unit(.Volume, "gal", "gal|gallon|gallons", 3.785411784),
+    ]
+}
+
+fn units_technical() -> Vec<Unit> {
+    [
+        unit(.Area, "cm²", "cm2|cm^2|sq cm|square centimeters", 0.0001),
+        unit(.Area, "m²", "m2|m^2|sqm|sq m|square meter|square meters", 1.0),
+        unit(.Area, "km²", "km2|km^2|sq km|square kilometers", 1000000.0),
+        unit(.Area, "ha", "ha|hectare|hectares", 10000.0),
+        unit(.Area, "acres", "acre|acres", 4046.8564224),
+        unit(.Area, "in²", "in2|in^2|sq in|sqin|square inches", 0.00064516),
+        unit(.Area, "ft²", "ft2|ft^2|sq ft|sqft|square feet|square foot", 0.09290304),
+        unit(.Area, "mi²", "mi2|mi^2|sq mi|square miles", 2589988.110336),
+        unit(.Speed, "m/s", "m/s|mps|meters per second", 1.0),
+        unit(.Speed, "km/h", "km/h|kmh|kph|kilometers per hour", 1.0 / 3.6),
+        unit(.Speed, "mph", "mph|mi/h|miles per hour", 0.44704),
+        unit(.Speed, "ft/s", "ft/s|fps|feet per second", 0.3048),
+        unit(.Speed, "knots", "kn|knot|knots", 1852.0 / 3600.0),
+        unit(.Time, "ms", "ms|millisecond|milliseconds", 0.001),
+        unit(.Time, "s", "s|sec|secs|second|seconds", 1.0),
+        unit(.Time, "min", "min|mins|minute|minutes", 60.0),
+        unit(.Time, "h", "h|hr|hrs|hour|hours", 3600.0),
+        unit(.Time, "days", "d|day|days", 86400.0),
+        unit(.Time, "weeks", "wk|week|weeks", 604800.0),
+        unit(.Data, "bits", "bit|bits", 0.125),
+        unit(.Data, "kbit", "kbit|kilobit|kilobits", 125.0),
+        unit(.Data, "Mbit", "Mb|mbit|megabit|megabits", 125000.0),
+        unit(.Data, "Gbit", "Gb|gbit|gigabit|gigabits", 125000000.0),
+        unit(.Data, "bytes", "b|byte|bytes", 1.0),
+        unit(.Data, "KB", "kb|kilobyte|kilobytes", 1000.0),
+        unit(.Data, "MB", "mb|megabyte|megabytes", 1000000.0),
+        unit(.Data, "GB", "gb|gigabyte|gigabytes", 1000000000.0),
+        unit(.Data, "TB", "tb|terabyte|terabytes", 1000000000000.0),
+        unit(.Data, "PB", "pb|petabyte|petabytes", 1000000000000000.0),
+        unit(.Data, "KiB", "kib|kibibyte|kibibytes", 1024.0),
+        unit(.Data, "MiB", "mib|mebibyte|mebibytes", 1048576.0),
+        unit(.Data, "GiB", "gib|gibibyte|gibibytes", 1073741824.0),
+        unit(.Data, "TiB", "tib|tebibyte|tebibytes", 1099511627776.0),
+        unit(.Energy, "J", "j|joule|joules", 1.0),
+        unit(.Energy, "kJ", "kj|kilojoule|kilojoules", 1000.0),
+        unit(.Energy, "cal", "cal", 4.184),
+        unit(.Energy, "kcal", "kcal|calorie|calories", 4184.0),
+        unit(.Energy, "Wh", "wh", 3600.0),
+        unit(.Energy, "kWh", "kwh", 3600000.0),
+        unit(.Pressure, "Pa", "pa|pascal|pascals", 1.0),
+        unit(.Pressure, "kPa", "kpa", 1000.0),
+        unit(.Pressure, "bar", "bar", 100000.0),
+        unit(.Pressure, "psi", "psi", 6894.757293168),
+        unit(.Pressure, "atm", "atm", 101325.0),
+        unit(.Power, "W", "w|watt|watts", 1.0),
+        unit(.Power, "kW", "kw|kilowatt|kilowatts", 1000.0),
+        unit(.Power, "hp", "hp|horsepower", 745.69987158227),
+        unit(.Angle, "°", "deg|degree|degrees", std.f64.PI / 180.0),
+        unit(.Angle, "rad", "rad|radian|radians", 1.0),
+    ]
+}
+
+pub fn units_all() -> Vec<Unit> {
+    let out = units_everyday()
+    for one in units_technical() { out.push(one.clone()) }
+    out
+}
+
+fn unit_match(units: [Unit], word: str) -> Option<Unit> {
+    for one in units {
+        for name in std.text.split(one.words, "|") { if name == word { return .Some(one.clone()) } }
+    }
+    .None
+}
+
+pub fn unit_named(units: [Unit], text: str) -> Option<Unit> {
+    let word = std.text.join(std.text.split_whitespace(text), " ")
+    if word.is_empty() || word.len() > 24 { return .None }
+    if unit_match(units, word) is .Some(found) { return .Some(found.clone()) }
+    unit_match(units, std.text.lower(word))
+}

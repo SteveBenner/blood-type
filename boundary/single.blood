@@ -8,7 +8,7 @@ const KNOCK_WAIT_NS: u64 = 40_000_000
 const REPLY_WAIT_NS: u64 = 2_000_000_000
 
 @derive(std.Eq, Copy, std.Show)
-pub enum Word { Open, Toggle, Settings, Status, Quit }
+pub enum Word { Open, Toggle, Settings, Status, Quit, Ring }
 
 pub linear struct Seat {
     lock: std.sys.Fs.Lock
@@ -23,6 +23,7 @@ pub fn word_text(word: Word) -> str {
         .Settings => "settings"
         .Status => "status"
         .Quit => "quit"
+        .Ring => "ring"
     }
 }
 
@@ -33,6 +34,7 @@ fn word_from(text: str) -> Option<Word> {
         "settings" => .Some(.Settings)
         "status" => .Some(.Status)
         "quit" => .Some(.Quit)
+        "ring" => .Some(.Ring)
         _ => .None
     }
 }

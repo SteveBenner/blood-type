@@ -1,0 +1,338 @@
+namespace blood_type
+
+const PLATELETS_MAX: u64 = 64
+const PLATELET_FILES_MAX: u64 = 200
+const PLATELET_FOLDER_BYTES: u64 = 8_388_608
+const PLATELET_DEPTH_MAX: u64 = 6
+const PLATELET_OUTPUT: u64 = 1_048_576
+const PLATELET_GRANT_BYTES: u64 = 262_144
+const PLATELET_CHAIN: u64 = 3
+const PLATELET_MEMORY: str = "--data=536870912"
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct PlateletGrant {
+    id: str
+    digest: str
+    contract: i64
+    at: i64
+}
+
+@derive(std.Json)
+struct PlateletGrants {
+    schema: u32 = 1
+    grants: Vec<PlateletGrant> = []
+}
+
+pub struct PlateletFound {
+    folder: str
+    platelet: Platelet
+    faults: Vec<PlateletFault>
+    digest: str
+    files: Vec<str>
+    granted: bool
+}
+
+struct PlateletWalk {
+    files: Vec<str> = []
+    bytes: u64 = 0
+    faults: Vec<PlateletFault> = []
+}
+
+pub struct PlateletHost {
+    home: str
+    data: str
+    settings: str
+    mac: bool
+    path: str
+    lang: str
+}
+
+pub fn platelet_host(at: Places, mac: bool) -> PlateletHost needs { std.sys.Env } {
+    PlateletHost { home: at.home.clone(), data: at.data.clone(), settings: at.settings.clone(), mac, path: std.sys.Env.var("PATH") ?? "/usr/bin:/bin", lang: std.sys.Env.var("LANG") ?? "C.UTF-8" }
+}
+
+pub fn platelets_folder(h: PlateletHost) -> str { "${h.data}/platelets" }
+
+fn platelet_data_folder(h: PlateletHost, id: str) -> str { "${h.data}/platelet-data/$id" }
+
+fn platelet_grants_path(h: PlateletHost) -> str { "${h.data}/platelet-grants.json" }
+
+fn platelet_walk(mut w: PlateletWalk, root: str, under: str, depth: u64) needs { std.sys.Fs } {
+    let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list("$root$under")
+    let .Some(entries) = move listed else {
+        w.faults.push(PlateletFault { line: 0, what: "the folder $under/ cannot be read" })
+        return
+    }
+    let all = entries
+    all.sort_by { a, b => a.name.cmp(b.name) }
+    for one in all {
+        let path = "$under/${one.name}"
+        if w.files.len() >= PLATELET_FILES_MAX {
+            w.faults.push(PlateletFault { line: 0, what: "a platelet holds at most $PLATELET_FILES_MAX files" })
+            return
+        }
+        match one.kind {
+            .Dir => if depth >= PLATELET_DEPTH_MAX { w.faults.push(PlateletFault { line: 0, what: "${path[1..path.len()]} lies too deep" }) } else { platelet_walk(mut w, root, path, depth + 1) }
+            .File => {
+                let stat: Option<std.sys.Stat> = try std.sys.Fs.stat("$root$path")
+                if stat is .Some(found) { w.bytes += found.len }
+                w.files.push(path[1..path.len()].clone())
+            }
+            _ => w.faults.push(PlateletFault { line: 0, what: "${path[1..path.len()]} is a link or no plain file, and a platelet may not hold one" })
+        }
+        if w.bytes > PLATELET_FOLDER_BYTES {
+            w.faults.push(PlateletFault { line: 0, what: "a platelet holds at most 8 MiB" })
+            return
+        }
+    }
+}
+
+fn platelet_runs(folder: str, path: str) -> bool needs { std.sys.Fs } {
+    let stat: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$path")
+    if stat is .Some(found) { found.mode & 0o100 != 0 } else { false }
+}
+
+fn platelet_digest(folder: str, files: [str]) -> str needs { std.sys.Fs } {
+    let all = std.crypto.Sha256.new()
+    for path in files {
+        let read: Option<Vec<u8>> = try std.sys.Fs.read("$folder/$path")
+        let .Some(bytes) = move read else { return "" }
+        let head = "$path\n${bytes.len()}\n${if platelet_runs(folder, path) { "x" } else { "-" }}\n"
+        all.update(std.bytes.of_str(head).view_of())
+        all.update(bytes.view_of())
+    }
+    let sum = all.finish()
+    std.enc.hex_str(sum)
+}
+
+fn platelet_scripts(p: Platelet) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in p.commands { if !one.by.script.is_empty() && !platelet_among(out, one.by.script) { out.push(one.by.script.clone()) } }
+    for one in p.actions { if !one.by.script.is_empty() && !platelet_among(out, one.by.script) { out.push(one.by.script.clone()) } }
+    out
+}
+
+pub fn platelet_look(h: PlateletHost, folder: str) -> PlateletFound needs { std.sys.Fs } { platelet_look_as(h, folder, path_base(folder)) }
+
+fn platelet_look_as(h: PlateletHost, folder: str, name: str) -> PlateletFound needs { std.sys.Fs } {
+    let w = PlateletWalk {}
+    platelet_walk(mut w, folder, "", 0)
+    let text: Option<str> = try std.sys.Fs.read_text("$folder/platelet.yml")
+    if text is .None { w.faults.push(PlateletFault { line: 0, what: "there is no readable platelet.yml in this folder" }) }
+    let read = if text is .Some(said) { platelet_read(said, false) } else { PlateletRead { platelet: Platelet {}, faults: [] } }
+    let faults = read.faults.clone()
+    for one in w.faults { faults.push(one.clone()) }
+    for script in platelet_scripts(read.platelet) {
+        if !platelet_among(w.files, script) {
+            faults.push(PlateletFault { line: 0, what: "$script does not exist" })
+        } else if !platelet_runs(folder, script) {
+            faults.push(PlateletFault { line: 0, what: "$script cannot be executed: run chmod +x on it" })
+        }
+    }
+    if !name.is_empty() && !read.platelet.id.is_empty() && read.platelet.id != name { faults.push(PlateletFault { line: 0, what: "the folder is named $name, and the id is ${read.platelet.id}" }) }
+    let digest = if w.faults.is_empty() { platelet_digest(folder, w.files) } else { "" }
+    let granted = faults.is_empty() && !digest.is_empty() && platelet_is_granted(platelet_grants(h), read.platelet.id, digest)
+    PlateletFound { folder: folder.clone(), platelet: read.platelet.clone(), faults, digest, files: w.files.clone(), granted }
+}
+
+pub fn platelets_list(h: PlateletHost) -> Vec<PlateletFound> needs { std.sys.Fs } {
+    let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(platelets_folder(h))
+    let .Some(entries) = move listed else { return [] }
+    let all = entries
+    all.sort_by { a, b => a.name.cmp(b.name) }
+    let out: Vec<PlateletFound> = []
+    for one in all {
+        if out.len() >= PLATELETS_MAX { break }
+        if one.kind is .Dir && !one.name.starts_with(".") { out.push(platelet_look(h, "${platelets_folder(h)}/${one.name}")) }
+    }
+    out
+}
+
+fn platelet_is_granted(all: [PlateletGrant], id: str, digest: str) -> bool {
+    for one in all { if one.id == id && one.digest == digest && one.contract == PLATELET_CONTRACT { return true } }
+    false
+}
+
+fn platelet_grants(h: PlateletHost) -> Vec<PlateletGrant> needs { std.sys.Fs } {
+    match files_read(platelet_grants_path(h), PLATELET_GRANT_BYTES) {
+        .Good { bytes } => {
+            let held: Option<PlateletGrants> = try std.json.decode_bytes(bytes.view_of())
+            if held is .Some(found) { found.grants.clone() } else { [] }
+        }
+        _ => []
+    }
+}
+
+fn platelet_grants_save(h: PlateletHost, move grants: Vec<PlateletGrant>) needs { std.sys.Fs } fails { Trouble } {
+    let text = std.json.encode(PlateletGrants { grants: move grants })
+    files_replace(h.data, platelet_grants_path(h), std.bytes.of_str(text).view_of(), "the allowed platelets")?
+}
+
+pub fn platelet_allow(h: PlateletHost, id: str, digest: str) needs { std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    let now = platelet_look(h, "${platelets_folder(h)}/$id")
+    if !now.faults.is_empty() { fail .Refused { why: "the platelet has faults" } }
+    if digest.is_empty() || now.digest != digest { fail .Refused { why: "its files changed after they were shown" } }
+    let kept = [one.clone() for one in platelet_grants(h) if one.id != id]
+    kept.push(PlateletGrant { id: id.clone(), digest: digest.clone(), contract: PLATELET_CONTRACT, at: std.sys.Clock.wall().ns / 1_000_000_000 })
+    platelet_grants_save(h, move kept)?
+}
+
+pub fn platelet_disallow(h: PlateletHost, id: str) needs { std.sys.Fs } fails { Trouble } {
+    let kept = [one.clone() for one in platelet_grants(h) if one.id != id]
+    platelet_grants_save(h, move kept)?
+}
+
+fn platelet_shut(h: PlateletHost) -> Vec<str> {
+    let out = [platelet_full(h, one) for one in PLATELET_SECRETS]
+    for one in [h.data.clone(), h.settings.clone()] { if !platelet_among(out, one) { out.push(one.clone()) } }
+    out
+}
+
+fn platelet_full(h: PlateletHost, path: str) -> str { if path.starts_with("~/") { "${h.home}${path[1..path.len()]}" } else { path.clone() } }
+
+fn platelet_program(h: PlateletHost, name: str) -> str needs { std.sys.Fs } {
+    if name.contains("/") { return "" }
+    for folder in std.text.split(h.path, ":") {
+        if folder.starts_with("/") && platelet_runs(folder, name) { return "$folder/$name" }
+    }
+    ""
+}
+
+fn platelet_parent(path: str) -> str { path[0..path.len() - path_base(path).len() - 1].clone() }
+
+fn platelet_pair(mut argv: Vec<str>, how: str, what: str) {
+    argv.push(how.clone())
+    argv.push(what.clone())
+}
+
+fn platelet_bind(mut argv: Vec<str>, how: str, path: str) {
+    platelet_pair(mut argv, how, path)
+    argv.push(path.clone())
+}
+
+fn platelet_linux(h: PlateletHost, p: Platelet, folder: str, data: str, mut path: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let bwrap = platelet_program(h, "bwrap")
+    if bwrap.is_empty() { fail .Missing { what: "bubblewrap, the program that keeps a platelet inside its limits" } }
+    let argv: Vec<str> = [bwrap, "--unshare-user", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try", "--die-with-parent", "--new-session"]
+    if !p.may.network { argv.push("--unshare-net") }
+    if !p.may.processes { argv.push("--unshare-pid") }
+    platelet_bind(mut argv, "--ro-bind", "/usr")
+    for (to, at) in [("usr/bin", "/bin"), ("usr/lib", "/lib"), ("usr/lib64", "/lib64"), ("usr/sbin", "/sbin")] {
+        platelet_pair(mut argv, "--symlink", to)
+        argv.push(at.clone())
+    }
+    for one in ["/etc/alternatives", "/etc/ld.so.cache", "/etc/localtime", "/etc/passwd", "/etc/group"] { platelet_bind(mut argv, "--ro-bind-try", one) }
+    if p.may.network { for one in ["/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/ssl", "/etc/ca-certificates", "/run/systemd/resolve"] { platelet_bind(mut argv, "--ro-bind-try", one) } }
+    if p.may.processes { platelet_bind(mut argv, "--ro-bind", "/proc") } else { platelet_pair(mut argv, "--proc", "/proc") }
+    platelet_pair(mut argv, "--dev", "/dev")
+    platelet_pair(mut argv, "--tmpfs", "/tmp")
+    platelet_pair(mut argv, "--dir", h.home)
+    for one in p.may.programs {
+        let found = platelet_program(h, one)
+        if found.is_empty() || found.starts_with("/usr/") || found.starts_with("/bin/") { continue }
+        let real: Option<str> = try std.sys.Fs.resolve(found)
+        platelet_bind(mut argv, "--ro-bind-try", platelet_parent(found))
+        platelet_bind(mut argv, "--ro-bind-try", platelet_parent(real ?? found))
+        path = "$path:${platelet_parent(found)}"
+    }
+    for one in p.may.read { platelet_bind(mut argv, "--ro-bind-try", platelet_full(h, one)) }
+    for one in p.may.write { platelet_bind(mut argv, "--bind-try", platelet_full(h, one)) }
+    for secret in platelet_shut(h) {
+        if std.sys.Fs.exists(secret) ?? true { platelet_pair(mut argv, "--tmpfs", secret) }
+    }
+    platelet_bind(mut argv, "--ro-bind", folder)
+    platelet_bind(mut argv, "--bind", data)
+    platelet_pair(mut argv, "--chdir", folder)
+    for word in ["--", "/usr/bin/prlimit", PLATELET_MEMORY, "--"] { argv.push(word.clone()) }
+    argv
+}
+
+fn platelet_quoted(path: str) -> str { "\"${std.text.replace(std.text.replace(path, "\\", "\\\\"), "\"", "\\\"")}\"" }
+
+fn platelet_mac_app(tools: str) -> str { if tools.ends_with(".app/Contents/Developer") { tools[0..tools.len() - 19].clone() } else { tools.clone() } }
+
+fn platelet_mac(h: PlateletHost, p: Platelet, folder: str, data: str, tools: str) -> Vec<str> {
+    let rules = "(version 1)(deny default)(allow process-fork)(allow sysctl-read)(allow signal (target same-sandbox))"
+    let services: Vec<str> = ["com.apple.system.opendirectoryd.libinfo", "com.apple.system.opendirectoryd.membership", "com.apple.system.logger", "com.apple.system.notification_center", "com.apple.logd"]
+    if p.may.network { for one in ["com.apple.SystemConfiguration.configd", "com.apple.mDNSResponder", "com.apple.dnssd.service", "com.apple.trustd", "com.apple.trustd.agent", "com.apple.networkd"] { services.push(one.clone()) } }
+    for one in services { rules = "$rules(allow mach-lookup (global-name ${platelet_quoted(one)}))" }
+    let reads = ""
+    for one in ["/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/private/var/db", "/private/var/select", "/dev", "/opt/homebrew", folder.clone(), data.clone()] { reads = "$reads(subpath ${platelet_quoted(one)})" }
+    if !tools.is_empty() { reads = "$reads(subpath ${platelet_quoted(platelet_mac_app(tools))})" }
+    for one in p.may.read { reads = "$reads(subpath ${platelet_quoted(platelet_full(h, one))})" }
+    let writes = "(subpath ${platelet_quoted(data)})(literal \"/dev/null\")"
+    for one in p.may.write { writes = "$writes(subpath ${platelet_quoted(platelet_full(h, one))})" }
+    rules = "$rules(allow file-read-metadata)(allow process-exec $reads)(allow file-read* (literal \"/\")$reads$writes)(allow file-write* $writes)"
+    if p.may.network { rules = "$rules(allow network*)(allow system-socket)" }
+    if p.may.processes { rules = "$rules(allow process-info*)(allow signal)" }
+    let secrets = ""
+    for one in platelet_shut(h) { secrets = "$secrets(subpath ${platelet_quoted(one)})" }
+    rules = "$rules(deny file-read* file-write* $secrets)(allow file-read* (subpath ${platelet_quoted(folder)})(subpath ${platelet_quoted(data)}))(allow file-write* (subpath ${platelet_quoted(data)}))"
+    ["/usr/bin/sandbox-exec", "-p", rules]
+}
+
+fn platelet_end(name: str, errors: str) -> str {
+    let last = ""
+    for line in std.text.split(errors, "\n") { if !std.text.trim(line).is_empty() { last = platelet_cut(line, 200) } }
+    if last.is_empty() { "$name stopped with an error and did not say why." } else { "$name stopped with an error: $last" }
+}
+
+fn platelet_mac_tools() -> str needs { std.sys.Fs } {
+    let chosen: Option<str> = try std.sys.Fs.resolve("/var/db/xcode_select_link")
+    for one in [chosen ?? "", "/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"] {
+        if !one.is_empty() && (std.sys.Fs.exists("$one/usr/bin") ?? false) { return one.clone() }
+    }
+    ""
+}
+
+pub fn platelet_start(h: PlateletHost, id: str, step: str, input: str, row: str, from: str, depth: u64, stop: () -> bool) -> PlateletSaid needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if !platelet_is_id(id) { fail .Refused { why: "this is no platelet id" } }
+    let folder = "${platelets_folder(h)}/$id"
+    let found = platelet_look(h, folder)
+    if !found.faults.is_empty() { fail .Refused { why: "${found.platelet.name} has faults: ${found.faults[0].what}" } }
+    if !found.granted { fail .Refused { why: "${found.platelet.name} is new or was changed. Allow it in the settings first" } }
+    let p = found.platelet.clone()
+    let by: Option<PlateletRun> = .None
+    let seconds: u64 = 30
+    let most: u64 = 100
+    let after = ""
+    for one in p.commands {
+        if one.id == step {
+            by = .Some(one.by.clone())
+            seconds = one.seconds
+            most = one.rows
+            after = one.after.clone()
+        }
+    }
+    for one in p.actions { if one.id == step { by = .Some(one.by.clone()) } }
+    let .Some(run) = by else { fail .Missing { what: "the step $step of ${p.name}" } }
+    let rows: Vec<PlateletRow> = []
+    if !after.is_empty() {
+        if depth >= PLATELET_CHAIN { fail .Refused { why: "more than $PLATELET_CHAIN commands follow each other" } }
+        let parts = std.text.split(after, "/")
+        let first = platelet_start(h, parts[0], parts[1], input, "", from, depth + 1, stop)?
+        if !first.trouble.is_empty() { return first }
+        rows = first.rows.clone()
+    }
+    let data = platelet_data_folder(h, id)
+    let made: Option<()> = try std.sys.Fs.make_dir_all(data)
+    if made is .None { fail .Broken { why: "the data folder of ${p.name} cannot be made" } }
+    let path = "/usr/bin:/bin:/usr/sbin:/sbin"
+    let tools = if h.mac { platelet_mac_tools() } else { "" }
+    let argv = if h.mac { platelet_mac(h, p, folder, data, tools) } else { platelet_linux(h, p, folder, data, mut path)? }
+    if h.mac { path = "${if tools.is_empty() { "" } else { "$tools/usr/bin:" }}$path:/opt/homebrew/bin:/usr/local/bin" }
+    argv.push("$folder/${run.script}")
+    for word in run.words { argv.push(word.clone()) }
+    let env: Vec<str> = ["HOME=${h.home}", "PATH=$path", "LANG=${h.lang}", "PLATELET_ID=$id", "PLATELET_DATA=$data"]
+    if h.mac && !platelet_among(p.may.read, "~/.gitconfig") { env.push("GIT_CONFIG_GLOBAL=/dev/null") }
+    let ask = std.json.encode(PlateletAsk { command: step.clone(), input: input.clone(), row: row.clone(), rows, system: if h.mac { "macos" } else { "linux" }, from: from.clone() })
+    let output = run_fed(argv, env, folder, "$ask\n", PLATELET_OUTPUT, seconds * 1_000, stop) catch {
+        Trouble.TimedOut { .. } => fail .TimedOut { what: p.name }
+        Trouble.Missing { .. } => fail .Missing { what: "the program that keeps a platelet inside its limits" }
+        other => fail other
+    }
+    if output.stopped { fail .TimedOut { what: p.name } }
+    let said = platelet_said(output.text(), p.actions, most)
+    if !output.ok() && said.trouble.is_empty() { said.trouble = platelet_end(p.name, output.errors) }
+    said
+}

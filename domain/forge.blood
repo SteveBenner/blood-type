@@ -1,0 +1,105 @@
+namespace blood_type
+
+pub const FORGE_TEXT_MAX: u64 = 2_000
+pub const FORGE_ROUNDS: u64 = 3
+
+@derive(std.Eq, Copy, std.Show)
+pub enum ForgeStage { None, Writing, Checking, Fixing, Ready, Failed, Stopped }
+
+@derive(std.Eq, std.Show)
+pub struct Forge {
+    stage: ForgeStage = ForgeStage.None
+    text: str = ""
+    id: str = ""
+    name: str = ""
+    about: str = ""
+    maker: str = ""
+    faults: u64 = 0
+    why: str = ""
+}
+
+pub fn forge_runs(one: Forge) -> bool { one.stage is .Writing || one.stage is .Checking || one.stage is .Fixing }
+
+pub fn forge_target(text: str, own: [Platelet]) -> (Option<Platelet>, str) {
+    let cut = text.find(":") ?? text.len()
+    let name = std.text.lower(std.text.trim(text[0..cut]))
+    if cut < text.len() { for one in own { if one.id == name || std.text.lower(one.name) == name { return (.Some(one.clone()), std.text.trim(text[cut + 1..text.len()])) } } }
+    (.None, std.text.trim(text))
+}
+
+priv fn forge_state(one: Forge) -> Option<Row> {
+    let who = if one.maker.is_empty() { "The agent" } else { one.maker.clone() }
+    let stop: Vec<RowAct> = [RowAct { label: "Stop", act: RowDo.StopForge }]
+    let again: Vec<RowAct> = [RowAct { label: "Try again", act: RowDo.Forge { text: one.text.clone() } }]
+    let made = match one.stage {
+        .None => return .None
+        .Writing => row_make("forge/now", one.text, "$who writes it", "platelet", stop)
+        .Checking => row_make("forge/now", one.text, "BloodType checks it", "platelet", stop)
+        .Fixing => row_make("forge/now", one.text, "$who corrects ${one.faults} ${if one.faults == 1 { "fault" } else { "faults" }}", "platelet", stop)
+        .Ready => row_make("forge/now", "${one.name} is ready", "Nothing runs before you allow it", "platelet", [RowAct { label: "Look at it", act: RowDo.Platelet { id: one.id.clone() } }])
+        .Failed => row_make("forge/now", "It could not be made", one.why, "warn", again)
+        .Stopped => row_make("forge/now", "You stopped it", one.text, "platelet", again)
+    }
+    let body = match one.stage {
+        .Ready => "${one.about}\n\nThe Platelets page shows what it may touch. Read its files there, then allow it or remove its folder."
+        .Failed => "${one.why}\n\nYou asked for: ${one.text}"
+        _ => "You can close the bar. A message tells you when it is done."
+    }
+    .Some(Row { body, ..made })
+}
+
+pub fn forge_rows(typed: str, now: Forge, own: [Platelet], agents: bool) -> Vec<Row> {
+    let text = std.text.trim(typed)
+    if !agents { return [row_plain("forge/none", "This needs Claude Code or Codex", "Install one of them, then try again", "warn")] }
+    let out: Vec<Row> = []
+    let busy = forge_runs(now)
+    let (old, wish) = forge_target(text, own)
+    if text.len() > FORGE_TEXT_MAX {
+        out.push(row_plain("forge/long", "This is too long", "Say it in at most $FORGE_TEXT_MAX characters", "warn"))
+    } else if !busy && !wish.is_empty() {
+        let name = if old is .Some(one) { "Change ${one.name}: $wish" } else { "Make a platelet: $wish" }
+        let body = "An agent writes the files into a folder of their own.\n\nBloodType checks the result, and you see what the platelet may touch before it ever runs.\n\nName the folders and programs that it should use."
+        out.push(Row { body, ..row_make("forge/make", name, "Your line goes to the agent", "platelet", [RowAct { label: if old is .Some(_) { "Change it" } else { "Make it" }, act: RowDo.Forge { text: text.clone() } }]) })
+    }
+    if forge_state(now) is .Some(row) { out.push(row.clone()) }
+    if text.is_empty() && !busy {
+        out.push(row_hint("forge/how", "Say what you want", "Such as: show my unsaved git work in ~/Projects", "platelet", "make: show my unsaved git work in ~/Projects"))
+        for one in own { out.push(row_hint("forge/change/${one.id}", "Change ${one.name}", one.about, one.icon, "make: ${one.id}: ")) }
+    }
+    out
+}
+
+pub fn forge_clashes(made: Platelet, others: [Platelet], old: Option<Platelet>) -> Vec<str> {
+    let out: Vec<str> = []
+    if old is .Some(one) && !made.id.is_empty() && made.id != one.id { out.push("the id must stay ${one.id}") }
+    let mine = if old is .Some(one) { one.id.clone() } else { "" }
+    for other in others {
+        if other.id == mine { continue }
+        if other.id == made.id { out.push("the id ${made.id} is taken. Choose another one") }
+        for theirs in other.commands { for word in theirs.words { for step in made.commands { if platelet_among(step.words, word) { out.push("the word $word belongs to ${other.name}. Choose another one") } } } }
+    }
+    out
+}
+
+pub fn forge_prompt(text: str, old: Option<Platelet>, others: [Platelet], mac: bool, faults: [str]) -> str {
+    let ids: Vec<str> = []
+    let words: Vec<str> = []
+    for one in others {
+        if old is .Some(mine) && mine.id == one.id { continue }
+        ids.push(one.id.clone())
+        for step in one.commands { for word in step.words { words.push(word.clone()) } }
+    }
+    let out: Vec<str> = []
+    out.push("You write one platelet, a small plugin for the launcher BloodType. The current folder is the folder of the platelet: platelet.yml goes directly into it. You can read, write, and edit files here and nowhere else, and you can run nothing. BloodType marks the scripts as executable and checks the files after you.")
+    if old is .Some(mine) { out.push("The files of ${mine.name} are here already. Read them first. Keep the id ${mine.id}, raise the version, and change only what the person asks for.") }
+    if !faults.is_empty() { out.push("A first version is here already, and the check found these faults. Read the files and correct them:\n- ${std.text.join(faults.to_vec(), "\n- ")}") }
+    out.push("This is what the person wants:\n<wish>\n$text\n</wish>")
+    out.push("The most important rule: do as much as ever possible in scripts, for every operation. A script does the same thing each time, costs nothing, and can be read. Use a model only for a step that needs judgment or free language, and then let scripts prepare its input and check its output.")
+    out.push("More rules:\n- Choose an id that says what the platelet does. The name of this folder is temporary, and BloodType renames it after the id.\n- Declare the least that works under may, and name the exact folders. You do not know the person's folders: use those in the wish, or take a folder as the input.\n- Handle a missing folder, an empty result, and a failing program. Say what went wrong in one plain sentence.\n- Give rows short titles, and put into copy or open what the person most likely wants next.\n- runs: typing is only for answers within one second that change nothing. Otherwise use enter.\n- Set for_agents: yes when a coding agent could use the command.\n- Write docs/README.md with a few lines for the person: what it does and what to type.\n- Add a skill only when an agent needs judgment that a script cannot hold.\n- Put strings with a colon or a # into quotes in platelet.yml.")
+    out.push(if mac { "The system is macOS. Use bash and the programs of the system. python3 is there only with Apple's developer tools." } else { "The system is Linux. Use bash and the programs of the system, or python3 with its standard library." })
+    if !ids.is_empty() { out.push("Taken ids: ${std.text.join(ids, ", ")}") }
+    if !words.is_empty() { out.push("Taken words: ${std.text.join(words, ", ")}") }
+    out.push("The contract, which the check enforces:\n<contract>\n$PLATELET_CONTRACT_TEXT\n</contract>")
+    out.push("Write the files now. Then answer with one short sentence.")
+    std.text.join(out, "\n\n")
+}

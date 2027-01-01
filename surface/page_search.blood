@@ -25,6 +25,13 @@ pub fn search_stops(s: State) -> Vec<Act> {
     } else if !s.shared.settings.recent_emoji.is_empty() {
         out.push(.ClearRecents)
     }
+    if s.shared.chats {
+        out.push(.SendNow)
+        out.push(.ChatInput)
+        let text = s.settings.chat_field.value.trim().clone()
+        if !text.is_empty() && chat_own_problem(text, s.shared.settings.own_chats.view_of()).is_empty() { out.push(.ChatAdd) }
+        for ix in 0..s.shared.settings.own_chats.len() { out.push(Act.ChatRemove { ix }) }
+    }
     out
 }
 
@@ -61,6 +68,47 @@ priv fn search_remembered(count: u64) -> str {
     if count == 0 { "Nothing remembered yet." } else { "${settings_number(count)} remembered." }
 }
 
+pub fn search_chats_tall(s: State) -> f32 { if s.shared.chats { 232.0 + s.shared.settings.own_chats.len().to_f32() * 28.0 } else { 0.0 } }
+
+pub fn search_span(s: State, act: Act) -> Option<(f32, f32)> {
+    let end = settings_content_height(s) - 24.0
+    let top = end - search_chats_tall(s)
+    match act {
+        .SendNow => .Some((top, top + 96.0)),
+        .ChatInput | .ChatAdd => .Some((top + 96.0, top + 200.0)),
+        .ChatRemove { ix } => .Some((top + 200.0 + ix.to_f32() * 28.0, top + 228.0 + ix.to_f32() * 28.0)),
+        _ => .Some((0.0, 40.0)),
+    }
+}
+
+priv fn search_chats(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, y: f32) {
+    let set = s.shared.settings.clone()
+    let g = settings_group(k, mut v, y, "Messages to Claude Code and Codex")
+    let g1 = settings_row(k, mut v, g, "Send at once", "Type > and your message. When off, BloodType fills it in or copies it, and you send it.", 600.0)
+    settings_switch(s, k, mut v, .SendNow, set.send_at_once, 636.0, g + 16.0, false, k.canvas)
+    settings_text(k, mut v, "Your own places", .Name, k.text, 0.0, g1 + 10.0, 600.0, .Left)
+    settings_text(k, mut v, "A name and a command that runs in a terminal. {message} is where your text goes.", .Meta, k.text_quiet, 0.0, g1 + 32.0, 672.0, .Left)
+    let text = s.settings.chat_field.value.trim().clone()
+    let problem = chat_own_problem(text, set.own_chats.view_of())
+    settings_input(s, k, mut v, .ChatInput, s.settings.chat_field, "Notes = codex -C ~/Notes {message}", 0.0, g1 + 56.0, 584.0, .Code, false, "chat place")
+    settings_button(s, k, mut v, .ChatAdd, "Add", 592.0, g1 + 56.0, 80.0, .Quiet, text.is_empty() || !problem.is_empty(), k.canvas, "")
+    let told = if !problem.is_empty() { problem } else if set.own_chats.is_empty() { "You have no places of your own yet." } else { "" }
+    settings_text(k, mut v, told, .Meta, k.text_quiet, 0.0, g1 + 92.0, 672.0, .Left)
+    for ix in 0..set.own_chats.len() {
+        let at = g1 + 114.0 + ix.to_f32() * 28.0
+        settings_text(k, mut v, set.own_chats[ix].name, .Name, k.text, 0.0, at + 4.0, 180.0, .Left)
+        settings_text(k, mut v, set.own_chats[ix].command, .Code, k.text_quiet, 192.0, at + 4.0, 444.0, .Left)
+        let act = Act.ChatRemove { ix }
+        settings_ring(s, k, mut v, act, 648.0, at + 2.0, 24.0, 24.0, 6.0)
+        settings_place(k, mut v, "$act", 648.0, at + 2.0, 24.0, 24.0, ui.Style {}) { mut v =>
+            let hovered = settings_hit(mut v, act)
+            if hovered { settings_fill(k, mut v, 0.0, 0.0, 24.0, 24.0, settings_hovered_ground(k, k.canvas), 6.0) }
+            settings_icon(k, mut v, "glyph", .Close, 4.0, 4.0, 16.0, k.text_quiet)
+            settings_tooltip(k, mut v, "Remove", 24.0, 24.0, act)
+        }
+    }
+}
+
 pub fn draw_search(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
     let set = s.shared.settings.clone()
     settings_text(k, mut v, "Search", .Title, k.text, 0.0, 24.0, 400.0, .Left)
@@ -84,6 +132,7 @@ pub fn draw_search(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
     search_destructive(s, k, mut v, .ClearRecents, "Clear", "Clear", e1 + 12.0, recents == 0)
     if s.shared.clips {
         let c = settings_group(k, mut v, e2, "Clipboard")
-        let _ = settings_row(k, mut v, c, "Clipboard history", "Type a semicolon to search it.", 560.0)
+        e2 = settings_row(k, mut v, c, "Clipboard history", "Type a semicolon to search it.", 560.0)
     }
+    if s.shared.chats { search_chats(s, k, mut v, e2) }
 }

@@ -1,0 +1,24 @@
+namespace blood_type
+
+const TRIPWIRES_BYTES: u64 = 262_144
+
+@derive(std.Json)
+struct TripwiresFile {
+    schema: u32 = 1
+    tripwires: Vec<Tripwire> = []
+}
+
+pub fn tripwires_load(h: PlateletHost) -> Vec<Tripwire> needs { std.sys.Fs } {
+    match files_read("${h.data}/tripwires.json", TRIPWIRES_BYTES) {
+        .Good { bytes } => {
+            let held: Option<TripwiresFile> = try std.json.decode_bytes(bytes.view_of())
+            if held is .Some(found) { found.tripwires.clone() } else { [] }
+        }
+        _ => []
+    }
+}
+
+pub fn tripwires_save(h: PlateletHost, held: [Tripwire]) needs { std.sys.Fs } fails { Trouble } {
+    let text = std.json.encode(TripwiresFile { tripwires: held.to_vec() })
+    files_replace(h.data, "${h.data}/tripwires.json", std.bytes.of_str(text).view_of(), "the tripwires")?
+}

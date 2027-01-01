@@ -1,0 +1,293 @@
+namespace blood_type
+
+const AGENT_LOOK_NS: u64 = 200_000_000
+const AGENT_SCAN_NS: u64 = 5_000_000_000
+const AGENT_TELL_NS: u64 = 5_000_000_000
+const AGENT_HEARD_NS: u64 = 6_000_000_000
+const AGENT_CHUNK: u64 = 65_536
+const AGENT_OPEN_MAX: u64 = 5
+
+struct AgentWait {
+    call: mcp.CallId
+    ring: str
+    until: u64
+    seconds: u64
+    tell: bool = false
+    platelet: str = ""
+    step: str = ""
+    input: str = ""
+    built: bool = false
+}
+
+struct AgentDesk {
+    at: Places
+    host: PlateletHost
+    pids: Vec<i64>
+    folder: str
+    client: str = ""
+    tools: Vec<AgentTool> = []
+    skills: Vec<AgentSkill> = []
+    waits: Vec<AgentWait> = []
+    made: u64 = 0
+    scanned_at: u64 = 0
+    told_at: u64 = 0
+}
+
+fn agent_scan(mut d: AgentDesk) needs { std.sys.Fs } {
+    let own: Vec<Platelet> = []
+    let skills: Vec<AgentSkill> = []
+    let off = load_settings(d.at).settings.platelets_off.clone()
+    for one in platelets_list(d.host) {
+        if !one.granted || !one.faults.is_empty() || !platelet_fits(one.platelet, d.host.mac) { continue }
+        own.push(one.platelet.clone())
+        if platelet_among(off, one.platelet.id) { continue }
+        for file in one.files {
+            let parts = std.text.split(file, "/")
+            if parts.len() == 3 && parts[0] == "skills" && parts[2] == "SKILL.md" { skills.push(AgentSkill { name: parts[1].clone(), platelet: one.platelet.name.clone(), path: "${one.folder}/$file" }) }
+        }
+    }
+    d.tools = agent_tools(platelets_built(), own, off)
+    d.skills = skills
+}
+
+fn agent_tool(name: str, title: str, about: str, form: str, reads: bool) -> mcp.Tool fails { mcp.Error } {
+    let schema = mcp.Schema.parse(form)?
+    mcp.Tool.new(name.clone(), about.clone(), move schema).with_title(title.clone()).with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(reads), open_world_hint: .Some(false) })
+}
+
+fn agent_catalog(d: AgentDesk) -> mcp.Catalog fails { mcp.Error } {
+    let tools: Vec<mcp.Tool> = []
+    tools.push(agent_tool(AGENT_ASK, "Ask the person", "Puts a question on the person's desktop and waits for the answer. The person picks a choice or writes an own answer.", AGENT_ASK_FORM, true)?)
+    tools.push(agent_tool(AGENT_TELL, "Tell the person", "Shows one short message on the person's desktop. It does not wait for an answer.", AGENT_TELL_FORM, true)?)
+    if !d.skills.is_empty() { tools.push(agent_tool(AGENT_SKILLS, "List platelet skills", "Lists the skills that come with the person's platelets, with the file to read for each.", AGENT_EMPTY_FORM, true)?) }
+    for one in d.tools { tools.push(agent_tool(one.name, one.command.title, agent_tool_about(one), agent_tool_form(one), one.command.effect is .Reads)?) }
+    mcp.Catalog.new(mcp.Catalog.Spec { tools })?
+}
+
+fn agent_ring(d: AgentDesk) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let heard: Result<Option<str>, Trouble> = try tell(d.at.runtime, .Ring)
+    match heard {
+        .Ok(.Some(said)) => if said == "ok" { "" } else { "The running BloodType is older than this tool. The person must restart it." }
+        .Ok(.None) => "BloodType is not running, so the person cannot be asked here. Ask in the chat."
+        .Err(why) => trouble_sentence(why)
+    }
+}
+
+fn agent_put(mut d: AgentDesk, call: RingCall, move wait: AgentWait) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    if d.waits.len() >= AGENT_OPEN_MAX { return "There are $AGENT_OPEN_MAX open questions already. Wait for an answer first." }
+    d.made += 1
+    let pid = std.sys.Process.pid().to_i64()
+    let id = "$pid-${d.made}"
+    let put = try ring_put(d.at, RingCall { id: id.clone(), pid, pids: d.pids.clone(), client: d.client.clone(), folder: d.folder.clone(), made: std.sys.Clock.wall().ns, ..call.clone() })
+    if put is .Err(why) { return trouble_sentence(why) }
+    let fault = agent_ring(d)
+    if !fault.is_empty() {
+        ring_drop(d.at, id)
+        return fault
+    }
+    d.waits.push(AgentWait { ring: id, ..wait })
+    ""
+}
+
+fn agent_ask(mut d: AgentDesk, call: mcp.Tool.Call) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let read: Option<AgentAsk> = try std.json.decode(call.arguments_raw)
+    let .Some(asked) = move read else { return "ask_user needs a question, and may have detail, choices, and wait_seconds" }
+    let fault = ring_fault(asked.question, asked.detail, asked.choices)
+    if !fault.is_empty() { return fault }
+    if asked.wait_seconds < AGENT_WAIT_LEAST || asked.wait_seconds > AGENT_WAIT_MOST { return "wait_seconds goes from $AGENT_WAIT_LEAST to $AGENT_WAIT_MOST" }
+    let wait = AgentWait { call: call.id, ring: "", until: std.sys.Clock.now() + asked.wait_seconds * 1_000_000_000, seconds: asked.wait_seconds }
+    agent_put(mut d, RingCall { id: "", pid: 0, question: asked.question.clone(), detail: asked.detail.clone(), choices: asked.choices.clone() }, wait)
+}
+
+fn agent_tell(mut d: AgentDesk, call: mcp.Tool.Call) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let read: Option<AgentText> = try std.json.decode(call.arguments_raw)
+    let .Some(said) = move read else { return "tell_user needs a text" }
+    let fault = ring_fault(said.text, "", [])
+    if !fault.is_empty() { return std.text.replace(fault, "question", "text") }
+    let now = std.sys.Clock.now()
+    if d.told_at != 0 && now < d.told_at + AGENT_TELL_NS { return "Wait 5 seconds between two messages." }
+    d.told_at = now
+    agent_put(mut d, RingCall { id: "", pid: 0, tell: true, question: said.text.clone() }, AgentWait { call: call.id, ring: "", until: now + AGENT_HEARD_NS, seconds: 0, tell: true })
+}
+
+fn agent_scripted(d: AgentDesk, platelet: str, step: str, input: str) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let ran = try platelet_start(d.host, platelet, step, input, "", "agent", 1, { => false })
+    match move ran {
+        .Ok(said) => if said.trouble.is_empty() { mcp.Tool.Result.text(agent_said(said)) } else { mcp.Tool.Result.error(agent_said(said)) }
+        .Err(why) => mcp.Tool.Result.error(trouble_sentence(why))
+    }
+}
+
+fn agent_built(d: AgentDesk, how: str, input: str) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    match how {
+        "ports" => {
+            let read = try ports_used(d.host.mac, input, 60, { => false })
+            match move read {
+                .Ok(found) => mcp.Tool.Result.text(if found.is_empty() { "No program waits for connections there." } else { agent_rows_said([ports_row(one, d.host.home, input, 0) for one in found]) })
+                .Err(why) => mcp.Tool.Result.error(trouble_sentence(why))
+            }
+        }
+        "dates" => match platelet_moment(input, platelet_zones(), platelet_here()) {
+            .Some(found) => mcp.Tool.Result.text(std.text.trim("${found.shown}\n${found.note}"))
+            .None => mcp.Tool.Result.error("This is no question about a date or a time that BloodType can answer.")
+        }
+        "uuid" => {
+            let made: Option<Vec<Row>> = try platelet_uuid()
+            if made is .Some(rows) { mcp.Tool.Result.text(rows[0].entry.name.clone()) } else { mcp.Tool.Result.error("The system gave no random numbers.") }
+        }
+        _ => mcp.Tool.Result.error("This command is not for agents.")
+    }
+}
+
+fn agent_step(mut d: AgentDesk, mut session: mcp.Session, call: mcp.Tool.Call) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let read: Option<AgentText> = try std.json.decode(call.arguments_raw)
+    let .Some(said) = move read else { return "The input is one text, named text." }
+    let input = std.text.trim(said.text)
+    if input.len() > RING_DETAIL_MAX { return "The text is longer than $RING_DETAIL_MAX bytes." }
+    for one in d.tools {
+        if one.name != call.name { continue }
+        if one.command.takes is .Some(takes) && takes.needed && input.is_empty() { return "text is needed: ${takes.name}" }
+        let id = one.platelet.id.clone()
+        let step = one.command.id.clone()
+        if one.command.effect is .Reads {
+            let _ = session.reply_tool(call.id, if one.built { agent_built(d, one.command.by.built_in, input) } else { agent_scripted(d, id, step, input) })
+            return ""
+        }
+        let wait = AgentWait { call: call.id, ring: "", until: std.sys.Clock.now() + AGENT_WAIT * 1_000_000_000, seconds: AGENT_WAIT, platelet: id.clone(), step: step.clone(), input: input.clone(), built: one.built }
+        let detail = if input.is_empty() { one.platelet.about.clone() } else { "${one.platelet.about}\n\nWith this text:\n$input" }
+        return agent_put(mut d, RingCall { id: "", pid: 0, allow: true, question: "May I use ${one.platelet.name}: ${one.command.title}?", detail: platelet_cut(detail, RING_DETAIL_MAX), choices: [RING_YES], platelet: id, step, input }, wait)
+    }
+    "There is no such tool now. The person may have switched it off."
+}
+
+fn agent_called(mut d: AgentDesk, mut session: mcp.Session, call: mcp.Tool.Call) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let fault = ""
+    match call.name {
+        "ask_user" => fault = agent_ask(mut d, call)
+        "tell_user" => fault = agent_tell(mut d, call)
+        "platelet_skills" => {
+            let lines: Vec<str> = ["${one.name}, from ${one.platelet}: ${one.path}" for one in d.skills]
+            let _ = session.reply_tool(call.id, mcp.Tool.Result.text(if lines.is_empty() { "No platelet has a skill." } else { std.text.join(lines, "\n") }))
+        }
+        _ => fault = agent_step(mut d, mut session, call)
+    }
+    if !fault.is_empty() { let _ = session.reply_tool(call.id, mcp.Tool.Result.error(fault)) }
+}
+
+fn agent_result(d: AgentDesk, wait: AgentWait, reply: RingReply) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if wait.platelet.is_empty() { return mcp.Tool.Result.text(ring_said(reply)) }
+    match reply.how {
+        "done" => mcp.Tool.Result.text(reply.text.clone())
+        "failed" => mcp.Tool.Result.error(reply.text.clone())
+        "choice" => if wait.built { mcp.Tool.Result.error("BloodType did not run it.") } else { agent_scripted(d, wait.platelet, wait.step, wait.input) }
+        _ => mcp.Tool.Result.error("The person did not allow this. Do not try it another way.")
+    }
+}
+
+fn agent_look(mut d: AgentDesk, mut session: mcp.Session) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let kept: Vec<AgentWait> = []
+    let over = false
+    let now = std.sys.Clock.now()
+    for one in d.waits {
+        if one.tell && !ring_waits(d.at, one.ring) {
+            let _ = session.reply_tool(one.call, mcp.Tool.Result.text("The message is on the desktop."))
+            continue
+        }
+        if ring_take_reply(d.at, one.ring) is .Some(reply) {
+            ring_drop(d.at, one.ring)
+            let _ = session.reply_tool(one.call, agent_result(d, one, reply))
+            over = true
+        } else if now >= one.until {
+            ring_drop(d.at, one.ring)
+            let _ = session.reply_tool(one.call, mcp.Tool.Result.error(if one.tell { "BloodType did not show the message." } else { "No answer came in ${one.seconds} seconds. The question is off the desktop." }))
+            over = true
+        } else { kept.push(one.clone()) }
+    }
+    d.waits = kept
+    if over { let _ = agent_ring(d) }
+}
+
+fn agent_dropped(mut d: AgentDesk, call: mcp.CallId) needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let kept: Vec<AgentWait> = []
+    for one in d.waits { if one.call == call { ring_drop(d.at, one.ring) } else { kept.push(one.clone()) } }
+    d.waits = kept
+    let _ = agent_ring(d)
+}
+
+fn agent_event(mut d: AgentDesk, mut session: mcp.Session, move event: mcp.Event) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    match move event {
+        .Initialized { client, .. } => d.client = client.name.clone()
+        .CallTool { call } => {
+            if call.meta.client_info is .Some(client) { d.client = client.name.clone() }
+            agent_called(mut d, mut session, call)
+        }
+        .Cancelled { call, .. } => if call is .Some(id) { agent_dropped(mut d, id) }
+        _ => {}
+    }
+}
+
+fn agent_flush(mut session: mcp.Session) -> bool needs { std.sys.Stdio } {
+    for one in session.take_outbound() {
+        let line = std.bytes.Bytes.new()
+        line.push_bytes(one.bytes.view_of())
+        line.push_byte('\n')
+        let sent = try std.sys.Stdio.write_out_no_sigpipe(line.view_of())
+        if sent is .Err(_) { return false }
+    }
+    true
+}
+
+fn agent_serve(mut d: AgentDesk) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { mcp.Error } {
+    agent_scan(mut d)
+    d.scanned_at = std.sys.Clock.now()
+    let config = mcp.Session.Config { instructions: .Some(AGENT_INTRO), tool_changes: .Notify, ..mcp.Session.Config.new("blood-type", VERSION.clone()) }
+    let session = mcp.Session.new(move config, agent_catalog(d)?)?
+    let framer = mcp.LineFramer.new(session.max_message_bytes())?
+    let line = std.bytes.Bytes.new()
+    loop {
+        if input_ready(if d.waits.is_empty() { .None } else { .Some(AGENT_LOOK_NS) }) {
+            let chunk = std.bytes.Bytes.new()
+            let got: Result<u64, std.sys.IoError> = try std.sys.Stdio.read_in_max(mut chunk, AGENT_CHUNK)
+            let .Ok(count) = got else { return }
+            if count == 0 { return }
+            if std.sys.Clock.now() > d.scanned_at + AGENT_SCAN_NS {
+                agent_scan(mut d)
+                d.scanned_at = std.sys.Clock.now()
+                session.set_catalog(agent_catalog(d)?)
+            }
+            let from: u64 = 0
+            while from < chunk.len() {
+                match framer.feed(chunk.view_range(from, chunk.len()), mut line) {
+                    .Line(used) => {
+                        from += used
+                        if session.feed(line.view_of()) is .Some(event) { agent_event(mut d, mut session, move event) }
+                        if !agent_flush(mut session) { return }
+                    }
+                    .TooLong(used) => {
+                        from += used
+                        session.reject_oversized()
+                    }
+                    .NeedMore => from = chunk.len()
+                }
+            }
+        }
+        agent_look(mut d, mut session)
+        if !agent_flush(mut session) { return }
+    }
+}
+
+pub fn agent_server(at: Places) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    let mac = std.os.target() is .MacOs
+    let here: Option<str> = try std.sys.Fs.resolve(".")
+    let host = platelet_host(at, mac)
+    let above = chats_above(chats_host(std.sys.Env.snapshot(), mac), std.sys.Process.pid().to_i64())
+    let d = AgentDesk { at: at.clone(), host, pids: above.pids.clone(), folder: here ?? "" }
+    let served: Result<(), mcp.Error> = try agent_serve(mut d)
+    for one in d.waits { ring_drop(d.at, one.ring) }
+    if !d.waits.is_empty() { let _ = agent_ring(d) }
+    if served is .Err(why) {
+        std.sys.Stdio.eprintln("blood-type: ${why.message}")
+        return 1
+    }
+    0
+}

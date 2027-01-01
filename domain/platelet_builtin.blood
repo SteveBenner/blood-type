@@ -1,0 +1,134 @@
+namespace blood_type
+
+const BUILT_PORTS: str = r#"platelet: 1
+id: port-finder
+name: Port finder
+version: 1.0.0
+icon: port
+about: Shows which program uses a network port, and can stop it
+commands:
+  - id: find
+    words: [port, ports]
+    title: Find what uses a port
+    takes: {name: a port or a program, kind: port, needed: no, example: "3000"}
+    runs: typing
+    by: {built_in: ports}
+    for_agents: yes
+    rows: 60
+actions:
+  - {id: stop, title: Stop the program, effect: ends, by: {built_in: ports}}
+may: {processes: yes}
+"#
+
+const BUILT_DATES: str = r#"platelet: 1
+id: dates
+name: Dates and time zones
+version: 1.0.0
+icon: date
+about: "Answers questions such as days until june 12, june 12 + 3 weeks, 5pm london, and time in tokyo"
+commands:
+  - id: answer
+    words: []
+    title: Work out a date or a time
+    takes: {name: a question, kind: text, example: days until june 12}
+    runs: typing
+    by: {built_in: dates}
+    for_agents: yes
+"#
+
+const BUILT_TIMER: str = r#"platelet: 1
+id: timer
+name: Timer
+version: 1.0.0
+icon: timer
+about: Rings after the time that you type, also after a restart
+commands:
+  - id: start
+    words: [timer, timers]
+    title: Start a timer
+    takes: {name: a time and a name, kind: duration, needed: no, example: 10 min tea}
+    runs: enter
+    effect: changes
+    by: {built_in: timer}
+    for_agents: yes
+actions:
+  - {id: stop, title: Stop the timer, effect: ends, by: {built_in: timer}}
+"#
+
+const BUILT_LINKS: str = r#"platelet: 1
+id: quick-links
+name: Quick links
+version: 1.0.0
+icon: link
+about: Opens a web address from a word that you choose, with the rest of the line in it
+commands:
+  - id: open
+    words: []
+    title: Open a quick link
+    takes: {name: what to look for, kind: text, needed: no, example: gh blood language}
+    runs: enter
+    effect: changes
+    by: {built_in: links}
+"#
+
+const BUILT_GENERATORS: str = r#"platelet: 1
+id: generators
+name: Generators
+version: 1.0.0
+icon: key
+about: Makes a random UUID or a random password, and keeps neither
+commands:
+  - id: uuid
+    words: [uuid]
+    title: Make a UUID
+    runs: typing
+    by: {built_in: uuid}
+    for_agents: yes
+  - id: password
+    words: [password]
+    title: Make a password
+    takes: {name: a length, kind: number, needed: no, example: "20"}
+    runs: typing
+    by: {built_in: password}
+"#
+
+const BUILT_TRIPWIRES: str = r#"platelet: 1
+id: tripwires
+name: Tripwires
+version: 1.0.0
+icon: tripwire
+about: "Waits until a Claude Code agent is idle, needs you, or closes, then tells another agent or you"
+commands:
+  - id: set
+    words: [when, tripwires]
+    title: Set a tripwire
+    takes: {name: what to wait for and whom to tell, kind: text, needed: no, example: "parser is idle, tell docs to update the guide"}
+    runs: enter
+    effect: changes
+    by: {built_in: tripwires}
+actions:
+  - {id: drop, title: Turn off, effect: changes, by: {built_in: tripwires}}
+"#
+
+const BUILT_HISTORY: str = r#"platelet: 1
+id: history
+name: Agent history
+version: 1.0.0
+icon: list
+about: "Keeps what your Claude Code agents did and what you told them for 14 days, on this computer only"
+commands:
+  - id: at
+    words: [history, what]
+    title: Look at the history of your agents
+    takes: {name: a time and a word, kind: text, needed: no, example: happened at 2pm}
+    runs: typing
+    by: {built_in: history}
+actions:
+  - {id: clear, title: Clear the history, effect: ends, by: {built_in: history}}
+"#
+
+pub fn platelets_built() -> Vec<Platelet> {
+    let out: Vec<Platelet> = []
+    for text in [BUILT_PORTS, BUILT_DATES, BUILT_TIMER, BUILT_LINKS, BUILT_GENERATORS, BUILT_TRIPWIRES, BUILT_HISTORY] { out.push(platelet_read(text, true).platelet.clone()) }
+    out
+}

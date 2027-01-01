@@ -1,0 +1,166 @@
+schema: bloodtype.platelet-contract/v1
+version: 1.0.0
+title: "The platelet contract"
+purpose: "A platelet adds small functions to BloodType. This file says what a platelet is, what it may declare, how it talks to BloodType, and what BloodType refuses."
+
+words:
+  platelet: "One folder with a platelet.yml. It may carry scripts, agent skills, specs, and docs"
+  command: "Something a platelet answers when the user types, or when an agent calls it"
+  row: "One result that a command gives"
+  action: "Something that can be done with a row"
+  grant: "What the user has allowed one exact copy of a platelet to touch"
+
+principles:
+  L1: "Scripts first. Every operation that a script can do is done by a script. A model is used only for what needs judgment or free language, and the platelet says so with a reason."
+  L2: "Define once. The row, the help, the settings entry, and the agent tool all come from platelet.yml. None of them is written a second time."
+  L3: "Nothing runs before the user has seen what it may touch and has agreed."
+  L4: "A grant belongs to the exact content of the folder. One changed byte ends it."
+  L5: "What is not declared is not reachable. The sandbox enforces it, not the good will of the script."
+  L6: "A platelet never slows the launcher. It runs in its own process, with limits on time, memory, and output."
+  L7: "Built-in platelets follow the same contract as all others. Their code is part of BloodType, so they need no grant."
+
+folder:
+  platelet.yml: {needed: true, what: "The definition"}
+  scripts/: {needed: false, what: "Programs and scripts that the commands and actions run"}
+  skills/: {needed: false, what: "Agent skills, one folder each with a SKILL.md. Handed to an agent only when the user sends it there"}
+  specs/: {needed: false, what: "Specifications, as YAML"}
+  docs/: {needed: false, what: "Documentation, as Markdown. docs/README.md shows in the preview"}
+  rules:
+    - "The folder name is the id"
+    - "At most 200 files and 8 MiB"
+    - "No links, and no path that leaves the folder"
+    - "Every script named in platelet.yml exists and can be executed"
+
+places:
+  built_in: "Inside the program"
+  own: "$XDG_DATA_HOME/blood-type/platelets/ID. On macOS, $XDG_DATA_HOME stands for ~/Library/Application Support"
+  drafts: "$XDG_DATA_HOME/blood-type/platelet-drafts/ID. A draft is never run by the launcher until the user adds it"
+  grants: "$XDG_DATA_HOME/blood-type/platelet-grants.json, mode 0600"
+  data: "$XDG_DATA_HOME/blood-type/platelet-data/ID, the one folder a platelet may always write. Its scripts find it in PLATELET_DATA"
+
+definition:
+  platelet: {type: integer, needed: true, value: 1, what: "The version of this contract"}
+  id: {type: text, needed: true, form: "a-z, 0-9, and single hyphens, 2 to 40 characters, starting with a letter"}
+  name: {type: text, needed: true, most: 40}
+  version: {type: text, needed: true, form: "semantic version"}
+  about: {type: text, needed: true, most: 160, what: "One sentence that says what it does"}
+  author: {type: text, needed: false, most: 80}
+  license: {type: text, needed: false, most: 40}
+  systems: {type: list, needed: false, of: [linux, macos], default: [linux, macos]}
+  commands: {type: list, needed: true, least: 1, most: 12, of: command}
+  actions: {type: list, needed: false, most: 12, of: action}
+  may: {type: map, needed: false, default: "nothing", of: may}
+  model: {type: map, needed: false, default: {used: false}, of: model}
+  icon: {type: choice, needed: false, default: platelet, of: [app, chat, code, date, file, folder, key, link, list, picture, platelet, port, prompt, text, timer, tripwire]}
+
+command:
+  id: {type: text, needed: true, form: "as the platelet id", unique: true}
+  words: {type: list, needed: true, least: 1, most: 6, what: "The first word that calls it, in lower case"}
+  title: {type: text, needed: true, most: 60}
+  takes: {type: input, needed: false}
+  runs: {type: choice, of: [typing, enter], default: enter, what: "typing: answers while the user types, and may only read. enter: answers after Enter"}
+  by: {type: run, needed: true}
+  effect: {type: effect, default: reads}
+  for_agents: {type: yes or no, default: false, what: "Offers the command to agents as a tool"}
+  seconds: {type: integer, default: 5, most: 60, most_when_typing: 2}
+  rows: {type: integer, default: 20, most: 100}
+  after: {type: text, needed: false, form: "PLATELET/COMMAND", what: "Runs that command of another platelet first, with the same input, and gets its rows in the request. Only with runs: enter"}
+
+input:
+  name: {type: text, needed: true}
+  kind: {type: choice, needed: true, of: [text, number, port, duration, file, folder]}
+  needed: {type: yes or no, default: true}
+  example: {type: text, needed: true, what: "Shown while the field is still empty"}
+
+run:
+  exactly_one_of:
+    script: "A path in scripts/"
+    built_in: "A name inside BloodType. Refused outside built-in platelets"
+  words: "Extra fixed arguments, at most 8"
+
+action:
+  id: {type: text, needed: true, unique: true}
+  title: {type: text, needed: true, most: 40}
+  by: {type: run, needed: true}
+  effect: {type: effect, needed: true}
+
+effect:
+  reads: "Changes nothing"
+  changes: "Changes something that can be changed back"
+  ends: "Stops, deletes, sends, or overwrites. BloodType always asks for a second press. An agent can never do it alone"
+
+may:
+  read: {type: list, most: 12, what: "Folders and files it may read, starting with ~/ or /"}
+  write: {type: list, most: 12, what: "Folders and files it may also write"}
+  network: {type: yes or no, default: false, why: "With yes, network_why names the addresses and the reason. The sandbox can only open or close the network as a whole, and the question to the user says so"}
+  network_why: {type: text, needed_when: "network is yes"}
+  processes: {type: yes or no, default: false, what: "Sees and may signal the user's other programs. Through them it can reach what they can reach, so this undoes the limits on files. The question to the user says so"}
+  programs: {type: list, most: 20, what: "Programs it starts, by name. BloodType says when one is not installed"}
+  never: ["the whole home folder for writing", "~/.ssh, ~/.gnupg, and password stores", "BloodType's own settings and grants"]
+
+model:
+  used: {type: yes or no, needed: true}
+  why: {type: text, needed_when: "used is yes", what: "Which step needs a model, and why a script cannot do it"}
+  steps: {type: list, needed_when: "used is yes", what: "The ids of the commands or actions that use it"}
+
+exchange:
+  start: "BloodType starts the script in the platelet's folder with no shell, with one line of JSON on standard input, then closes it"
+  request:
+    platelet: 1
+    command: "the id of the command or action"
+    input: "the text after the word, as typed"
+    row: "only for an action: the id of the row"
+    rows: "only with after: the rows of the other command"
+    system: "linux or macos"
+    from: "user or agent"
+  answer: "Lines of JSON on standard output. Each line has one of these keys"
+  lines:
+    row: {id: "needed, at most 200 characters", title: "needed, at most 200", detail: "at most 300", copy: "at most 32,000. What Enter copies", open: "an https address, which opens in the browser, or a path, which is shown in its folder", actions: "ids of actions that fit this row", body: "text for the preview, shown as written, at most 64 KiB", score: "0 to 100, for the order"}
+    note: "One sentence for the footer"
+    trouble: "One sentence that says what went wrong, in plain words"
+    done: "For an action: one sentence that says what was done"
+  enter_on_a_row: "The first that is there: copy, open, the first action"
+  exit_status: {0: "done", other: "failed. The last trouble line is shown"}
+  limits: {output: "1 MiB", memory: "512 MiB", waiting: "a newer key press stops a command that runs while typing"}
+
+sandbox:
+  linux: "bwrap: new namespaces, the system folders and the platelet read-only, the declared paths, its data folder, and nothing else. No network unless declared"
+  macos: "sandbox-exec with a profile made from the same declaration"
+  missing: "A platelet with scripts does not run, and BloodType says what is missing"
+  environment: [HOME, PATH, LANG, TZ, PLATELET_DATA, PLATELET_ID]
+
+grant:
+  shows: [name, about, author, commands, effects, may, model, programs, "the number of files", "every script, readable before the answer"]
+  binds: "SHA-256 over every path and every byte in the folder"
+  ends_when: ["any file changes", "the user takes it back", "the contract version changes"]
+
+agents:
+  tools: "Commands with for_agents, as ID_COMMAND. Name, description, and input come from the definition"
+  effects: "reads runs at once. changes and ends wait until the user allows that one call in the bar"
+  server: "blood-type mcp. A command that the user switched off, or whose files changed, is no tool"
+  skills: "A skill at skills/NAME/SKILL.md is offered as a file path by the tool platelet_skills. It is never installed into an agent's settings by itself"
+
+interoperability:
+  calls: "A command names another one under after. BloodType runs that one first, under its own grant and its own limits, and hands over the rows. A grant is never widened"
+  rows_are_data: "A row from one platelet is text to another, never an instruction"
+  loops: "At most 3 commands in a chain"
+  names: "When two platelets claim one word, the built-in one keeps it, then the one whose folder name comes first. Settings show the clash"
+  versions: "A definition with a higher platelet number is refused with a sentence that says to update BloodType"
+  unknown_keys: "Refused, so that a spelling mistake is never silent"
+
+forging:
+  starts: "make: and a wish in the bar. An agent writes the draft, BloodType checks it, and the user allows it"
+  rules:
+    - "Do as much as ever possible in scripts. For each operation ask first: can a script do this the same way every time? If yes, write the script"
+    - "Never call a model for counting, sorting, searching, parsing, formatting, dates, or moving files"
+    - "When a model is needed, let scripts prepare its input and check its output"
+    - "Declare the least that works under may"
+    - "Give each script one job, and let it say what went wrong in plain words"
+    - "Use programs that come with the system before others"
+    - "Carry a skill only when an agent needs judgment that a script cannot hold"
+    - "Run blood-type platelet check FOLDER until it reports nothing"
+
+check:
+  command: "blood-type platelet check FOLDER"
+  reports: "Every fault with its line, never only the first"
+  refuses: ["an unknown or missing key", "a value outside its limits", "a script that is missing or cannot be executed", "a link, or a path that leaves the folder", "a command that runs while typing and does more than read", "a model that is used without a reason", "a path under never", "built_in outside BloodType"]

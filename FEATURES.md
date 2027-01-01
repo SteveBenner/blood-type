@@ -4,8 +4,8 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | | |
 |---|---|
-| Registry for | 0.2.3 |
-| Last audited | 2026-12-31 |
+| Registry for | 0.2.11 |
+| Last audited | 2027-01-01 |
 | Coverage | Complete |
 | Checked on | Ubuntu 26.04, GNOME Shell on Wayland, in a separate desktop session without a screen, drawn in software. 0.1.5 is also installed and running on one Ubuntu 26.04 laptop, where the shortcut and the index are active |
 
@@ -13,13 +13,13 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | Build | Deploy | Count | Share |
 |---|---|---:|---:|
-| ✅ Shipped | 🟢 Live | 32 | 76% |
-| 🟡 Partial | ⚫ No runtime path | 2 | 5% |
-| ⚪ Planned | ⚫ No runtime path | 2 | 5% |
+| ✅ Shipped | 🟢 Live | 32 | 53% |
+| 🟡 Partial | ⚫ No runtime path | 2 | 3% |
+| ⚪ Planned | ⚫ No runtime path | 2 | 3% |
 | 🟡 Partial | 🟢 Live | 1 | 2% |
-| 🟡 Partial | 🔵 Built, not in use yet | 2 | 5% |
-| ✅ Shipped | 🔵 Built, not in use yet | 3 | 7% |
-| All | | 42 | 100% |
+| 🟡 Partial | 🔵 Built, not in use yet | 4 | 7% |
+| ✅ Shipped | 🔵 Built, not in use yet | 19 | 32% |
+| All | | 60 | 100% |
 
 ## 1. Search
 
@@ -63,6 +63,12 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 ### 2.5 · The menu of a result
 **✅ Shipped · 🟢 Live · —** A right click or Shift+F10. Files: open, show in folder, up to four other apps that open the type, open in the terminal, copy the path or the name, hide, and move to the Trash. Folders and apps have their own lists, and an app shows up to five of its own actions. Move to Trash asks for a second press in the same place and never deletes for good. Hide adds a rule that the Index page can switch off. Copying the file itself is missing, because Blood can put only text on the Linux clipboard.
+
+### 2.6 · Send a message to Claude Code or Codex
+**🟡 Partial · 🔵 Built, not in use yet · Access** `>` starts a message, and the last row of every search sends what was typed. Places are open Claude Code chats, recent chats of both tools, new chats in known project folders, and the user's own commands. An open Claude chat takes messages only from another Claude, so BloodType starts a small one that may do nothing but pass messages, compares its text with the typed one, and shows the answer. Open agents stand first with their state, folder, ID, process, and times, the bar names the one that gets the message, and the list is read again every 5 seconds. When the chosen agent closes, one Enter is held back. When two open agents share a name and the chosen one has no address of its own, the message is refused. Codex does not say which chats are open, so "Probably open" is a guess from the files that its programs hold, and misses some. The desktop apps can only be filled in, and an existing Codex app chat gets the text by the clipboard. BloodType does not send into an open Codex chat on the command line, because delivery there could not be shown to work. Checked on Linux with stand-in programs, and the helper with one real Claude chat. Not run on a real Mac, and Windows has none of it.
+
+### 2.7 · Calculator and unit conversions
+**✅ Shipped · 🔵 Built, not in use yet · —** A calculation or a conversion typed in a normal search is answered by the first row, with no prefix. It is BloodType's own code: numbers of 64 bits, up to 14 digits shown, 6 for a conversion, and 81 units of 12 kinds. Text that only looks like math, such as a date, a phone number, or a year range, is left to the search, and `=` overrules that. Currencies are left out on purpose, because BloodType connects only to GitHub. An answer that does not exist is said in words. Checked on Linux with about 150 inputs and in the panel.
 
 ## 3. Previews
 
@@ -160,3 +166,55 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 ### 7.2 · Report an issue
 **✅ Shipped · 🔵 Built, not in use yet · —** A page in the settings takes a kind, a title, and a description, and lists each fact that it attaches: versions, desktop, index, shortcut, and theme. It never attaches a path, a file name, or a search. The report is saved on the computer first, then opened in the browser as a filled-in GitHub issue. Nothing is sent before the person sends it there.
+
+## 8. Platelets
+
+### 8.1 · One contract for small functions
+**✅ Shipped · 🔵 Built, not in use yet · —** A platelet is a folder with `platelet.yml`, scripts, and optional skills, specs, and docs. The six built-in functions are written in the same form, so their rows, help, and settings come from one definition. The contract puts the work in scripts: a platelet that uses a model has to name the steps and the reason. One command can build on the rows of another, at most three in a chain.
+
+### 8.2 · Permission and sandbox
+**✅ Shipped · 🔵 Built, not in use yet · —** A platelet of the user runs only after the user allowed exactly those files, and one changed byte ends that. Scripts run under bubblewrap on Linux and sandbox-exec on macOS with an empty environment. Checked with a script that tries to get out: keys, documents, its own folder for writing, the internet, and the desktop session were closed, and only the named folder was open. A script that hangs, floods, or answers rubbish is stopped and named. `processes: yes` cannot be held to files, and the permission page says so.
+
+### 8.3 · Platelets page and command line
+**✅ Shipped · 🔵 Built, not in use yet · —** The page switches built-in platelets off, shows what each own one may touch and its faults with line numbers, and has Allow and Take back. `blood-type platelet check` gives the same faults in a terminal.
+
+### 8.4 · Port finder
+**✅ Shipped · 🔵 Built, not in use yet · —** Names the program on a port with its folder and command. Stopping takes a second Enter at least 600 ms later, works only on the user's own programs, and checks the start time of the process, so that a reused process number cannot hit the wrong one.
+
+### 8.5 · Dates and time zones
+**✅ Shipped · 🔵 Built, not in use yet · —** Counts days, adds spans to dates, and converts times with the zone data of the system. A time that the clocks skip is said to be skipped. Cities are those in the zone data, so Tokyo is known and Osaka is not.
+
+### 8.6 · Timers
+**✅ Shipped · 🔵 Built, not in use yet · —** Up to 20, kept in a file, so they ring after a restart. One that ended while BloodType was not running rings at the next start and says when it was over.
+
+### 8.7 · Quick links
+**✅ Shipped · 🔵 Built, not in use yet · —** Up to 50 words, each with an address. The rest of the line goes into `{text}` with spaces, `&`, and letters such as é encoded.
+
+### 8.8 · Generators
+**✅ Shipped · 🔵 Built, not in use yet · —** `uuid`, and `password` with 8 to 128 characters, from the system's random source. After a run, the password was found in no file of BloodType.
+
+### 8.9 · Tripwires
+**✅ Shipped · 🔵 Built, not in use yet · —** `when NAME is idle, tell NAME to TEXT`, with idle, busy, closes, or needs me, and `tell me` for a notification. It acts once, after two readings five seconds apart agree, so that a short pause does not set it off. An agent that closes first ends its tripwire with a notification. Checked with stand-in agents.
+
+### 8.10 · Make a platelet by asking
+**✅ Shipped · 🔵 Built, not in use yet · —** `make: WISH` has Claude Code, or otherwise Codex, write a platelet in a folder for drafts, the one place where it may write. BloodType checks the contract, clashes of words, missing programs, and the syntax of each script, and sends faults back for at most three rounds. A draft with faults is never added, and a finished one waits for the user's permission. The prompt asks for scripts wherever a script can do the work, because a script does the same thing each time and costs nothing. With the same prompt and options, the real Claude Code and Codex each wrote a working platelet outside the app; the steps in the app were tried with a stand-in.
+
+## 9. Agents
+
+### 9.1 · Saved prompts
+**✅ Shipped · 🔵 Built, not in use yet · —** `#` lists prompts that are plain Markdown files, so they can be edited, synced, and kept in Git. One goes to exactly one agent, open or new. Runs are counted when a prompt is sent, and not when it is copied. The bar holds one line, so longer prompts are written in their file.
+
+### 9.2 · Who needs me
+**✅ Shipped · 🔵 Built, not in use yet · —** `@` lists open Claude Code agents, those that wait for the person first, with a warning when two at work share a folder. Codex reports no states, so its chats are listed only as probably open.
+
+### 9.3 · Go to an agent
+**🟡 Partial · 🔵 Built, not in use yet · Access** Enter selects the tmux pane or opens a background agent in a terminal, both checked. Raising the window of a terminal without tmux works only under X11 and has not been tried on a real desktop, and neither has macOS. Where it cannot be done, the panel says so.
+
+### 9.4 · Agents ask you
+**✅ Shipped · 🔵 Built, not in use yet · —** `blood-type mcp` gives an agent the tool `ask_user`. The question waits in the bar with up to six choices, and the call stays open until an answer, a limit of up to an hour, or a cancel. The bar never opens by itself, because the next key would then answer. Claude Code called the tools for real; the answers were tried with a stand-in for the agent.
+
+### 9.5 · Small functions as agent tools
+**✅ Shipped · 🔵 Built, not in use yet · —** Commands marked `for_agents` become tools from the same definition that makes their row in the bar. Reading runs at once, and a change needs one permission for each call. Only platelets whose files the person allowed are offered.
+
+### 9.6 · Agent history
+**✅ Shipped · 🔵 Built, not in use yet · —** `what happened at 2pm` shows the state of every Claude Code agent at that moment and the events around it, and a new chat can start from there with the story as its first message. BloodType looks every 15 seconds, or every 60 while no agent is open, because one look costs about 70 ms of processor time. The history holds states, messages, and questions in one file for each day, readable only by the user, for 14 days. Times without BloodType stay empty and are never guessed. Codex reports no states. Checked with stand-in agents.

@@ -2,7 +2,7 @@ namespace blood_type
 
 priv const TYPED_MAX_BYTES: u64 = 4_096
 
-pub fn parse(text: str, serial: u64, clips: bool) -> Query {
+pub fn parse(text: str, serial: u64, clips: bool, chats: bool) -> Query {
     let capped: str = if text.len() <= TYPED_MAX_BYTES {
         text.clone()
     } else {
@@ -18,6 +18,18 @@ pub fn parse(text: str, serial: u64, clips: bool) -> Query {
     }
     if clips && bytes.len > 0 && bytes[0] == ';' {
         return Query { text: std.text.trim(typed[1..bytes.len]), mode: .Clip, serial }
+    }
+    if chats && bytes.len > 0 && bytes[0] == '>' {
+        return Query { text: std.text.trim(typed[1..bytes.len]), mode: .Send, serial }
+    }
+    if bytes.len > 4 && std.text.lower(typed[0..std.text.floor_char_boundary(typed, 5)]) == "make:" {
+        return Query { text: std.text.trim(typed[5..bytes.len]), mode: .Make, serial }
+    }
+    if bytes.len > 0 && bytes[0] == '#' {
+        return Query { text: std.text.trim(typed[1..bytes.len]), mode: .Prompts, serial }
+    }
+    if chats && bytes.len > 0 && bytes[0] == '@' {
+        return Query { text: std.text.trim(typed[1..bytes.len]), mode: .Agents, serial }
     }
     Query { text: std.text.trim_end(typed), mode: .All, serial }
 }

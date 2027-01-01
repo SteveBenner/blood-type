@@ -501,6 +501,20 @@ fn bring(entry: blood_type.Entry) -> bool needs { std.sys.Unix, std.sys.Env, std
     false
 }
 
+fn bring_holder(holder: blood_type.ChatHolder) -> bool needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let found: u64 = 0
+    let named = false
+    for window in blood_type.x11.windows()? {
+        if !window.listed || !holder.pids.contains(window.pid.to_i64()) { continue }
+        let names = !holder.name.is_empty() && window.title.contains(holder.name)
+        if found == 0 || (names && !named) { found = window.id }
+        if names { named = true }
+    }
+    if found == 0 { return false }
+    blood_type.x11.activate(found)?
+    true
+}
+
 fn dress_own(title: str, pid: u32) -> u64 needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
     for window in blood_type.x11.windows()? {
         if window.title == title && (window.pid == pid || window.pid == 0) {
@@ -530,6 +544,14 @@ pub layer blood_type.Bell.Linux: blood_type.Bell needs { std.sys.Unix, std.sys.E
 
     fn raise(entry: blood_type.Entry) -> bool {
         let done = try bring(entry)
+        match done {
+            .Ok(found) => found
+            .Err(_) => false
+        }
+    }
+
+    fn front(holder: blood_type.ChatHolder) -> bool {
+        let done = try bring_holder(holder)
         match done {
             .Ok(found) => found
             .Err(_) => false

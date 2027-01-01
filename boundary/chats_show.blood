@@ -1,0 +1,137 @@
+namespace blood_type
+
+const CHATS_ABOVE: u64 = 24
+const CHATS_TMUX_BYTES: u64 = 262_144
+const CHATS_TMUX_MS: u64 = 3_000
+
+struct ChatsAbove {
+    pids: Vec<i64> = []
+    programs: Vec<str> = []
+}
+
+fn chats_parent_linux(pid: i64) -> Option<(i64, Vec<str>)> needs { std.sys.Fs } {
+    let stat: Option<str> = try std.sys.Fs.read_text("/proc/$pid/stat")
+    let .Some(text) = move stat else { return .None }
+    let open = text.find("(") ?? 0
+    let shut = text.rfind(")") ?? 0
+    if shut <= open { return .None }
+    let parts = std.text.split_whitespace(text[shut + 1..text.len()].clone())
+    if parts.len() < 2 { return .None }
+    let names: Vec<str> = [text[open + 1..shut].clone()]
+    let link = try std.sys.Fs.read_link("/proc/$pid/exe")
+    if link is .Ok(target) {
+        let program = path_base(target)
+        if program.ends_with(" (deleted)") { program = program[0..program.len() - 10].clone() }
+        if !names.contains(program) { names.push(program) }
+    }
+    .Some((std.num.parse_i64(parts[1]) ?? 0, names))
+}
+
+fn chats_parent_mac(pid: i64) -> Option<(i64, Vec<str>)> needs { std.sys.Process, std.sys.Clock } {
+    let asked: Option<Output> = try run(["/bin/ps", "-o", "ppid=,comm=", "-p", "$pid"], CHATS_TMUX_BYTES, CHATS_TMUX_MS, { => false })
+    let .Some(answer) = move asked else { return .None }
+    let line = std.text.trim(answer.text())
+    let cut = line.find(" ") ?? 0
+    if cut == 0 { return .None }
+    .Some((std.num.parse_i64(line[0..cut]) ?? 0, [std.text.trim(line[cut..line.len()])]))
+}
+
+fn chats_above(host: ChatsHost, pid: i64) -> ChatsAbove needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let out = ChatsAbove {}
+    let at = pid
+    for _ in 0..CHATS_ABOVE {
+        if at <= 1 { break }
+        let found = if host.mac { chats_parent_mac(at) } else { chats_parent_linux(at) }
+        let .Some((parent, names)) = move found else { break }
+        out.pids.push(at)
+        for name in names { out.programs.push(name.clone()) }
+        at = parent
+    }
+    out
+}
+
+fn chats_tmux_socket(host: ChatsHost, pid: i64) -> str needs { std.sys.Fs } {
+    if host.mac { return "" }
+    let held = try std.sys.Fs.read("/proc/$pid/environ")
+    let .Ok(bytes) = move held else { return "" }
+    for part in std.text.split_views(std.text.from_utf8_lossy(bytes.view_of()), "\0") {
+        if part.starts_with("TMUX=") {
+            let value = part[5..part.len()].clone()
+            return value[0..value.find(",") ?? value.len()].clone()
+        }
+    }
+    ""
+}
+
+fn chats_tmux(host: ChatsHost, tmux: str, socket: str, more: [str]) -> str needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let argv: Vec<str> = [tmux.clone()]
+    if !socket.is_empty() {
+        argv.push("-S")
+        argv.push(socket.clone())
+    }
+    for one in more { argv.push(one.clone()) }
+    let answer = run_in(argv.view_of(), host.env.view_of(), CHATS_TMUX_BYTES, CHATS_TMUX_MS, { => false })?
+    if !answer.ok() { fail .Broken { why: "tmux did not answer" } }
+    answer.text()
+}
+
+fn chats_from_tmux(host: ChatsHost, place: ChatPlace, above: ChatsAbove, startup: Option<str>) -> ChatHolder needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let tmux = chats_find(host, "tmux")
+    if tmux.is_empty() { fail .Missing { what: "tmux, which holds this agent" } }
+    let socket = chats_tmux_socket(host, place.pid)
+    let panes = chats_tmux(host, tmux, socket, ["list-panes", "-a", "-F", "#{pane_pid} #{window_id} #{pane_id} #{session_id}"])?
+    let here: Vec<str> = []
+    for line in std.text.split_views(panes, "\n") {
+        let parts = std.text.split_whitespace(line.to_owned())
+        if parts.len() == 4 && above.pids.contains(std.num.parse_i64(parts[0]) ?? -1) { here = parts }
+    }
+    if here.len() != 4 { fail .Missing { what: "the tmux pane of this agent" } }
+    let _ = chats_tmux(host, tmux, socket, ["select-window", "-t", here[1].clone()])?
+    let _ = chats_tmux(host, tmux, socket, ["select-pane", "-t", here[2].clone()])?
+    let clients = chats_tmux(host, tmux, socket, ["list-clients", "-t", here[3].clone(), "-F", "#{client_activity} #{client_pid}"])?
+    let best: i64 = 0
+    let newest: i64 = -1
+    for line in std.text.split_views(clients, "\n") {
+        let parts = std.text.split_whitespace(line.to_owned())
+        if parts.len() != 2 { continue }
+        let when = std.num.parse_i64(parts[0]) ?? 0
+        if when > newest {
+            newest = when
+            best = std.num.parse_i64(parts[1]) ?? 0
+        }
+    }
+    if best == 0 {
+        let argv: Vec<str> = [tmux]
+        if !socket.is_empty() {
+            argv.push("-S")
+            argv.push(socket)
+        }
+        argv.push("attach-session")
+        argv.push("-t")
+        argv.push(here[3].clone())
+        chats_terminal(host, chats_there_or_home(host, place.folder), argv.view_of(), startup)?
+        return ChatHolder { opened: true }
+    }
+    let found = chats_above(host, best)
+    ChatHolder { pids: found.pids.clone(), programs: found.programs.clone(), name: place.name.clone() }
+}
+
+fn chats_there_or_home(host: ChatsHost, folder: str) -> str needs { std.sys.Fs } { if !folder.is_empty() && chats_there(folder) { folder.clone() } else { host.home.clone() } }
+
+fn chats_holder_of(host: ChatsHost, place: ChatPlace, startup: Option<str>) -> ChatHolder needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if place.road is .App {
+        chats_begin(host, place, "", .Paste, startup)?
+        return ChatHolder { opened: true }
+    }
+    if place.pid <= 0 {
+        if !(place.tool is .Claude) { fail .Missing { what: "the window of this agent" } }
+        let claude = chats_find(host, "claude")
+        if claude.is_empty() { fail .Missing { what: "Claude Code" } }
+        chats_terminal(host, chats_there_or_home(host, place.folder), [claude, "attach", chat_short(place)], startup)?
+        return ChatHolder { opened: true }
+    }
+    let above = chats_above(host, place.pid)
+    if above.pids.is_empty() { fail .Missing { what: "this agent. It has closed" } }
+    for one in above.programs { if path_base(one).starts_with("tmux") { return chats_from_tmux(host, place, above, startup)? } }
+    ChatHolder { pids: above.pids.clone(), programs: above.programs.clone(), name: place.name.clone() }
+}

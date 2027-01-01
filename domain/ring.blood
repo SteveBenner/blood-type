@@ -1,0 +1,106 @@
+namespace blood_type
+
+pub const RING_QUESTION_MAX: u64 = 300
+pub const RING_DETAIL_MAX: u64 = 4_000
+pub const RING_CHOICES_MAX: u64 = 6
+pub const RING_CHOICE_MAX: u64 = 80
+pub const RING_ANSWER_MAX: u64 = 4_000
+pub const RING_YES: str = "Allow once"
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct RingCall {
+    schema: u32 = 1
+    id: str
+    pid: i64
+    pids: Vec<i64> = []
+    client: str = ""
+    folder: str = ""
+    tell: bool = false
+    allow: bool = false
+    question: str
+    detail: str = ""
+    choices: Vec<str> = []
+    platelet: str = ""
+    step: str = ""
+    input: str = ""
+    made: i64 = 0
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct RingReply {
+    how: str
+    text: str = ""
+}
+
+@derive(std.Eq, std.Show)
+pub struct Ring {
+    call: RingCall
+    name: str
+    place: Option<ChatPlace> = .None
+}
+
+pub fn ring_is_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 40 { return false }
+    for b in std.bytes.of_str(id) { if !((b >= '0' && b <= '9') || b == '-') { return false } }
+    true
+}
+
+pub fn ring_clean(text: str, most: u64) -> str {
+    let out = ""
+    for c in std.text.chars(text) { if c == '\n' || c == '\t' || (c >= ' ' && c != '\u{7f}') { std.text.push_char(mut out, c) } }
+    std.text.trim(platelet_cut(out, most))
+}
+
+pub fn ring_fault(question: str, detail: str, choices: [str]) -> str {
+    if std.text.trim(question).is_empty() { return "question is empty" }
+    if question.len() > RING_QUESTION_MAX { return "question is longer than $RING_QUESTION_MAX bytes. Put the rest into detail" }
+    if detail.len() > RING_DETAIL_MAX { return "detail is longer than $RING_DETAIL_MAX bytes" }
+    if choices.len() > RING_CHOICES_MAX { return "there are more than $RING_CHOICES_MAX choices" }
+    for one in choices {
+        if std.text.trim(one).is_empty() { return "a choice is empty" }
+        if one.len() > RING_CHOICE_MAX { return "a choice is longer than $RING_CHOICE_MAX bytes" }
+    }
+    ""
+}
+
+pub fn ring_who(call: RingCall, places: [ChatPlace]) -> (str, Option<ChatPlace>) {
+    for place in places { if place.pid > 0 && call.pids.contains(place.pid) { return (chat_label(places, place), .Some(place.clone())) } }
+    let low = std.text.lower(call.client)
+    let tool = if low.contains("claude") { "Claude Code" } else if low.contains("codex") { "Codex" } else if call.client.is_empty() { "An agent" } else { ring_clean(call.client, 40) }
+    (if call.folder.is_empty() { tool } else { "$tool in ${path_base(call.folder)}" }, .None)
+}
+
+pub fn ring_said(reply: RingReply) -> str {
+    match reply.how {
+        "done" | "failed" => reply.text.clone()
+        "choice" => "The person chose: ${reply.text}"
+        "words" => "The person wrote: ${reply.text}"
+        _ => "The person chose not to answer. Do not guess what they want."
+    }
+}
+
+priv fn ring_row(ring: Ring, key: str, name: str, label: str, move act: RowDo) -> Row {
+    let acts: Vec<RowAct> = [RowAct { label: label.clone(), act }]
+    if ring.place is .Some(place) { acts.push(RowAct { label: "Go to the agent", act: RowDo.Visit { id: place.id.clone() } }) }
+    let body = if ring.call.detail.is_empty() { ring.call.question.clone() } else { "${ring.call.question}\n\n${ring.call.detail}" }
+    Row { body, note: ring.name.clone(), ..row_make("ring/${ring.call.id}/$key", name, "", "chat", acts) }
+}
+
+pub fn ring_group(ring: Ring) -> RowGroup {
+    let id = ring.call.id.clone()
+    let rows: Vec<Row> = []
+    for i in 0..ring.call.choices.len() {
+        let one = ring.call.choices[i].clone()
+        rows.push(ring_row(ring, "$i", one, if ring.call.allow { "Allow" } else { "Answer" }, RowDo.Reply { ring: id.clone(), reply: RingReply { how: "choice", text: one.clone() } }))
+    }
+    if !ring.call.allow { rows.push(ring_row(ring, "write", "Write an answer", "Write", RowDo.WriteReply { ring: id.clone() })) }
+    rows.push(ring_row(ring, "no", if ring.call.allow { "Do not allow" } else { "Do not answer" }, if ring.call.allow { "Refuse" } else { "Decline" }, RowDo.Reply { ring: id, reply: RingReply { how: "no" } }))
+    RowGroup { title: "${ring.name}: ${std.text.join(std.text.split_whitespace(ring.call.question), " ")}", rows }
+}
+
+pub fn ring_writing(ring: Ring, typed: str) -> RowGroup {
+    let text = std.text.trim(typed)
+    let title = "${ring.name}: ${std.text.join(std.text.split_whitespace(ring.call.question), " ")}"
+    if text.is_empty() { return RowGroup { title, rows: [ring_row(ring, "typed", "Type your answer", "", RowDo.Nothing)] } }
+    RowGroup { title, rows: [ring_row(ring, "typed", text, "Answer", RowDo.Reply { ring: ring.call.id.clone(), reply: RingReply { how: "words", text: platelet_cut(text, RING_ANSWER_MAX) } })] }
+}

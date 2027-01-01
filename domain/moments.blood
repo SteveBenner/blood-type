@@ -1,0 +1,294 @@
+namespace blood_type
+
+const MOMENT_TEXT_MAX: u64 = 80
+const MOMENT_YEAR_MIN: i64 = 1583
+const MOMENT_YEAR_MAX: i64 = 9999
+const MOMENT_DAY: i64 = 86_400
+const MOMENT_MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const MOMENT_DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const MOMENT_ZONES: [(str, str); 34] = [
+    ("utc", "UTC"), ("gmt", "UTC"), ("et", "America/New_York"), ("est", "America/New_York"), ("edt", "America/New_York"), ("eastern", "America/New_York"),
+    ("ct", "America/Chicago"), ("cst", "America/Chicago"), ("cdt", "America/Chicago"), ("central", "America/Chicago"),
+    ("mt", "America/Denver"), ("mst", "America/Denver"), ("mdt", "America/Denver"), ("mountain", "America/Denver"),
+    ("pt", "America/Los_Angeles"), ("pst", "America/Los_Angeles"), ("pdt", "America/Los_Angeles"), ("pacific", "America/Los_Angeles"),
+    ("cet", "Europe/Berlin"), ("bst", "Europe/London"), ("jst", "Asia/Tokyo"), ("nyc", "America/New_York"), ("la", "America/Los_Angeles"), ("sf", "America/Los_Angeles"),
+    ("san francisco", "America/Los_Angeles"), ("seattle", "America/Los_Angeles"), ("boston", "America/New_York"), ("washington", "America/New_York"), ("miami", "America/New_York"),
+    ("munich", "Europe/Berlin"), ("barcelona", "Europe/Madrid"), ("beijing", "Asia/Shanghai"), ("delhi", "Asia/Kolkata"), ("mumbai", "Asia/Kolkata"),
+]
+
+pub struct MomentAnswer {
+    shown: str
+    note: str
+}
+
+pub struct MomentZone {
+    name: str
+    zone: time.TimeZone
+}
+
+fn moment_size(n: i64) -> i64 { if n < 0 { -n } else { n } }
+
+fn moment_weekday(day: i64) -> i64 { (day % 7 + 10) % 7 }
+
+fn moment_number(text: str) -> Option<i64> {
+    if text.is_empty() || text.len() > 6 { return .None }
+    let read: Option<u64> = try std.num.parse_u64(text)
+    if read is .Some(n) { .Some(n.to_i64()) } else { .None }
+}
+
+fn moment_named(all: [str], word: str) -> Option<i64> {
+    if word.len() < 3 { return .None }
+    for i in 0..all.len() {
+        let full = std.text.lower(all[i])
+        if full.starts_with(word) && (word.len() == 3 || word.len() == full.len() || (word == "sept" || word == "tues" || word == "thur" || word == "thurs")) { return .Some(i.to_i64()) }
+    }
+    .None
+}
+
+fn moment_civil(year: i64, month: i64, day: i64) -> Option<i64> {
+    if year < MOMENT_YEAR_MIN || year > MOMENT_YEAR_MAX || month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let made: Result<std.time.Date, std.Malformed> = try std.time.date(year.to_i32(), std.time.Month(month.to_u8()), std.time.Day(day.to_u8()))
+    if made is .Ok(date) { .Some(std.time.days_from_civil(date)) } else { .None }
+}
+
+fn moment_day_number(word: str) -> Option<i64> {
+    for tail in ["st", "nd", "rd", "th"] { if word.len() > 2 && word.ends_with(tail) { return moment_number(word[0..word.len() - 2]) } }
+    moment_number(word)
+}
+
+pub fn moment_date(text: str, today: i64) -> Option<i64> {
+    let plain = std.text.lower(std.text.trim(text))
+    match plain {
+        "today" | "now" => return .Some(today)
+        "tomorrow" => return .Some(today + 1)
+        "yesterday" => return .Some(today - 1)
+        "christmas" => return moment_date("december 25", today)
+        "new year" | "new years" => return moment_date("january 1", today)
+        _ => {}
+    }
+    let iso = std.text.split(plain, "-")
+    if iso.len() == 3 && iso[0].len() == 4 { return moment_civil(moment_number(iso[0]) ?? 0, moment_number(iso[1]) ?? 0, moment_number(iso[2]) ?? 0) }
+    let slash = std.text.split(plain, "/")
+    if slash.len() == 3 && slash[2].len() == 4 { return moment_civil(moment_number(slash[2]) ?? 0, moment_number(slash[0]) ?? 0, moment_number(slash[1]) ?? 0) }
+    let words = std.text.split_whitespace(std.text.replace(plain, ",", " "))
+    if words.len() == 1 || (words.len() == 2 && words[0] == "next") {
+        let .Some(day) = moment_named(MOMENT_DAYS, words[words.len() - 1]) else { return .None }
+        let step = (day - moment_weekday(today) + 7) % 7
+        return .Some(today + if step == 0 { 7 } else { step })
+    }
+    if words.len() < 2 || words.len() > 3 { return .None }
+    let month = moment_named(MOMENT_MONTHS, words[0])
+    let day = moment_day_number(words[1])
+    if month is .None {
+        month = moment_named(MOMENT_MONTHS, words[1])
+        day = moment_day_number(words[0])
+    }
+    let .Some(m) = month else { return .None }
+    let .Some(d) = day else { return .None }
+    if words.len() == 3 { return if words[2].len() == 4 { moment_civil(moment_number(words[2]) ?? 0, m + 1, d) } else { .None } }
+    let year = std.time.civil_from_days(today).year.to_i64()
+    for ahead in 0..9i64 {
+        if moment_civil(year + ahead, m + 1, d) is .Some(found) { if found >= today { return .Some(found) } }
+    }
+    .None
+}
+
+fn moment_shift(day: i64, count: i64, unit: str) -> Option<i64> {
+    if moment_size(count) > 100_000 { return .None }
+    match unit {
+        "day" | "days" => .Some(day + count)
+        "week" | "weeks" => .Some(day + count * 7)
+        "month" | "months" | "year" | "years" => {
+            let from = std.time.civil_from_days(day)
+            let months = from.year.to_i64() * 12 + from.month.to_i64() - 1 + if unit.starts_with("year") { count * 12 } else { count }
+            if months < MOMENT_YEAR_MIN * 12 || months >= (MOMENT_YEAR_MAX + 1) * 12 { return .None }
+            let last = std.time.days_in_month((months / 12).to_i32(), std.time.Month((months % 12 + 1).to_u8())).to_i64()
+            moment_civil(months / 12, months % 12 + 1, std.num.min(from.day.to_i64(), last))
+        }
+        _ => .None
+    }
+}
+
+pub fn moment_day_text(day: i64) -> str {
+    let date = std.time.civil_from_days(day)
+    "${MOMENT_DAYS[moment_weekday(day).to_u64()]}, ${MOMENT_MONTHS[date.month.to_u64() - 1]} ${date.day.to_u64()}, ${date.year}"
+}
+
+fn moment_days_text(count: i64) -> str { if count == 1 { "1 day" } else { "$count days" } }
+
+fn moment_weeks_note(count: i64) -> str {
+    if count < 7 { return "" }
+    let weeks = count / 7
+    let rest = count % 7
+    let head = if weeks == 1 { "1 week" } else { "$weeks weeks" }
+    if rest == 0 { head } else { "$head and ${moment_days_text(rest)}" }
+}
+
+fn moment_between(from: i64, to: i64, note: str) -> MomentAnswer {
+    let count = to - from
+    let weeks = moment_weeks_note(moment_size(count))
+    MomentAnswer { shown: moment_days_text(count), note: if weeks.is_empty() { note.clone() } else { "$weeks. $note" } }
+}
+
+fn moment_days(plain: str, today: i64) -> Option<MomentAnswer> {
+    for (head, sign) in [("days until ", 1i64), ("days till ", 1), ("days to ", 1), ("days since ", -1)] {
+        if !plain.starts_with(head) { continue }
+        let rest = plain[head.len()..plain.len()].clone()
+        let .Some(day) = moment_date(rest, today) else { return .None }
+        let goal = if sign < 0 && day > today && !rest.contains("20") { moment_shift(day, -1, "years") ?? day } else { day }
+        return .Some(moment_between(0, (goal - today) * sign, moment_day_text(goal)))
+    }
+    if plain.starts_with("days between ") {
+        let spans = plain[13..plain.len()].clone()
+        let parts = std.text.split(spans, " and ")
+        if parts.len() != 2 { return .None }
+        let .Some(a) = moment_date(parts[0], today) else { return .None }
+        let .Some(b) = moment_date(parts[1], today) else { return .None }
+        return .Some(moment_between(0, moment_size(b - a), "${moment_day_text(a)} to ${moment_day_text(b)}"))
+    }
+    let words = std.text.split_whitespace(plain)
+    let n = words.len()
+    if n == 3 && words[2] == "ago" {
+        let .Some(count) = moment_number(words[0]) else { return .None }
+        let .Some(day) = moment_shift(today, -count, words[1]) else { return .None }
+        return .Some(MomentAnswer { shown: moment_day_text(day), note: "" })
+    }
+    if n >= 4 && words[2] == "from" {
+        let .Some(count) = moment_number(words[0]) else { return .None }
+        let .Some(start) = moment_date(std.text.join(words[3..n].to_vec(), " "), today) else { return .None }
+        let .Some(day) = moment_shift(start, count, words[1]) else { return .None }
+        return .Some(MomentAnswer { shown: moment_day_text(day), note: "" })
+    }
+    if n >= 4 && (words[n - 3] == "+" || words[n - 3] == "-") {
+        let .Some(count) = moment_number(words[n - 2]) else { return .None }
+        let .Some(start) = moment_date(std.text.join(words[0..n - 3].to_vec(), " "), today) else { return .None }
+        let .Some(day) = moment_shift(start, if words[n - 3] == "-" { -count } else { count }, words[n - 1]) else { return .None }
+        return .Some(MomentAnswer { shown: moment_day_text(day), note: "" })
+    }
+    .None
+}
+
+pub fn moment_clock(text: str) -> Option<i64> {
+    let plain = std.text.replace(std.text.lower(std.text.trim(text)), " ", "")
+    if plain == "noon" { return .Some(43_200) }
+    if plain == "midnight" { return .Some(0) }
+    let half = if plain.ends_with("pm") { "pm" } else if plain.ends_with("am") { "am" } else { "" }
+    let bare = plain[0..plain.len() - half.len()].clone()
+    let parts = std.text.split(bare, ":")
+    if parts.len() > 2 || (parts.len() == 1 && half.is_empty()) || (parts.len() == 2 && parts[1].len() != 2) || parts[0].len() > 2 { return .None }
+    let .Some(hour) = moment_number(parts[0]) else { return .None }
+    let minute = if parts.len() == 2 { moment_number(parts[1]) ?? 99 } else { 0 }
+    if minute > 59 { return .None }
+    if half.is_empty() { return if hour < 24 { .Some(hour * 3_600 + minute * 60) } else { .None } }
+    if hour < 1 || hour > 12 { return .None }
+    .Some((hour % 12 + if half == "pm" { 12 } else { 0 }) * 3_600 + minute * 60)
+}
+
+fn moment_clock_text(seconds: i64) -> str {
+    let hour = seconds / 3_600
+    let minute = seconds % 3_600 / 60
+    let shown = if hour % 12 == 0 { 12 } else { hour % 12 }
+    "$shown:${if minute < 10 { "0" } else { "" }}$minute ${if hour < 12 { "AM" } else { "PM" }}"
+}
+
+fn moment_place(name: str) -> str { std.text.replace(std.text.split(name, "/")[std.text.split(name, "/").len() - 1], "_", " ") }
+
+pub fn moment_zone_name(names: [str], text: str) -> Option<str> {
+    let plain = std.text.lower(std.text.join(std.text.split_whitespace(text), " "))
+    if plain.len() < 2 { return .None }
+    for (word, name) in MOMENT_ZONES { if word == plain { return .Some(name.clone()) } }
+    for name in names { if std.text.lower(moment_place(name)) == plain { return .Some(name.clone()) } }
+    .None
+}
+
+fn moment_stands(seconds: i64, offset: i64) -> (i64, i64) {
+    let local = seconds + offset
+    let day = local.div_floor(MOMENT_DAY)
+    (day, local - day * MOMENT_DAY)
+}
+
+fn moment_day_note(there: i64, here: i64) -> str { if there == here { "the same day" } else if there > here { "the next day" } else { "the day before" } }
+
+fn moment_offset_of(zone: time.TimeZone, local: i64) -> Option<i64> {
+    match zone.resolve_local(local) {
+        .Unique(info) => .Some(info.offset_secs.to_i64())
+        .Ambiguous { earlier, later: _ } => .Some(earlier.offset_secs.to_i64())
+        _ => .None
+    }
+}
+
+fn moment_time(plain: str, now: i64, here: time.TimeZone, zone: (str) -> Option<MomentZone>) -> Option<MomentAnswer> {
+    for head in ["time in ", "time "] {
+        if !plain.starts_with(head) { continue }
+        let city = plain[head.len()..plain.len()].clone()
+        let .Some(there) = zone(city) else { return .None }
+        let (day, seconds) = moment_stands(now, there.zone.offset_at(now).offset_secs.to_i64())
+        let (today, _) = moment_stands(now, here.offset_at(now).offset_secs.to_i64())
+        return .Some(MomentAnswer { shown: moment_clock_text(seconds), note: "${moment_place(there.name)}, ${moment_day_note(day, today)}" })
+    }
+    let words = std.text.split_whitespace(plain)
+    for taken in [2u64, 1] {
+        if words.len() <= taken { continue }
+        let .Some(clock) = moment_clock(std.text.join(words[0..taken].to_vec(), " ")) else { continue }
+        let rest = words[taken..words.len()].to_vec()
+        if rest[0] == "in" && rest.len() > 1 { rest = rest[1..rest.len()].to_vec() }
+        let sides = std.text.split(std.text.join(rest, " "), " in ")
+        if sides.len() == 1 { sides = std.text.split(std.text.join(rest, " "), " to ") }
+        if sides.len() > 2 { return .None }
+        let .Some(from) = zone(sides[0]) else { return .None }
+        let (day, _) = moment_stands(now, from.zone.offset_at(now).offset_secs.to_i64())
+        let local = day * MOMENT_DAY + clock
+        let .Some(offset) = moment_offset_of(from.zone, local) else { return .Some(MomentAnswer { shown: "This time is skipped there today", note: "The clocks go forward" }) }
+        let moment = local - offset
+        let goal: Option<MomentZone> = if sides.len() == 2 { zone(sides[1]) } else { .None }
+        if sides.len() == 2 && goal is .None { return .None }
+        let ahead = if goal is .Some(other) { other.zone.offset_at(moment).offset_secs.to_i64() } else { here.offset_at(moment).offset_secs.to_i64() }
+        let (shown_day, shown) = moment_stands(moment, ahead)
+        let where_to = if goal is .Some(other) { "In ${moment_place(other.name)}" } else { "Here" }
+        return .Some(MomentAnswer { shown: moment_clock_text(shown), note: "$where_to, ${moment_day_note(shown_day, day)}. ${moment_clock_text(clock)} in ${moment_place(from.name)}" })
+    }
+    .None
+}
+
+pub fn moment_answer(typed: str, now: i64, here: time.TimeZone, zone: (str) -> Option<MomentZone>) -> Option<MomentAnswer> {
+    if typed.len() > MOMENT_TEXT_MAX || !std.text.is_ascii(typed) { return .None }
+    let plain = std.text.lower(std.text.join(std.text.split_whitespace(typed), " "))
+    if !plain.contains(" ") { return .None }
+    let (today, _) = moment_stands(now, here.offset_at(now).offset_secs.to_i64())
+    if moment_days(plain, today) is .Some(found) { return .Some(found) }
+    moment_time(plain, now, here, zone)
+}
+
+pub fn moment_duration(text: str) -> Option<(i64, str)> {
+    let plain = std.text.trim(text)
+    let total: i64 = 0
+    let at: u64 = 0
+    let any = false
+    loop {
+        while at < plain.len() && plain.byte(at) == ' ' { at += 1 }
+        let from = at
+        while at < plain.len() && plain.byte(at) >= '0' && plain.byte(at) <= '9' { at += 1 }
+        if at == from { break }
+        let .Some(count) = moment_number(plain[from..at]) else { return .None }
+        let back = at
+        while at < plain.len() && plain.byte(at) == ' ' { at += 1 }
+        let begin = at
+        while at < plain.len() && plain.byte(at) != ' ' && !(plain.byte(at) >= '0' && plain.byte(at) <= '9') { at += 1 }
+        let each: i64 = match std.text.lower(plain[begin..at]) {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1
+            "m" | "min" | "mins" | "minute" | "minutes" => 60
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3_600
+            _ => 0
+        }
+        if each == 0 {
+            if any { at = from } else { at = back }
+            if !any { total = count * 60 }
+            any = true
+            break
+        }
+        total += count * each
+        any = true
+    }
+    if !any || total < 1 || total > 604_800 { return .None }
+    .Some((total, std.text.trim(plain[at..plain.len()])))
+}

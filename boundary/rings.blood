@@ -1,0 +1,99 @@
+namespace blood_type
+
+const RINGS_BYTES: u64 = 65_536
+const RINGS_MOST: u64 = 20
+
+fn rings_folder(at: Places) -> str { "${at.runtime}/rings" }
+
+fn ring_call_path(at: Places, id: str) -> str { "${rings_folder(at)}/$id.json" }
+
+fn ring_reply_path(at: Places, id: str) -> str { "${rings_folder(at)}/$id.answer" }
+
+pub fn agent_places(at: Places) -> Places needs { std.sys.Env, std.sys.Fs } {
+    let set = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if !std.os.linux() || set.starts_with("/") { return at.clone() }
+    let read: Option<str> = try std.sys.Fs.read_text("/proc/self/status")
+    for line in std.text.split(read ?? "", "\n") {
+        if !line.starts_with("Uid:") { continue }
+        let parts = std.text.split_whitespace(line)
+        if parts.len() < 2 { continue }
+        let run = "/run/user/${parts[1]}"
+        if std.sys.Fs.exists(run) ?? false { return Places { runtime: "$run/blood-type", ..at.clone() } }
+    }
+    at.clone()
+}
+
+fn ring_alive(pid: i64) -> bool needs { std.sys.Process } {
+    if pid < 2 { return false }
+    let asked: Option<()> = try std.sys.Process.kill(pid.to_u64(), 0)
+    asked is .Some(_)
+}
+
+pub fn ring_drop(at: Places, id: str) needs { std.sys.Fs } {
+    if !ring_is_id(id) { return }
+    let _: Option<()> = try std.sys.Fs.remove(ring_call_path(at, id))
+    let _: Option<()> = try std.sys.Fs.remove(ring_reply_path(at, id))
+}
+
+fn ring_checked(call: RingCall) -> RingCall {
+    RingCall {
+        question: ring_clean(call.question, RING_QUESTION_MAX)
+        detail: ring_clean(call.detail, RING_DETAIL_MAX)
+        client: ring_clean(call.client, 40)
+        folder: ring_clean(call.folder, 1_000)
+        choices: [ring_clean(one, RING_CHOICE_MAX) for one in call.choices]
+        ..call.clone()
+    }
+}
+
+pub fn rings_list(at: Places) -> Vec<RingCall> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<RingCall> = []
+    let found = std.sys.Fs.list(rings_folder(at)) catch { std.sys.IoError { .. } => [] }
+    for one in found {
+        if out.len() >= RINGS_MOST { break }
+        if !one.name.ends_with(".json") { continue }
+        let id = one.name[0..one.name.len() - 5].clone()
+        if !ring_is_id(id) || (std.sys.Fs.exists(ring_reply_path(at, id)) ?? false) { continue }
+        let read = try std.sys.Fs.read_regular_bounded(ring_call_path(at, id), RINGS_BYTES)
+        let .Ok(bytes) = move read else { continue }
+        let held: Option<RingCall> = try std.json.decode_bytes(bytes.view_of())
+        let .Some(call) = move held else { continue }
+        if call.id != id || !ring_alive(call.pid) {
+            ring_drop(at, id)
+            continue
+        }
+        let good = ring_checked(call)
+        if ring_fault(good.question, good.detail, good.choices).is_empty() { out.push(good) }
+    }
+    out.sort_by { a, b => a.made.cmp(b.made).then(a.id.cmp(b.id)) }
+    out
+}
+
+pub fn ring_put(at: Places, call: RingCall) needs { std.sys.Fs } fails { Trouble } {
+    let text = std.json.encode(call)
+    files_replace(rings_folder(at), ring_call_path(at, call.id), std.bytes.of_str(text).view_of(), "the question")?
+}
+
+pub fn ring_waits(at: Places, id: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(ring_call_path(at, id)) ?? false }
+
+pub fn ring_put_reply(at: Places, id: str, reply: RingReply) needs { std.sys.Fs } fails { Trouble } {
+    if !ring_is_id(id) || !ring_waits(at, id) { fail .Missing { what: "the agent that asked. It no longer waits" } }
+    let text = std.json.encode(reply)
+    files_replace(rings_folder(at), ring_reply_path(at, id), std.bytes.of_str(text).view_of(), "the answer")?
+}
+
+pub fn ring_take_reply(at: Places, id: str) -> Option<RingReply> needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read_regular_bounded(ring_reply_path(at, id), RINGS_BYTES)
+    let .Ok(bytes) = move read else { return .None }
+    let held: Option<RingReply> = try std.json.decode_bytes(bytes.view_of())
+    held
+}
+
+pub fn input_ready(wait_ns: Option<u64>) -> bool needs { std.sys.Poll } {
+    let poller = std.sys.Poll.open() catch { std.sys.IoError { .. } => return true }
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { std.sys.IoError { .. } => return true }
+    let events: Vec<std.sys.PollEvent> = []
+    let count = std.sys.Poll.wait(mut poller, mut events, wait_ns) catch { std.sys.IoError { .. } => return false }
+    count > 0
+}

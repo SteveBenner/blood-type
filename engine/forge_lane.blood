@@ -1,0 +1,64 @@
+namespace blood_type
+
+fn forge_tells(h: PlateletHost, at: Places, title: str, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let told = try desk_tell(h.mac, title, text)
+    if told is .Err(why) { note(at, "forge_silent", [("why", trouble_name(why))]) }
+}
+
+fn forge_make(mail: Mail, h: PlateletHost, mut now: Forge) needs { Chats, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } fails { Trouble } {
+    let maker = Chats.maker()
+    if maker.argv.is_empty() { fail .Missing { what: "Claude Code or Codex" } }
+    now.maker = maker.name.clone()
+    let all = platelets_list(h)
+    let others = platelets_built()
+    for one in all { if !one.platelet.id.is_empty() { others.push(one.platelet.clone()) } }
+    let (old, wish) = forge_target(now.text, [one.platelet.clone() for one in all])
+    if wish.is_empty() { fail .Refused { why: "say what you want first" } }
+    let was: Option<PlateletFound> = .None
+    if old is .Some(mine) { for one in all { if one.platelet.id == mine.id { was = .Some(one.clone()) } } }
+    forge_ready(h, was)?
+    let faults: Vec<str> = []
+    for round in 0..FORGE_ROUNDS {
+        now.stage = if round == 0 { .Writing } else { .Fixing }
+        now.faults = faults.len()
+        mail.answer(.ForgeSeen { forge: now.clone() })
+        if !forge_run(maker, forge_work(h), forge_prompt(wish, old, others, h.mac, faults), { => mail.forge_stops() })? {
+            now.stage = .Stopped
+            return
+        }
+        now.stage = .Checking
+        mail.answer(.ForgeSeen { forge: now.clone() })
+        let (found, left) = forge_check(h, others, old)
+        faults = left
+        if !faults.is_empty() { continue }
+        forge_settle(h, found.platelet.id, old is .Some(_))?
+        now.stage = .Ready
+        now.id = found.platelet.id.clone()
+        now.name = found.platelet.name.clone()
+        now.about = found.platelet.about.clone()
+        return
+    }
+    fail .Broken { why: "after $FORGE_ROUNDS tries it still has faults: ${faults[0]}" }
+}
+
+pub fn forge_lane(mail: Mail, at: Places, h: PlateletHost) needs { Chats, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.forge.recv()
+        let .Ok(ask) = move came else { return }
+        let .Forge { text } = ask else { continue }
+        let now = Forge { text: text.clone() }
+        let made: Result<(), Trouble> = try forge_make(mail, h, mut now)
+        if made is .Err(why) {
+            note(at, "forge_failed", [("why", trouble_name(why))])
+            now.stage = .Failed
+            now.why = trouble_sentence(why)
+        }
+        let cleared: Result<(), Trouble> = try forge_clear(forge_work(h))
+        if cleared is .Err(why) { note(at, "forge_left", [("why", trouble_name(why))]) }
+        mail.answer(.ForgeSeen { forge: now.clone() })
+        if now.stage is .Ready {
+            if mail.ask(.ScanPlatelets) is .Some(_) { note(at, "forge_unseen", []) }
+            forge_tells(h, at, "${now.name} is ready", "See what it may touch, then allow it: open BloodType and type make:")
+        } else if now.stage is .Failed { forge_tells(h, at, "The platelet could not be made", now.why) }
+    }
+}

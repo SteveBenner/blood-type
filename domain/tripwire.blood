@@ -1,0 +1,204 @@
+namespace blood_type
+
+pub const TRIPWIRES_MAX: u64 = 20
+priv const TRIPWIRE_TEXT_MAX: u64 = 4_000
+priv const TRIPWIRE_CHOICES: u64 = 6
+
+@derive(std.Json, std.Eq, Copy, std.Show)
+pub enum TripwireWhen { Idle, Busy, Needs, Closed }
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Tripwire {
+    id: u64 = 0
+    watch: str
+    watch_name: str
+    watch_pid: i64 = 0
+    when: TripwireWhen
+    tell: str = ""
+    tell_name: str = ""
+    text: str = ""
+    seen: u64 = 0
+    missed: u64 = 0
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum TripwireStep { Waits, Fires, Lost }
+
+pub fn tripwire_state(when: TripwireWhen) -> str {
+    match when {
+        .Idle => "is idle"
+        .Busy => "starts to work"
+        .Needs => "needs you"
+        .Closed => "closes"
+    }
+}
+
+pub fn tripwire_title(one: Tripwire) -> str {
+    let head = "When ${one.watch_name} ${tripwire_state(one.when)}"
+    if one.tell.is_empty() { return if one.text.is_empty() { "$head, tell me" } else { "$head, tell me: ${one.text}" } }
+    "$head, tell ${one.tell_name}: ${one.text}"
+}
+
+priv fn tripwire_holds(when: TripwireWhen, state: ChatState) -> bool {
+    match when {
+        .Idle => state is .Idle
+        .Busy => state is .Busy
+        .Needs => state is .Answer || state is .Permission || state is .Waiting
+        .Closed => false
+    }
+}
+
+pub fn tripwire_place(places: [ChatPlace], chat: str, pid: i64) -> Option<ChatPlace> {
+    for one in places { if one.chat == chat && chat_is_open(one) { return .Some(one.clone()) } }
+    if pid > 0 { for one in places { if one.pid == pid && chat_is_open(one) { return .Some(one.clone()) } } }
+    .None
+}
+
+pub fn tripwire_look(mut one: Tripwire, places: [ChatPlace]) -> TripwireStep {
+    let .Some(place) = tripwire_place(places, one.watch, one.watch_pid) else {
+        one.missed += 1
+        one.seen = 0
+        if one.missed < 2 { return .Waits }
+        return if one.when is .Closed { .Fires } else { .Lost }
+    }
+    one.missed = 0
+    if !tripwire_holds(one.when, place.state) {
+        one.seen = 0
+        return .Waits
+    }
+    one.seen += 1
+    if one.seen < 2 { .Waits } else { .Fires }
+}
+
+pub fn tripwire_order(one: Tripwire) -> str { std.json.encode(one) }
+
+priv fn tripwire_when(text: str) -> Option<(str, TripwireWhen)> {
+    let plain = std.text.trim(text)
+    let low = std.text.lower(plain)
+    for (ending, when) in [
+        (" is idle", TripwireWhen.Idle), (" is done", TripwireWhen.Idle), (" is finished", TripwireWhen.Idle), (" is free", TripwireWhen.Idle), (" is ready", TripwireWhen.Idle), (" finishes", TripwireWhen.Idle),
+        (" is busy", TripwireWhen.Busy), (" is working", TripwireWhen.Busy), (" starts", TripwireWhen.Busy), (" starts to work", TripwireWhen.Busy),
+        (" needs me", TripwireWhen.Needs), (" needs you", TripwireWhen.Needs), (" is waiting", TripwireWhen.Needs), (" is stuck", TripwireWhen.Needs), (" asks", TripwireWhen.Needs), (" waits", TripwireWhen.Needs),
+        (" is closed", TripwireWhen.Closed), (" closes", TripwireWhen.Closed), (" ends", TripwireWhen.Closed), (" is gone", TripwireWhen.Closed),
+    ] {
+        if low.ends_with(ending) && low.len() > ending.len() { return .Some((std.text.trim(plain[0..plain.len() - ending.len()]), when)) }
+    }
+    .None
+}
+
+pub fn tripwire_matches(places: [ChatPlace], name: str) -> Vec<ChatPlace> {
+    let want = std.text.lower(std.text.trim(name))
+    let same: Vec<ChatPlace> = []
+    let like: Vec<ChatPlace> = []
+    if want.is_empty() { return like }
+    for one in places {
+        if !chat_is_open(one) || !(one.road is .Relay) { continue }
+        let has = std.text.lower(one.name)
+        if has == want || std.text.lower(one.chat).starts_with(want) && want.len() >= 8 { same.push(one.clone()) } else if has.contains(want) { like.push(one.clone()) }
+    }
+    if same.is_empty() { like } else { same }
+}
+
+priv struct TripwireTell {
+    who: Vec<ChatPlace>
+    me: bool
+    text: str
+}
+
+priv fn tripwire_tell(places: [ChatPlace], text: str) -> Option<TripwireTell> {
+    let plain = std.text.trim(text)
+    let low = std.text.lower(plain)
+    for verb in ["tell ", "ask ", "message ", "send "] { if low.starts_with(verb) { plain = std.text.trim(plain[verb.len()..plain.len()]) } }
+    low = std.text.lower(plain)
+    if low == "me" || low.starts_with("me ") || low.starts_with("me:") {
+        let rest = std.text.trim(plain[2..plain.len()])
+        if rest.starts_with(":") { rest = std.text.trim(rest[1..rest.len()]) }
+        if std.text.lower(rest).starts_with("to ") { rest = std.text.trim(rest[3..rest.len()]) }
+        return .Some(TripwireTell { who: [], me: true, text: rest })
+    }
+    let from: u64 = 0
+    while from < plain.len() {
+        let space = low[from..low.len()].find(" to ") ?? low.len()
+        let colon = low[from..low.len()].find(":") ?? low.len()
+        let step = std.num.min(space, colon)
+        if from + step >= low.len() { break }
+        let cut = from + step
+        let who = tripwire_matches(places, plain[0..cut].clone())
+        let after = if colon < space { cut + 1 } else { cut + 4 }
+        if !who.is_empty() { return .Some(TripwireTell { who, me: false, text: std.text.trim(plain[after..plain.len()]) }) }
+        from = cut + 1
+    }
+    .None
+}
+
+priv fn tripwire_split(typed: str) -> Option<(str, str)> {
+    let low = std.text.lower(typed)
+    let from: u64 = 0
+    for mark in [", tell ", ", ask ", ", message ", " tell ", " ask ", ", send ", " then ", ","] {
+        let at = low.find(mark) ?? low.len()
+        if at < low.len() {
+            let head = typed[0..at].clone()
+            if tripwire_when(head) is .None { continue }
+            from = at + if mark.starts_with(",") { 1u64 } else { 0u64 }
+            let rest = std.text.trim(typed[from..typed.len()])
+            if std.text.lower(rest).starts_with("then ") { rest = std.text.trim(rest[5..rest.len()]) }
+            return .Some((head, rest))
+        }
+    }
+    .None
+}
+
+pub fn tripwire_row(one: Tripwire, wall_state: str) -> Row {
+    row_make("tripwires/${one.id}", tripwire_title(one), if wall_state.is_empty() { "Tripwire" } else { "${one.watch_name}: $wall_state" }, "tripwire", [RowAct { label: "Turn off", act: RowDo.Run { platelet: "tripwires", step: "drop", input: "", row: "${one.id}", ends: false } }])
+}
+
+pub fn tripwire_set_act(label: str, one: Tripwire) -> RowAct {
+    RowAct { label: label.clone(), act: RowDo.Run { platelet: "tripwires", step: "set", input: tripwire_order(one), row: "", ends: false } }
+}
+
+priv fn tripwire_hint(title: str, detail: str) -> Vec<Row> { [row_plain("tripwires/how", title, detail, "tripwire")] }
+
+pub fn tripwire_rows(typed: str, places: [ChatPlace], held: [Tripwire], wall_s: i64) -> Vec<Row> {
+    let plain = std.text.trim(typed)
+    if plain.is_empty() {
+        let out: Vec<Row> = []
+        for one in held { out.push(tripwire_row(one, if tripwire_place(places, one.watch, one.watch_pid) is .Some(place) { chat_state(place, wall_s) } else { "" })) }
+        out.push(row_plain("tripwires/how", "Set a tripwire", "Type: when NAME is idle, tell NAME to do something. Or: tell me", "tripwire"))
+        return out
+    }
+    let head = plain.clone()
+    let rest = ""
+    if tripwire_split(plain) is .Some(parts) {
+        head = parts.0.clone()
+        rest = parts.1.clone()
+    }
+    let .Some((name, when)) = tripwire_when(head) else {
+        let near = tripwire_matches(places, head)
+        let names = std.text.join([one.name.clone() for one in near], ", ")
+        if names.is_empty() { return [] }
+        return tripwire_hint("When which agent does what?", "$names … is idle, is busy, needs me, or closes")
+    }
+    let watched = tripwire_matches(places, name)
+    if watched.is_empty() { return tripwire_hint("No open agent matches “$name”", "Type @ to see the open agents") }
+    let told = tripwire_tell(places, if rest.is_empty() { "me" } else { rest })
+    let .Some(tell) = told else { return tripwire_hint("Tell whom?", "Type: tell NAME to do something, with the name of an open agent. Or: tell me") }
+    if !tell.me && tell.text.is_empty() { return tripwire_hint("Tell ${tell.who[0].name} what?", "Type the message after the name") }
+    if tell.text.len() > TRIPWIRE_TEXT_MAX { return tripwire_hint("This message is too long", "A tripwire sends up to $TRIPWIRE_TEXT_MAX characters") }
+    if held.len >= TRIPWIRES_MAX { return tripwire_hint("There are $TRIPWIRES_MAX tripwires already", "Turn one off first. Type when to see them") }
+    let out: Vec<Row> = []
+    for place in watched {
+        let now = "${chat_label(places, place)}: ${chat_state(place, wall_s)}"
+        let soon = if tripwire_holds(when, place.state) { ". This is so already, so it happens at once" } else { "" }
+        let base = Tripwire { watch: place.chat.clone(), watch_name: chat_label(places, place), watch_pid: place.pid, when, text: tell.text.clone() }
+        if tell.me {
+            if out.len() < TRIPWIRE_CHOICES { out.push(row_make("tripwires/set ${out.len()}", tripwire_title(base), "$now$soon", "tripwire", [tripwire_set_act("Set", base)])) }
+            continue
+        }
+        for other in tell.who {
+            if out.len() >= TRIPWIRE_CHOICES || other.id == place.id && tell.who.len() > 1 { continue }
+            let one = Tripwire { tell: other.chat.clone(), tell_name: chat_label(places, other), ..base.clone() }
+            out.push(row_make("tripwires/set ${out.len()}", tripwire_title(one), "$now$soon", "tripwire", [tripwire_set_act("Set", one)]))
+        }
+    }
+    out
+}

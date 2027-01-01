@@ -1,6 +1,6 @@
 namespace blood_type
 
-pub const VERSION: str = "0.2.3"
+pub const VERSION: str = "0.2.11"
 pub const PAGE_ROWS: u64 = 60
 pub const CHOICE_TERMINAL: str = "blood-type:terminal"
 pub const NAMES_CAP: u64 = 250_000
@@ -26,16 +26,16 @@ pub enum Trouble {
 pub enum Platform { Linux, MacOs, Windows }
 
 @derive(std.Eq, Copy, std.Show, std.Hash)
-pub enum Kind { App, Folder, File, Emoji, Action, Clip }
+pub enum Kind { App, Folder, File, Emoji, Action, Clip, Chat, Math, Row }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum Verb { Open, Switch, Insert, Copy, Run }
+pub enum Verb { Open, Switch, Insert, Copy, Run, Send, Fill, Paste, Pick }
 
 @derive(std.Eq, Copy, std.Show)
 pub enum Alternate { Reveal, CopyPath, CopyName, Trash }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum Mode { All, Emoji, Path, Clip }
+pub enum Mode { All, Emoji, Path, Clip, Send, Prompts, Agents, Ring, Make }
 
 @derive(std.Eq, std.Show)
 pub struct Entry {
@@ -169,6 +169,12 @@ pub struct Place {
 }
 
 @derive(std.Json, std.Eq, std.Show)
+pub struct OwnChat {
+    name: str
+    command: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
 pub struct Settings {
     schema: u32 = 1
     look: Look = Look {}
@@ -187,6 +193,11 @@ pub struct Settings {
     check_updates: bool = true
     skipped_release: str = ""
     later_until: i64 = 0
+    send_at_once: bool = true
+    own_chats: Vec<OwnChat> = []
+    recent_chats: Vec<str> = []
+    platelets_off: Vec<str> = []
+    quick_links: Vec<QuickLink> = []
 }
 
 @derive(std.Json, std.Eq, std.Show)
@@ -321,6 +332,7 @@ pub shareable service Desk {
     fn emoji(text: str, pixels: u32) -> Picture fails { Trouble }
     fn open(entry: Entry, verb: Verb, startup: Option<str>) fails { Trouble }
     fn alternate(entry: Entry, act: Alternate) fails { Trouble }
+    fn to_front(holder: ChatHolder, startup: Option<str>) -> bool fails { Trouble }
     fn choices(entry: Entry) -> Vec<Entry>
     fn choose(entry: Entry, choice: Entry, startup: Option<str>) fails { Trouble }
     fn pointer_to_front() fails { Trouble }
@@ -369,6 +381,82 @@ pub shareable service ClipSource {
 }
 
 @derive(std.Eq, Copy, std.Show)
+pub enum ChatTool { Claude, Codex, Own }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum ChatRoad { Relay, Terminal, App }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum ChatState { Saved, Open, Idle, Busy, Answer, Permission, Waiting, Background, Maybe }
+
+@derive(std.Eq, std.Show)
+pub struct ChatPlace {
+    id: str
+    tool: ChatTool
+    road: ChatRoad
+    name: str
+    folder: str
+    chat: str = ""
+    at: i64 = 0
+    state: ChatState = ChatState.Saved
+    pid: i64 = 0
+    began: i64 = 0
+    typed: i64 = 0
+    since: i64 = 0
+    model: str = ""
+    branch: str = ""
+}
+
+@derive(std.Eq, Copy, std.Show)
+pub enum ChatWay { Relay, Start, Fill, Paste }
+
+@derive(std.Eq, std.Show)
+pub enum ChatWord {
+    Reached { exact: bool }
+    Answer { text: str }
+    Held { text: str }
+    Lost { why: str }
+}
+
+@derive(std.Eq, std.Show)
+pub struct ChatNews {
+    id: str
+    word: ChatWord
+}
+
+pub struct ChatList {
+    places: Vec<ChatPlace> = []
+    trouble: Option<Trouble> = .None
+}
+
+@derive(std.Eq, std.Show)
+pub struct ChatHolder {
+    opened: bool = false
+    pids: Vec<i64> = []
+    programs: Vec<str> = []
+    name: str = ""
+}
+
+pub struct ChatMaker {
+    name: str = ""
+    argv: Vec<str> = []
+    env: Vec<str> = []
+}
+
+pub shareable service Chats {
+    fn present() -> bool
+    fn maker() -> ChatMaker
+    fn claude_places() -> ChatList
+    fn claude_open() -> ChatList
+    fn codex_places() -> ChatList
+    fn begin(place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) fails { Trouble }
+    fn relay(place: ChatPlace, text: str) fails { Trouble }
+    fn holder(place: ChatPlace, startup: Option<str>) -> ChatHolder fails { Trouble }
+    fn relaying() -> bool
+    fn hear() -> Vec<ChatNews>
+}
+
+@derive(std.Eq, Copy, std.Show)
 pub struct Strip {
     x: u32 = 0
     wide: u32 = 0
@@ -379,6 +467,7 @@ pub service Bell {
     fn begin_start(name: str) -> Option<str>
     fn end_start(id: str) -> bool
     fn raise(entry: Entry) -> bool
+    fn front(holder: ChatHolder) -> bool
     fn shortcut(want: Shortcut) -> ShortcutState
     fn state() -> ShortcutState
     fn drain() -> Vec<Signal>
@@ -394,4 +483,17 @@ pub layer ClipSource.None: ClipSource {
     fn find(_text: str, _from: u64, _limit: u64) -> Vec<Entry> fails { Trouble } { [] }
     fn read(_id: str) -> Preview fails { Trouble } { fail .Unsupported { what: "clipboard history" } }
     fn put(_id: str) fails { Trouble } { fail .Unsupported { what: "clipboard history" } }
+}
+
+pub layer Chats.None: Chats {
+    fn maker() -> ChatMaker { ChatMaker {} }
+    fn present() -> bool { false }
+    fn claude_places() -> ChatList { ChatList {} }
+    fn claude_open() -> ChatList { ChatList {} }
+    fn codex_places() -> ChatList { ChatList {} }
+    fn begin(_place: ChatPlace, _text: str, _way: ChatWay, _startup: Option<str>) fails { Trouble } { fail .Unsupported { what: "sending to a chat" } }
+    fn relay(_place: ChatPlace, _text: str) fails { Trouble } { fail .Unsupported { what: "sending to a chat" } }
+    fn holder(_place: ChatPlace, _startup: Option<str>) -> ChatHolder fails { Trouble } { fail .Unsupported { what: "going to a chat" } }
+    fn relaying() -> bool { false }
+    fn hear() -> Vec<ChatNews> { [] }
 }

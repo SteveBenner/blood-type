@@ -1,7 +1,7 @@
 schema: bstack.app/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.3
+version: 0.2.11
 repository_environment: public
 launcher: blood-type
 language: "Blood 0.0.26. No C, Objective-C, or C++ source of its own; the ui package brings its native shell"
@@ -23,7 +23,7 @@ principles:
   P3: "Every store is bounded: entries, bytes, and time. No unbounded queue, cache, or walk."
   P4: "BloodType runs alone and needs no other program of its author. A clipboard history comes only through a port that BloodType owns, with an empty default."
   P5: "A system setting changes only after the user presses the button that says so, and the earlier value is saved first so it can be restored."
-  P6: "Files, searches, choices, and previews never leave the computer. No telemetry. BloodType connects only to GitHub, only to look for and fetch its own releases, through curl or wget. A switch and BLOOD_TYPE_NO_UPDATES stop that. A report leaves only when the person sends it in the browser. The manifest declares .Net only because Blood counts local Unix sockets under it: D-Bus, X11, and BloodType's own socket. The code may use std.sys.Unix, and of std.sys.Net only send, recv_upto, set_nonblocking, and close_quiet on those sockets. Never std.sys.Net.connect or listen, std.sys.Dns, TLS, or a tcp: address, not even when DISPLAY or DBUS_SESSION_BUS_ADDRESS names one."
+  P6: "Files, searches, choices, and previews never leave the computer. No telemetry. BloodType itself connects only to GitHub, only to look for and fetch its own releases, through curl or wget. A switch and BLOOD_TYPE_NO_UPDATES stop that. A report leaves only when the person sends it in the browser. A message to Claude Code or Codex leaves only when the user sends it to a place they chose; that tool then handles it under its own terms, and BloodType opens no connection for it. The same holds for a wish after make:, which goes to Claude Code or Codex with the files of the platelet that it changes. A script of the user's own platelet reaches the network only when its definition says so with a reason and the user allowed it. A quick link opens in the browser. The manifest declares .Net only because Blood counts local Unix sockets under it: D-Bus, X11, and BloodType's own socket. The code may use std.sys.Unix, and of std.sys.Net only send, recv_upto, set_nonblocking, and close_quiet on those sockets. Never std.sys.Net.connect or listen, std.sys.Dns, TLS, or a tcp: address, not even when DISPLAY or DBUS_SESSION_BUS_ADDRESS names one."
   P7: "State what happened. A failed read, a missing index, or a cut list is shown in plain words, never as an empty result."
 
 commands:
@@ -32,6 +32,11 @@ commands:
   "blood-type settings": "Open the settings window. Starts BloodType when it does not run"
   "blood-type status": "Print version, shortcut state, index state, and counts as JSON"
   "blood-type quit": "Stop the running BloodType"
+  "blood-type platelet check FOLDER": "Report every fault of a platelet with its line, or say what it asks for. Exit 1 when there is a fault"
+  "blood-type platelet list": "List the platelets and whether each is allowed"
+  "blood-type platelet try ID/COMMAND [TEXT]": "Run one command of an allowed platelet inside its limits and print the answer"
+  "blood-type platelet contract": "Print specs/platelet.yml, as built into the program by release/contract.py"
+  "blood-type mcp": "Serve tools to an agent over standard input and output: ask_user, tell_user, and the platelet commands with for_agents. Claude Code or Codex starts it. It ends when its input closes"
   "blood-type --version": "Print the version"
   "blood-type scene NAME OUT.png [--theme dark|light] [--scale N] [--opacity N]": "Render one screen with made-up data to a picture, without a window. For documentation and visual review"
   "blood-type draw-picture PATH PIXELS KIND": "Internal. BloodType starts itself this way to decode one picture, so that a broken file cannot end the launcher"
@@ -48,12 +53,69 @@ requirements:
     R-S3: "BloodType remembers which result was opened for which query, on this computer only, for the last 2,000 choices. A switch turns it off, and a button clears it."
     R-S4: "The list scrolls without end: pages of 60 rows load as the list nears its end, until the source has no more. Only visible rows are drawn. The limits are the best 5,000 names, 20,000 entries of one folder, and 1,200 content matches in a row that the user's rules hide. The list says when it stops at one."
     R-S5: "An empty field shows only the bar. The results open with the first letter and close when the field is empty again. Down on an empty field lists running and recently opened apps and files. A failed opening and a problem with the settings show at once."
-    R-S6: "':' starts emoji mode. '/' or '~' starts a path and lists that folder. A clipboard mode exists only while a clipboard source is present."
+    R-S6: "':' starts emoji mode. '/' or '~' starts a path and lists that folder. A clipboard mode exists only while a clipboard source is present. '>' starts a message, only while Claude Code or Codex is installed."
+    R-S8: "A calculation typed in a normal search is answered by the first row, without a prefix: plus, minus, times, divide, powers, parentheses, percent, mod, pi, e, and functions, where a percent after plus or minus is a part of what stands before it. 'A UNIT in UNIT' converts between units of one kind; currencies are left out, because rates need the network. Dates, year ranges, phone numbers, plain numbers, and words are no calculation, unless the text starts with '='."
+    R-S9: "BloodType calculates in its own code with 64-bit numbers and shows up to 14 digits, and 6 for a conversion. An answer that does not exist is said in words, such as Cannot divide by zero, and cannot be copied. Calculations are not remembered."
     R-S7: "A system program's window is never read. BloodType matches file names and, through the system index, words inside documents."
+  messages:
+    R-M1: "A message goes to Claude Code or Codex: an open chat, a recent chat, or a new chat in a project folder, on the command line or in the desktop app, or a place of the user's own. The places are read from the tools themselves. Open agents come first under their own heading, the last used one on top, then places of the user's own, recent chats, and new chats. Tab finds another by typing."
+    R-M2: "Every normal search ends with a row that sends the typed text. It leads to the places and sends nothing by itself."
+    R-M3: "An open Claude chat is reached through a helper: a second Claude without a window that may only pass messages, with a small model and no saved chat. BloodType compares the text that was passed on with the typed one and says when they differ. Answers show in the panel. At most four helpers run, each ends after 15 minutes of rest, and none outlives BloodType."
+    R-M4: "Send at once is a switch, on by default. Off, a message is only filled in, or copied where the tool cannot be filled in. The desktop apps always need a last Enter from the user, because they offer nothing else. A place of the user's own always runs its command."
+    R-M5: "Before Enter, the panel says what will happen. A message that was not sent is said with its reason and stays in the field or in the talk. A message has at most 32,000 characters."
+    R-M6: "The talks in the panel are held in memory only, at most eight. The agent history keeps a copy of the messages on this computer, under R-H1 to R-H5. Windows has no messages yet."
+    R-M7: "The panel says which agent gets the message: its name in the bar before Enter, and again after delivery. Every open Claude agent shows its state (idle, working, waiting for an answer or a permission, or in the background), folder, id, process, start, and last message. Two agents with one name also show a short id."
+    R-M8: "Codex does not say which chats are open. A chat whose file a Codex program holds open is called probably open, and some open ones are missed. The guess never changes where a message goes."
+    R-M9: "The list is read again every 5 seconds while messages are shown. When the chosen agent closes, the panel says so, and the next Enter sends nothing. When two open agents share a name and the chosen one has no address of its own, the message is refused, because a name could reach the wrong one."
+  platelets:
+    R-T1: "A platelet is a small function of the bar: a folder with platelet.yml and its scripts, skills, specs, and docs. specs/platelet.yml is the contract. The own functions of BloodType are platelets under the same contract, and their rows, help, and settings come from that one definition."
+    R-T2: "Work belongs in scripts. A platelet says whether it uses a model, for which steps, and why a script cannot do them."
+    R-T3: "A platelet of the user runs only after the user allowed exactly these files. One changed, added, or removed byte ends the permission. A folder with a fault, a link, or more than the limits never runs."
+    R-T4: "Its scripts run in a sandbox: bubblewrap on Linux, sandbox-exec on macOS. They see the system programs, their own folder, a data folder of their own, and what the definition names. Keys, browser profiles, mail, agent settings, and BloodType's own files stay closed even when a wider folder is named. Without the sandbox program, nothing runs. Windows runs no scripts."
+    R-T5: "Every run has an end: a time limit, 1 MiB of output, and 512 MiB of memory on Linux. One script that answers while typing and one started with Enter run at the same time, never more. The field stays quick, and a failure is said with the script's own last line."
+    R-T6: "A script answers with lines of JSON. BloodType copies text, opens an https address in the browser, or shows a path in its folder. It never opens a path, because that would start something outside the limits."
+    R-T7: "A step that ends something asks for a second Enter at least 600 ms after the last press."
+    R-T8: "Port finder names the program that listens on a port, with its folder and command, and stops only a program of the same user, after a second Enter and when the process is still the one that was shown."
+    R-T9: "Dates and times are counted in BloodType: days until, a date plus or minus a span, and the time in another zone, with the zone data of the system. A time that the clocks skip is said to be skipped."
+    R-T10: "Up to 20 timers ring by a notification with sound, also after a restart. One that ended while BloodType did not run is said to be late."
+    R-T11: "Up to 50 quick links, each a word and an https or http address. The rest of the line is encoded into {text}."
+    R-T12: "uuid and password N come from the system's random source. They are never stored, learned, or logged."
+  prompts:
+    R-PR1: "# lists the saved prompts, and typing filters them by name and text. Enter shows the places a message can go, and the next Enter sends the prompt to that one place, never to several. Tab puts a prompt of one line behind > to change it first."
+    R-PR2: "A prompt is one Markdown file that the user may edit with any program. Its file name is its name. At most 200 prompts, 32,000 bytes each, and names of at most 60 characters."
+    R-PR3: "Each send counts as one run. The number shows small at the right of the row, and the preview adds the last time. Copying does not count."
+    R-PR4: "A prompt is saved with # NAME = TEXT, with the main modifier and S on a typed message, or on the Prompts page, where it is also renamed, changed, opened, and removed. Removing moves the file to the system's trash."
+  agents:
+    R-G1: "@ lists the open agents: first those that wait for an answer or a permission, longest known wait first, then working, idle, and others."
+    R-G2: "Two agents that are in the middle of work in the same folder carry a warning, because each can overwrite what the other changes."
+    R-G3: "Enter goes to the agent: its tmux pane, then its window where the system allows that, then its app. An agent in the background opens in a terminal. When none of this works, the panel says so and names the folder."
+    R-G4: "A tripwire waits until an agent is idle, busy, closed, or in need of the user, then sends one message to another agent or tells the user. It fires once, after two readings in a row agree. At most 20, kept over a restart."
+    R-G5: "When the watched agent closes before its state came, the tripwire ends and the user is told. BloodType reads the agents for tripwires every 5 seconds, and only while there is one."
+  history:
+    R-H1: "BloodType writes down when an open Claude Code agent changes its state, opens, or closes, the messages sent from the bar with their answers, and the questions of agents with the user's answers. It looks every 15 seconds, and every 60 seconds while no agent is open. Codex reports no states, so only messages to it are kept."
+    R-H2: "The history stays on this computer, readable only by its user, for 14 days. A message is cut after 4,000 bytes. Turning off the platelet Agent history stops the writing, and history clear removes everything after a second Enter."
+    R-H3: "what happened at 2pm shows how every agent stood at that moment and what happened half an hour before and after it. A day, an hour ago, and a word such as an agent's name work too. history shows the last 24 hours."
+    R-H4: "Nothing is said about times at which BloodType did not run. What an agent already did when BloodType started is said as was, not as a change."
+    R-H5: "A new chat can start from a moment. It gets the story as text with the folders and session ids, and it goes only to a new chat that the user picks."
+  forge:
+    R-F1: "make: and a wish has an agent write a platelet: Claude Code when it is there, otherwise Codex. Nothing starts before Enter. One is made at a time, and the bar can close meanwhile."
+    R-F2: "The agent works in a folder for drafts and may write only there. Claude Code gets no command line. Codex runs in its own sandbox, without the user's settings, rules, and hooks. Each round ends after 10 minutes."
+    R-F3: "The prompt holds the contract, the taken ids and words, and the rule to do as much as possible in scripts and to use a model only for judgment or free language."
+    R-F4: "BloodType checks the draft: the contract, clashes of ids and words, programs that are missing, and whether each script can be read by its interpreter. Faults go back to the agent, for at most 3 rounds in all. A draft with faults is never added."
+    R-F5: "A finished platelet does not run until the user allowed it on the Platelets page. make: NAME: WISH changes one of the user's own, keeps its id, keeps the version before in the folder for drafts, and ends its permission, because its files changed."
+    R-F6: "Stop ends the agent at once. So does quitting BloodType. A message on the desktop says when a platelet is ready or could not be made, and why."
+  questions:
+    R-Q1: "An agent asks through the tool ask_user: a question, up to 4,000 bytes of detail, and up to 6 choices. The question stands in the empty bar and on top of @, with the name of the agent. The user picks a choice, writes an answer, goes to the agent, or declines."
+    R-Q2: "The bar never opens by itself for a question, because the next key would answer it. A message on the desktop says who asks what. Enter answers only when the questions have stood unchanged for 600 ms."
+    R-Q3: "A question ends with its answer, after its time of 10 seconds to 1 hour, or when the agent cancels or closes, and then it leaves the bar. At most 5 wait for each agent."
+    R-Q4: "tell_user shows one message of at most 300 bytes on the desktop, and at most one every 5 seconds."
+    R-Q5: "Platelet commands with for_agents are tools, named ID_COMMAND: the built-in ones, and the user's own after they were allowed. One that reads runs at once. One that changes or ends something waits until the user allows that one call in the bar."
+    R-Q6: "The skills of an allowed platelet are offered as file paths. BloodType installs nothing into the settings of an agent."
   open:
-    R-O1: "Enter opens. The action word on the selected row says what will happen: Open, Browse, Switch, Insert, Copy, or Run. On a folder the word is Browse: Enter and a click go inside, and its content becomes the results."
+    R-O1: "Enter opens. The action word on the selected row says what will happen: Open, Browse, Switch, Insert, Copy, or Run, and for messages Choose, Send, Fill in, or Copy. On a folder the word is Browse: Enter and a click go inside, and its content becomes the results."
     R-O2: "A running app is brought to the front where the system allows it. On GNOME Wayland that holds for apps with D-Bus activation and for X11 apps. Others get the word Open."
     R-O3: "Ctrl+Enter (Cmd+Enter on macOS) shows the file in its folder, and opens a folder in the file manager. Alt+Enter copies its path."
+    R-O8: "On an answer, Enter copies it without thousands separators, Alt+Enter copies question and answer, and Tab puts the answer in the field. Its menu also copies the number without its unit."
     R-O4: "The pointer moves to the opened app's window on macOS and Windows. On Wayland the switch is hidden."
     R-O5: "A right click on a result, or Shift+F10 on the selected one, opens a menu of what can be done with it. Files: open, show in folder, open with another app, copy the path or the name, hide from the results, move to the Trash. Folders: browse, open, open in the terminal, show in folder, and the rest as for files. Apps: open or switch, the app's own actions, show the app file, copy the name. Emoji: copy or insert, copy the name. A right click anywhere else on the panel opens the settings."
     R-O6: "Move to Trash asks for a second press in the same place and never deletes for good. A file that could not be moved stays in the list, and the footer says why."
@@ -115,32 +177,48 @@ native_use:
     - {what: "org.kde.StatusNotifierWatcher and com.canonical.dbusmenu, over D-Bus", why: "tray icon and menu"}
     - {what: "X11 protocol over its socket, in Blood", why: "no title bar, activation, startup notification, and the part of the window that takes the pointer, which the ui package does not send"}
     - {what: "gio info, gio mime, and gio trash", why: "the type of a file, the apps that open it, and the Trash as the file manager keeps it"}
-    - {what: "xdg-terminal-exec", why: "opens the user's own terminal in a folder"}
+    - {what: "xdg-terminal-exec", why: "opens the user's own terminal in a folder, and Claude Code or Codex in it"}
+    - {what: "bwrap and prlimit", why: "hold the scripts of a platelet inside what the user allowed"}
+    - {what: "ss", why: "names the program that listens on a port"}
+    - {what: "notify-send", why: "rings a timer"}
+    - {what: "claude and codex", why: "only for messages: they list their own chats and take the message. An open Claude chat takes messages only from another Claude"}
+    - {what: "/proc on Linux and lsof on macOS", why: "only for messages: they show which chat files a Codex program holds open, because Codex does not say it"}
     - {what: "tinysparql query", why: "the index hands results through a passed file descriptor, which Blood's standard library cannot receive"}
     - {what: "freedesktop thumbnailers", why: "PDF, Office, video, HEIF, and JXL. They run as separate programs with a time and memory limit"}
     - {what: "gio launch and gio open", why: "starts apps by D-Bus, in a terminal, or in their sandbox as the desktop does"}
     - {what: "gsettings", why: "reads the icon theme, and after a button press changes the index settings or frees the shortcut key. The settings service checks and announces the change"}
     - {what: "gdbus", why: "asks a running app to come to the front, and shows a file in its folder"}
-  macos: [mdfind, qlmanage, open, osascript, defaults, "AEInstallEventHandler, because the ui package drops the event that a Dock click sends", "CoreText and CoreGraphics, because only they shape and draw Apple's emoji font", "objc_msgSend, to hide the solid backing that the ui package puts behind a panel"]
+  macos: [mdfind, qlmanage, lsof, open, "sandbox-exec, for the scripts of platelets", "claude and codex, for messages, started in Terminal through a command file that deletes itself", osascript, defaults, "AEInstallEventHandler, because the ui package drops the event that a Dock click sends", "CoreText and CoreGraphics, because only they shape and draw Apple's emoji font", "objc_msgSend, to hide the solid backing that the ui package puts behind a panel"]
   windows: ["Windows Search through a persistent PowerShell", "Start menu links", "cmd start", explorer]
 
 decouple:
   ports:
     clipboard_source: "ClipSource in contract.blood. Default ClipSource.None: the mode does not appear. An adapter is one configured command, built when a clipboard program has settled its contract."
-  wires_to_other_apps: none
+    chats: "Chats in contract.blood. Default Chats.None: the mode does not appear. Chats.Local runs the command line tools and links of Claude Code and Codex, when they are installed"
+  wires_to_other_apps: "none of the author's. Claude Code and Codex, both optional, only behind the chats port"
 
 observability:
-  log: "$XDG_STATE_HOME/blood-type/blood-type.log, JSON lines, 1 MiB, one older file kept. Start, stop, index state changes, applied system settings, refusals, and errors. Never a query, a file name, or clipboard text."
+  log: "$XDG_STATE_HOME/blood-type/blood-type.log, JSON lines, 1 MiB, one older file kept. Start, stop, index state changes, applied system settings, refusals, and errors. Never a query, a message, an answer, a chat name, a file name, or clipboard text."
   status: "blood-type status"
 
 stores:
-  settings: "$XDG_CONFIG_HOME/blood-type/settings.json, with the place of the bar, mode 0600, written whole and renamed into place. A damaged file is kept as settings.json.bad, and the app says so"
+  settings: "$XDG_CONFIG_HOME/blood-type/settings.json, with the place of the bar, the user's own places, and the ids of the last used places, mode 0600, written whole and renamed into place. A damaged file is kept as settings.json.bad, and the app says so"
   choices: "$XDG_DATA_HOME/blood-type/choices.json, mode 0600, at most 2,000 entries"
+  platelets: "$XDG_DATA_HOME/blood-type/platelets, one folder for each platelet of the user. BloodType never writes into it"
+  platelet_grants: "$XDG_DATA_HOME/blood-type/platelet-grants.json, mode 0600, the digest of each allowed platelet"
+  platelet_data: "$XDG_DATA_HOME/blood-type/platelet-data/ID, the only folder that the scripts of ID may write without asking"
+  prompts: "$XDG_DATA_HOME/blood-type/prompts, one Markdown file for each prompt, and prompts.json beside it with the run counts, mode 0600"
+  tripwires: "$XDG_DATA_HOME/blood-type/tripwires.json, mode 0600, at most 20, each with the message it will send"
+  timers: "$XDG_DATA_HOME/blood-type/timers.json, mode 0600, at most 20"
   system_backup: "$XDG_DATA_HOME/blood-type/index-before.json, the index settings before the first Apply"
   key_backup: "$XDG_DATA_HOME/blood-type/key-before.json, the GNOME shortcut that used the same keys, before Use it for BloodType"
   previews: "$XDG_CACHE_HOME/blood-type/previews, disposable"
   reports: "$XDG_DATA_HOME/blood-type/reports, mode 0600, at most 50"
   updates: "$XDG_CACHE_HOME/blood-type/updates, the last download and the version before it"
+  send: "macOS only: blood-type/send in the cache folder, folder and files for the user only. Each file starts one message and deletes itself"
+  questions: "$XDG_RUNTIME_DIR/blood-type/rings, folder 0700, one file for each open question and one for its answer, removed when it ends"
+  history: "$XDG_DATA_HOME/blood-type/flight/YEAR-MONTH-DAY.jsonl, mode 0600, one file for each day, at most 4 MiB each, kept for 14 days"
+  messages: "The talks of the panel are not stored. The agent history keeps a copy of messages, unless it is switched off"
   socket: "$XDG_RUNTIME_DIR/blood-type/blood-type.sock, folder 0700"
 
 roadmap:

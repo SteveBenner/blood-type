@@ -39,6 +39,26 @@ pub enum Ask {
     Describe
     SendReport { report: Report }
     OpenPage { address: str }
+    Forge { text: str }
+    StopForge
+    TuneFlight { on: bool }
+    FindRings
+    AnswerRing { call: RingCall, reply: RingReply }
+    FindChats
+    SendChat { place: ChatPlace, text: str, way: ChatWay, startup: Option<str> }
+    FindRows { text: str, serial: u64 }
+    TypeRows { platelet: Platelet, step: str, input: str, serial: u64 }
+    RunRow { platelet: str, step: str, input: str, row: str, serial: u64 }
+    TunePlatelets { off: Vec<str>, links: Vec<QuickLink> }
+    ScanPlatelets
+    OpenPlatelets
+    AllowPlatelet { id: str, digest: str }
+    VisitChat { place: ChatPlace, startup: Option<str> }
+    RaiseChat { place: ChatPlace, holder: ChatHolder, startup: Option<str> }
+    FindPrompts
+    KeepPrompt { name: str, text: str, was: str }
+    CountPrompt { name: str }
+    OpenPrompts
 }
 
 pub enum Answer {
@@ -78,10 +98,26 @@ pub enum Answer {
     ReportOpened { paste: Option<str> }
     ReportFailed { why: Trouble }
     PageFailed { why: Trouble }
+    ChatsFound { places: Vec<ChatPlace>, codex: bool, done: bool, trouble: str }
+    ChatSent { place: ChatPlace, way: ChatWay }
+    ChatFailed { place: ChatPlace, text: str, why: Trouble }
+    ChatHeard { news: ChatNews }
+    RowsFound { serial: u64, rows: Vec<Row>, bare: bool }
+    RowRan { serial: u64, done: str, trouble: str, again: bool, fill: str }
+    ChatHeld { place: ChatPlace, holder: ChatHolder, startup: Option<str> }
+    ForgeSeen { forge: Forge }
+    RingsSeen { rings: Vec<Ring> }
+    RingFailed { id: str, why: Trouble }
+    TripwiresSeen { held: Vec<Tripwire> }
+    PromptsSeen { prompts: Vec<Prompt> }
+    PromptKept { name: str, was: str }
+    PromptFailed { why: Trouble }
+    PlateletsSeen { built: Vec<Platelet>, own: Vec<PlateletFound> }
+    PlateletFailed { why: Trouble }
 }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum Lane { Search, Deep, Look, Icon, System, Index, Drive, Release }
+pub enum Lane { Search, Deep, Look, Icon, System, Index, Drive, Release, Chat, Platelet, Typing, Errand, Forge }
 
 pub fn lane_of(ask: Ask) -> Lane {
     match ask {
@@ -93,5 +129,10 @@ pub fn lane_of(ask: Ask) -> Lane {
         .Load { .. } | .Report | .CountFiles { .. } | .ApplyIndex { .. } | .RestoreIndex => .Index
         .FindDrives { .. } => .Drive
         .CheckRelease | .GetRelease { .. } | .Describe | .SendReport { .. } | .OpenPage { .. } => .Release
+        .TuneFlight { .. } | .FindRings | .FindChats | .SendChat { .. } | .VisitChat { .. } | .RaiseChat { .. } => .Chat
+        .FindRows { .. } | .TunePlatelets { .. } | .ScanPlatelets | .OpenPlatelets | .AllowPlatelet { .. } | .FindPrompts | .KeepPrompt { .. } | .CountPrompt { .. } | .OpenPrompts | .AnswerRing { .. } => .Platelet
+        .TypeRows { .. } => .Typing
+        .Forge { .. } | .StopForge => .Forge
+        .RunRow { platelet, .. } => if platelet == "timer" { .Platelet } else if platelet == "tripwires" || platelet == FLIGHT_ID { .Chat } else { .Errand }
     }
 }

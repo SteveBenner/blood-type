@@ -14,6 +14,11 @@ pub struct Mail {
     index: std.sync.Channel<Ask>
     drive: std.sync.Channel<Ask>
     release: std.sync.Channel<Ask>
+    chat: std.sync.Channel<Ask>
+    platelet: std.sync.Channel<Ask>
+    typing: std.sync.Channel<Ask>
+    errand: std.sync.Channel<Ask>
+    forge: std.sync.Channel<Ask>
     answers: std.sync.Channel<Answer>
     ring: std.os.Fd
     heard: std.os.Fd
@@ -23,6 +28,7 @@ pub struct Mail {
     newest_count: std.sync.Atomic<u64>
     newest_drives: std.sync.Atomic<u64>
     newest_release: std.sync.Atomic<u64>
+    forge_halt: std.sync.Atomic<bool>
     lanes_left: std.sync.Atomic<u64>
     closing: std.sync.Atomic<bool>
 }
@@ -38,6 +44,11 @@ pub fn Mail.open() -> Mail needs { std.sys.Unix } fails { Trouble } {
         index: std.sync.Channel.new<Ask>(ASKS_MAX)
         drive: std.sync.Channel.new<Ask>(ASKS_MAX)
         release: std.sync.Channel.new<Ask>(ASKS_MAX)
+        chat: std.sync.Channel.new<Ask>(ASKS_MAX)
+        platelet: std.sync.Channel.new<Ask>(ASKS_MAX)
+        typing: std.sync.Channel.new<Ask>(ASKS_MAX)
+        errand: std.sync.Channel.new<Ask>(ASKS_MAX)
+        forge: std.sync.Channel.new<Ask>(ASKS_MAX)
         answers: std.sync.Channel.new<Answer>(ANSWERS_MAX)
         ring: move ring
         heard: move heard
@@ -47,6 +58,7 @@ pub fn Mail.open() -> Mail needs { std.sys.Unix } fails { Trouble } {
         newest_count: std.sync.Atomic.new(0)
         newest_drives: std.sync.Atomic.new(0)
         newest_release: std.sync.Atomic.new(0)
+        forge_halt: std.sync.Atomic.new(false)
         lanes_left: std.sync.Atomic.new(0)
         closing: std.sync.Atomic.new(false)
     }
@@ -57,10 +69,13 @@ pub fn Mail.wake_fd(m: Mail) -> i32 { m.heard.borrow().raw_fd() }
 pub fn Mail.ask(m: Mail, move ask: Ask) -> Option<Ask> {
     match ask {
         .Find { query } => m.newest_query.store(query.serial, .Release)
+        .FindRows { serial, .. } => m.newest_query.store(serial, .Release)
         .Preview { serial, .. } => m.newest_look.store(serial, .Release)
         .TryGlob { serial, .. } => m.newest_glob.store(serial, .Release)
         .CountFiles { serial, .. } => m.newest_count.store(serial, .Release)
         .FindDrives { serial, .. } => m.newest_drives.store(serial, .Release)
+        .Forge { .. } => m.forge_halt.store(false, .Release)
+        .StopForge => m.forge_halt.store(true, .Release)
         .GetRelease { serial, .. } => m.newest_release.store(serial, .Release)
         _ => {}
     }
@@ -73,6 +88,11 @@ pub fn Mail.ask(m: Mail, move ask: Ask) -> Option<Ask> {
         .Index => m.index.try_send(move ask)
         .Drive => m.drive.try_send(move ask)
         .Release => m.release.try_send(move ask)
+        .Chat => m.chat.try_send(move ask)
+        .Platelet => m.platelet.try_send(move ask)
+        .Typing => m.typing.try_send(move ask)
+        .Errand => m.errand.try_send(move ask)
+        .Forge => m.forge.try_send(move ask)
     }
     match move sent {
         .Ok(_) => .None
@@ -88,6 +108,8 @@ pub fn Mail.hand_recent(m: Mail, move entries: Vec<Entry>) -> bool { m.search.se
 pub fn Mail.stop_release(m: Mail) { m.newest_release.store(0, .Release) }
 
 pub fn Mail.release_is_old(m: Mail, serial: u64) -> bool { m.is_closing() || m.newest_release.load(.Acquire) != serial }
+
+pub fn Mail.forge_stops(m: Mail) -> bool { m.is_closing() || m.forge_halt.load(.Acquire) }
 
 pub fn Mail.stop_count(m: Mail) { m.newest_count.store(0, .Release) }
 
@@ -132,11 +154,16 @@ pub fn Mail.close_asks(m: Mail) {
     m.index.close()
     m.drive.close()
     m.release.close()
+    m.chat.close()
+    m.platelet.close()
+    m.typing.close()
+    m.errand.close()
+    m.forge.close()
     m.answers.close()
 }
 
 pub fn Mail.shut(move m: Mail) needs { std.sys.Net } {
-    let Mail { search, deep, look, icon, system, index, drive, release, answers, ring, heard, newest_query, newest_look, newest_glob, newest_count, newest_drives, newest_release, lanes_left, closing } = m
+    let Mail { search, deep, look, icon, system, index, drive, release, chat, platelet, typing, errand, forge, answers, ring, heard, newest_query, newest_look, newest_glob, newest_count, newest_drives, newest_release, forge_halt, lanes_left, closing } = m
     search.release()
     deep.release()
     look.release()
@@ -145,6 +172,11 @@ pub fn Mail.shut(move m: Mail) needs { std.sys.Net } {
     index.release()
     drive.release()
     release.release()
+    chat.release()
+    platelet.release()
+    typing.release()
+    errand.release()
+    forge.release()
     answers.release()
     std.sys.Net.close_quiet(move ring)
     std.sys.Net.close_quiet(move heard)
@@ -154,6 +186,7 @@ pub fn Mail.shut(move m: Mail) needs { std.sys.Net } {
     let _ = std.sync.Atomic.into_inner(move newest_count)
     let _ = std.sync.Atomic.into_inner(move newest_drives)
     let _ = std.sync.Atomic.into_inner(move newest_release)
+    let _ = std.sync.Atomic.into_inner(move forge_halt)
     let _ = std.sync.Atomic.into_inner(move lanes_left)
     let _ = std.sync.Atomic.into_inner(move closing)
 }

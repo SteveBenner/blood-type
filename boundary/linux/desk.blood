@@ -237,6 +237,19 @@ fn desk_activate(app: DesktopApp, startup: Option<str>) -> bool needs { std.sys.
     }
 }
 
+fn desk_front(place: DeskPlace, holder: ChatHolder, startup: Option<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let apps = desktop_scan(desk_roots(place).view_of(), place.locales.view_of(), place.desktops.view_of(), place.path_dirs.view_of())?
+    for program in holder.programs {
+        if desk_generic(program) || program == "systemd" || program == "claude" || program == "codex" { continue }
+        for app in apps.apps {
+            let own = desktop_program(app)
+            if desk_generic(own) || !(program == own || program.starts_with("$own-")) { continue }
+            if desk_activate(app, startup) { return true }
+        }
+    }
+    false
+}
+
 fn desk_open(place: DeskPlace, entry: Entry, verb: Verb, startup: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
     if !entry.path.starts_with("/") { fail .Refused { why: "not a full path" } }
     let there = std.sys.Fs.exists(entry.path) catch { std.sys.IoError { kind, .. } => fail .Refused { why: "the entry cannot be looked up: ${kind.message()}" } }
@@ -251,7 +264,7 @@ fn desk_open(place: DeskPlace, entry: Entry, verb: Verb, startup: Option<str>) n
             desk_launch([linux_tool("gio"), "launch", entry.path.clone()], desk_env(place, startup), "starting the app", "the app did not start")?
         }
         .Folder | .File => desk_launch([linux_tool("gio"), "open", entry.path.clone()], desk_env(place, startup), "opening", "no app opens it, or that app did not start")?
-        .Emoji | .Action | .Clip => fail .Unsupported { what: "opening this kind of entry" }
+        .Emoji | .Action | .Clip | .Chat | .Math | .Row => fail .Unsupported { what: "opening this kind of entry" }
     }
 }
 
@@ -484,6 +497,8 @@ pub layer blood_type.Desk.Linux(move env: std.sys.EnvMap): blood_type.Desk needs
             .CopyPath | .CopyName => fail .Unsupported { what: "copying from the desktop layer" }
         }
     }
+
+    fn to_front(holder: ChatHolder, startup: Option<str>) -> bool fails { Trouble } { desk_front(place, holder, startup)? }
 
     fn choices(entry: Entry) -> Vec<Entry> { desk_choices(place, entry) }
 

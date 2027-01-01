@@ -1,0 +1,59 @@
+namespace blood_type
+
+pub const TIMERS_MAX: u64 = 20
+const TIMERS_BYTES: u64 = 65_536
+const TIMERS_MS: u64 = 5_000
+const TIMERS_ICON: str = "io.github.SteveBenner.BloodType"
+const TIMERS_SOUND: str = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Timer {
+    id: u64
+    name: str
+    seconds: i64
+    ends: i64
+}
+
+@derive(std.Json)
+struct Timers {
+    schema: u32 = 1
+    timers: Vec<Timer> = []
+}
+
+pub fn timers_load(h: PlateletHost) -> Vec<Timer> needs { std.sys.Fs } {
+    match files_read("${h.data}/timers.json", TIMERS_BYTES) {
+        .Good { bytes } => {
+            let held: Option<Timers> = try std.json.decode_bytes(bytes.view_of())
+            if held is .Some(found) { found.timers.clone() } else { [] }
+        }
+        _ => []
+    }
+}
+
+pub fn timers_save(h: PlateletHost, timers: [Timer]) needs { std.sys.Fs } fails { Trouble } {
+    let text = std.json.encode(Timers { timers: timers.to_vec() })
+    files_replace(h.data, "${h.data}/timers.json", std.bytes.of_str(text).view_of(), "the timers")?
+}
+
+pub fn span_text(seconds: i64) -> str {
+    let out: Vec<str> = []
+    let days = seconds / 86_400
+    let hours = seconds % 86_400 / 3_600
+    let minutes = seconds % 3_600 / 60
+    let rest = seconds % 60
+    if days > 0 { out.push("$days d") }
+    if hours > 0 { out.push("$hours h") }
+    if minutes > 0 { out.push("$minutes min") }
+    if rest > 0 || out.is_empty() { out.push("$rest s") }
+    std.text.join(out, " ")
+}
+
+pub fn desk_tell(mac: bool, title: str, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if mac {
+        let _ = run(["/usr/bin/osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv) sound name \"Glass\"", "-e", "end run", title.clone(), text.clone()], TIMERS_BYTES, TIMERS_MS, { => false })?
+        return
+    }
+    let said = run(["notify-send", "--app-name=BloodType", "--icon=$TIMERS_ICON", "--urgency=critical", "--", title.clone(), text.clone()], TIMERS_BYTES, TIMERS_MS, { => false })?
+    if !said.ok() { fail .Broken { why: "the desktop did not take the message" } }
+    if std.sys.Fs.exists(TIMERS_SOUND) ?? false { let _ = try run(["canberra-gtk-play", "-f", TIMERS_SOUND], TIMERS_BYTES, TIMERS_MS, { => false }) }
+}

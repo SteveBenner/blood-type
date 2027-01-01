@@ -12,6 +12,8 @@ blood-type toggle      Open or close the panel, and start BloodType when it does
 blood-type settings    Open the settings
 blood-type status      Print the state as JSON
 blood-type quit        Stop BloodType
+blood-type platelet    Check, list, and try platelets, the plugins of BloodType
+blood-type mcp         Serve tools to an agent over standard input and output
 blood-type --version   Print the version
 "
 
@@ -73,26 +75,28 @@ fn sit_and_live(at: Places, opened: bool) -> bool needs { ui.WindowHost, blood_t
     let held = sit(at.runtime)?
     let .Some(seat) = move held else { return false }
     let env = child_places_env()
+    let host = platelet_host(at, std.os.target() is .MacOs)
     let lived = match std.os.target() {
-        .MacOs => try on_mac(at, seat, env, opened)
-        .Windows => try on_windows(at, seat, env)
-        .Linux | .Wasm => try on_linux(at, seat, env)
+        .MacOs => try on_mac(at, seat, env, opened, host)
+        .Windows => try on_windows(at, seat, env, host)
+        .Linux | .Wasm => try on_linux(at, seat, env, host)
     }
     seat.leave()?
     if lived is .Err(why) { fail why }
     true
 }
 
-fn on_linux(at: Places, seat: Seat, env: std.sys.EnvMap) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { Trouble } {
+fn on_linux(at: Places, seat: Seat, env: std.sys.EnvMap, host: PlateletHost) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { Trouble } {
     let desk = env.clone()
     let index = env.clone()
     let home = at.home.clone()
     let thumbs = env.clone()
     let setup = env.clone()
-    provide { Desk.Linux(move desk), FileIndex.LocalSearch(move index), Drives.Linux(move home), Thumbs.Freedesktop(move thumbs), Setup.Linux(move setup), Bell.Linux, ClipSource.None } { live(at, seat)? }
+    let chats = env.clone()
+    provide { Desk.Linux(move desk), FileIndex.LocalSearch(move index), Drives.Linux(move home), Thumbs.Freedesktop(move thumbs), Setup.Linux(move setup), Bell.Linux, ClipSource.None, Chats.Local(move chats, false) } { live(at, seat, host)? }
 }
 
-fn on_mac(at: Places, seat: Seat, env: std.sys.EnvMap, opened: bool) needs { ui.WindowHost, blood_type.mac.Door, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
+fn on_mac(at: Places, seat: Seat, env: std.sys.EnvMap, opened: bool, host: PlateletHost) needs { std.sys.Random, ui.WindowHost, blood_type.mac.Door, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
     let desk = env.clone()
     let index = env.clone()
     let home = at.home.clone()
@@ -100,10 +104,11 @@ fn on_mac(at: Places, seat: Seat, env: std.sys.EnvMap, opened: bool) needs { ui.
     let setup = env.clone()
     let (ring, heard) = std.sys.Unix.pair_nonblocking() catch { e => fail Trouble.Broken { why: "the line for opening the app cannot be made: ${e.kind.message()}" } }
     if opened { let _ = try std.sys.Net.send(ring, "a") }
-    provide { Desk.Mac(move desk), FileIndex.Spotlight(move index), Drives.Mac(move home), Thumbs.QuickLook(move thumbs), Setup.Mac(move setup), Bell.Mac(move heard, move ring), ClipSource.None } { live(at, seat)? }
+    let chats = env.clone()
+    provide { Desk.Mac(move desk), FileIndex.Spotlight(move index), Drives.Mac(move home), Thumbs.QuickLook(move thumbs), Setup.Mac(move setup), Bell.Mac(move heard, move ring), ClipSource.None, Chats.Local(move chats, true) } { live(at, seat, host)? }
 }
 
-fn on_windows(at: Places, seat: Seat, env: std.sys.EnvMap) needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
+fn on_windows(at: Places, seat: Seat, env: std.sys.EnvMap, host: PlateletHost) needs { std.sys.Random, ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
     let desk = env.clone()
     let index = env.clone()
     let thumbs = env.clone()
@@ -111,7 +116,7 @@ fn on_windows(at: Places, seat: Seat, env: std.sys.EnvMap) needs { ui.WindowHost
     let bell = env.clone()
     let root = blood_type.win.windows_root(env)
     let home = at.home.clone()
-    provide { blood_type.win.PowerShell.Live(move root), Desk.Win(move desk), FileIndex.WindowsSearch(move index), Drives.Folders(move home), Thumbs.WinShell(move thumbs), Setup.Windows(move setup), Bell.Win(move bell), ClipSource.None } { live(at, seat)? }
+    provide { blood_type.win.PowerShell.Live(move root), Desk.Win(move desk), FileIndex.WindowsSearch(move index), Drives.Folders(move home), Thumbs.WinShell(move thumbs), Setup.Windows(move setup), Bell.Win(move bell), ClipSource.None, Chats.None } { live(at, seat, host)? }
 }
 
 fn take_over_and_say(at: Places) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
@@ -143,6 +148,8 @@ fn obey(args: [str]) -> u8 needs { ui.WindowHost, blood_type.mac.Door, std.sys.E
     if first == LIST_COMMAND { return if args.len() == 2 { walk_and_say(args[1]) } else { WRONG_USE } }
     if first == PROBE_COMMAND { return if args.len() == 2 { probe_and_say(args[1]) } else { WRONG_USE } }
     if first == TAKE_OVER_COMMAND { return take_over_and_say(places()) }
+    if first == "platelet" { return platelet_command_line(places(), args[1..args.len()]) }
+    if first == "mcp" && args.len() == 1 { return agent_server(agent_places(places())) }
     if first == "scene" { return scene_command(args[1..args.len()]) }
     if args.len() > 1 {
         std.sys.Stdio.eprintln(HELP)

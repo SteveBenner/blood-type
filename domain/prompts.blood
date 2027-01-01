@@ -1,0 +1,118 @@
+namespace blood_type
+
+pub const PROMPTS_MAX: u64 = 200
+pub const PROMPT_NAME_CHARS: u64 = 60
+priv const PROMPT_AUTO_WORDS: u64 = 5
+
+@derive(std.Eq, std.Show)
+pub struct Prompt {
+    name: str
+    text: str
+    path: str
+    runs: u64 = 0
+    used: i64 = 0
+}
+
+pub fn prompt_first_line(text: str) -> str {
+    for part in std.text.split_views(text, "\n") {
+        let line = std.text.join(std.text.split_whitespace(part.to_owned()), " ")
+        if !line.is_empty() { return line }
+    }
+    ""
+}
+
+pub fn prompt_is_long(text: str) -> bool { std.text.trim(text).contains("\n") }
+
+pub fn prompt_name_fault(name: str) -> str {
+    if name.is_empty() { return "Give the prompt a name." }
+    if name.starts_with(".") { return "A name cannot start with a dot." }
+    if std.text.char_count(name) > PROMPT_NAME_CHARS { return "A name has at most $PROMPT_NAME_CHARS characters." }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b < 32 || b == '/' || b == '\\' || b == ':' || b == '=' || b == '*' || b == '?' || b == '"' || b == '<' || b == '>' || b == '|' { return "A name cannot hold / \\ : = * ? \" < > or |." }
+    }
+    ""
+}
+
+pub fn prompt_typed(typed: str) -> Option<(str, str)> {
+    let at = typed.find("=") ?? 0
+    if at == 0 { return .None }
+    let name = std.text.join(std.text.split_whitespace(typed[0..at].clone()), " ")
+    if name.is_empty() { return .None }
+    .Some((name, std.text.trim(typed[at + 1..typed.len()])))
+}
+
+pub fn prompt_auto_name(text: str) -> str {
+    let out = ""
+    let count: u64 = 0
+    for word in std.text.split_whitespace(text) {
+        if count >= PROMPT_AUTO_WORDS { break }
+        let plain = word.clone()
+        for mark in [".", ",", ":", ";", "!", "?", "/", "\\", "=", "*", "\"", "<", ">", "|", "(", ")", "[", "]", "{", "}", "`", "#"] { plain = plain.replace(mark, "") }
+        if plain.is_empty() { continue }
+        if std.text.char_count(out) + std.text.char_count(plain) + 1 > PROMPT_NAME_CHARS { break }
+        if !out.is_empty() { out.push(" ") }
+        out.push(plain)
+        count += 1
+    }
+    if out.is_empty() { "New prompt" } else { out }
+}
+
+pub fn prompt_find(prompts: [Prompt], name: str) -> Option<Prompt> {
+    let want = std.text.lower(name)
+    for one in prompts { if std.text.lower(one.name) == want { return .Some(one.clone()) } }
+    .None
+}
+
+pub fn prompt_runs(prompt: Prompt, wall_s: i64) -> str {
+    if prompt.runs == 0 { return "Not used yet" }
+    let times = if prompt.runs == 1 { "Used once" } else { "Used ${prompt.runs} times" }
+    let ago = chat_ago(prompt.used, wall_s)
+    if ago.is_empty() { times } else { "$times, last $ago" }
+}
+
+priv fn prompt_rank(one: Prompt, words: [str]) -> Option<i64> {
+    let name = std.text.lower(one.name)
+    let text = std.text.lower(one.text)
+    let score: i64 = 0
+    for word in words {
+        if name.starts_with(word) { score += 30 } else if name.contains(" $word") { score += 20 } else if name.contains(word) { score += 10 } else if text.contains(word) { score += 1 } else { return .None }
+    }
+    .Some(score)
+}
+
+pub fn prompt_ordered(prompts: [Prompt], filter: str) -> Vec<Prompt> {
+    let words = std.text.split_whitespace(std.text.lower(filter))
+    let ranked: Vec<(i64, Prompt)> = []
+    for one in prompts { if prompt_rank(one, words.view_of()) is .Some(score) { ranked.push((score, one.clone())) } }
+    ranked.sort_by { a, b => b.0.cmp(a.0).then(b.1.runs.cmp(a.1.runs)).then(b.1.used.cmp(a.1.used)).then(a.1.name.cmp(b.1.name)) }
+    [one.1.clone() for one in ranked]
+}
+
+pub fn prompt_row(one: Prompt, chats: bool, wall_s: i64) -> Row {
+    let acts: Vec<RowAct> = []
+    if chats { acts.push(RowAct { label: "Send to an agent", act: RowDo.Prompt { name: one.name.clone() } }) }
+    acts.push(RowAct { label: "Copy", act: RowDo.Copy { text: one.text.clone() } })
+    acts.push(if prompt_is_long(one.text) { RowAct { label: "Edit the file", act: RowDo.Open { address: one.path.clone() } } } else { RowAct { label: "Edit", act: RowDo.Fill { text: "# ${one.name} = ${std.text.trim(one.text)}" } } })
+    Row { body: one.text.clone(), count: one.runs, note: prompt_runs(one, wall_s), ..row_make("prompt/${one.name}", one.name, prompt_first_line(one.text), "prompt", acts) }
+}
+
+pub fn prompt_rows(prompts: [Prompt], typed: str, chats: bool, wall_s: i64) -> Vec<Row> {
+    let out: Vec<Row> = []
+    if prompt_typed(typed) is .Some(made) {
+        let (name, text) = made
+        let old = prompt_find(prompts, name)
+        let fault = prompt_name_fault(name)
+        if !fault.is_empty() { return [row_plain("prompt/save", "This name does not work", fault, "warn")] }
+        if text.is_empty() { return [row_plain("prompt/save", "Save “$name”", "Type the prompt after the equals sign", "prompt")] }
+        if old is .None && prompts.len >= PROMPTS_MAX { return [row_plain("prompt/save", "There are $PROMPTS_MAX prompts already", "Remove one in the settings first", "warn")] }
+        out.push(Row { body: text.clone(), note: "Prompt", ..row_make("prompt/save", if old is .Some(_) { "Change “$name”" } else { "Save “$name”" }, text, "prompt", [RowAct { label: "Save", act: RowDo.KeepPrompt { name: name.clone(), text: text.clone() } }]) })
+        return out
+    }
+    for one in prompt_ordered(prompts, typed) { out.push(prompt_row(one, chats, wall_s)) }
+    if out.is_empty() {
+        let name = if prompt_name_fault(typed).is_empty() { typed.clone() } else { "review" }
+        out.push(Row { note: "Prompt", ..row_hint("prompt/new", if prompts.len == 0 && typed.is_empty() { "Save your first prompt" } else if typed.is_empty() { "Save a prompt" } else { "Save a prompt as “$name”" }, "Type a name, an equals sign, and the prompt", "prompt", "# $name = ") })
+    }
+    out
+}

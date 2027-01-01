@@ -2,6 +2,7 @@ namespace blood_type
 
 pub const ACTION_SETTINGS: str = "type.settings"
 pub const ACTION_INDEX: str = "type.index"
+pub const ACTION_PLATELETS: str = "type.platelets"
 pub const ACTION_DARK: str = "type.dark"
 pub const ACTION_LIGHT: str = "type.light"
 pub const ACTION_AUTO: str = "type.auto"
@@ -16,6 +17,7 @@ pub fn own_actions() -> Vec<Entry> {
     [
         own_action(ACTION_SETTINGS, "Open settings", "Opens the settings window.", "preferences options type")
         own_action(ACTION_INDEX, "Set up file search", "Opens the Index settings.", "index exclude globs type")
+        own_action(ACTION_PLATELETS, "Set up platelets", "Opens the Platelets settings.", "plugins extensions functions quick links type")
         own_action(ACTION_DARK, "Use the dark theme", "Changes the theme to Dark.", "appearance colors type")
         own_action(ACTION_LIGHT, "Use the light theme", "Changes the theme to Light.", "appearance colors type")
         own_action(ACTION_AUTO, "Follow the system theme", "Changes the theme to Auto.", "appearance colors automatic type")

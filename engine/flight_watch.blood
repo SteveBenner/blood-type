@@ -1,0 +1,80 @@
+namespace blood_type
+
+const FLIGHT_LOOK_NS: u64 = 15_000_000_000
+const FLIGHT_REST_NS: u64 = 60_000_000_000
+
+struct FlightDesk {
+    on: bool = false
+    fresh: bool = true
+    seen: Vec<ChatPlace> = []
+    looked_at: u64 = 0
+    day: str = ""
+}
+
+fn flight_keep(host: PlateletHost, at: Places, notes: [FlightNote]) needs { std.sys.Fs, std.sys.Clock } {
+    let kept = try flight_write(host, notes)
+    if kept is .Err(why) { note(at, "history_unsaved", [("why", trouble_name(why))]) }
+}
+
+fn flight_note(kind: str, place: ChatPlace, text: str) -> FlightNote needs { std.sys.Clock } {
+    FlightNote { at: platelet_now(), kind: kind.clone(), key: place.chat.clone(), name: place.name.clone(), folder: place.folder.clone(), text: platelet_cut(text, FLIGHT_TEXT_MAX) }
+}
+
+fn flight_tune(mut f: FlightDesk, host: PlateletHost, at: Places, on: bool) needs { std.sys.Fs, std.sys.Clock } {
+    if f.on == on { return }
+    f.on = on
+    f.seen = []
+    f.fresh = true
+    f.looked_at = 0
+    flight_keep(host, at, [FlightNote { at: platelet_now(), kind: if on { "start" } else { "stop" } }])
+}
+
+fn flight_rest(f: FlightDesk) -> u64 { if f.seen.is_empty() { FLIGHT_REST_NS } else { FLIGHT_LOOK_NS } }
+
+fn flight_due(f: FlightDesk, now: u64) -> bool { f.on && (f.looked_at == 0 || now >= f.looked_at + flight_rest(f)) }
+
+fn flight_see(mut f: FlightDesk, host: PlateletHost, at: Places, places: [ChatPlace]) needs { std.sys.Fs, std.sys.Clock } {
+    if !f.on { return }
+    f.looked_at = std.sys.Clock.now()
+    let today = flight_file_day(platelet_now())
+    if f.day != today {
+        f.day = today
+        if flight_drop(host, flight_file_day(platelet_now() - FLIGHT_DAYS * 86_400)) > 0 { note(at, "history_kept_old", []) }
+    }
+    let notes: Vec<FlightNote> = []
+    let first = f.fresh
+    f.fresh = false
+    for place in places {
+        let was = ""
+        for one in f.seen { if one.chat == place.chat { was = flight_state(one.state) } }
+        if was != flight_state(place.state) { notes.push(FlightNote { name: chat_label(places, place), ..flight_note(if first { "was" } else { "state" }, place, flight_state(place.state)) }) }
+    }
+    for one in f.seen {
+        let open = false
+        for place in places { if place.chat == one.chat { open = true } }
+        if !open { notes.push(flight_note("closed", one, "")) }
+    }
+    f.seen = places.to_vec()
+    flight_keep(host, at, notes)
+}
+
+fn flight_heard(f: FlightDesk, host: PlateletHost, at: Places, news: ChatNews) needs { std.sys.Fs, std.sys.Clock } {
+    if !f.on { return }
+    let (kind, text) = match news.word {
+        .Answer { text } => ("got", text.clone())
+        .Lost { why } => ("lost", why.clone())
+        .Reached { .. } | .Held { .. } => return
+    }
+    let from = ChatPlace { id: news.id.clone(), tool: .Claude, road: .Relay, name: "an agent", folder: "" }
+    for one in f.seen { if one.id == news.id { from = one.clone() } }
+    flight_keep(host, at, [flight_note(kind, from, text)])
+}
+
+fn flight_clear(mut f: FlightDesk, host: PlateletHost, at: Places) -> str needs { std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    if flight_drop(host, "") > 0 { fail .Broken { why: "a part of the history could not be removed" } }
+    if f.on {
+        f.on = false
+        flight_tune(mut f, host, at, true)
+    }
+    "History cleared"
+}

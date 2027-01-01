@@ -92,7 +92,20 @@ priv fn menu_items(s: blood_type.State, entry: Entry, choices: [Entry]) -> Vec<M
             items
         },
         .Emoji => [MenuItem { act: .Act, label: panel_verb(entry.verb), keys: "Enter" }, MenuItem { act: .CopyName, label: "Copy name", line: true }],
-        .Action | .Clip => [],
+        .Math => {
+            let items: Vec<MenuItem> = []
+            if entry.words.is_empty() { return items }
+            items.push(MenuItem { act: .Act, label: "Copy answer", keys: "Enter" })
+            if math_number_of(entry) != entry.words { items.push(MenuItem { act: .CopyName, label: "Copy the number only" }) }
+            items.push(MenuItem { act: .CopyPath, label: "Copy with the question", keys: menu_keys(s, true) })
+            items
+        },
+        .Row => {
+            let items: Vec<MenuItem> = []
+            if row_of(s, entry) is .Some(row) { for i in 0..row.acts.len() { items.push(MenuItem { act: MenuAct.Row { at: i, ends: row_ends(row.acts[i].act) }, label: row.acts[i].label.clone(), keys: if i == 0u64 { "Enter" } else if i == 1u64 { menu_keys(s, false) } else if i == 2u64 { menu_keys(s, true) } else { "" } }) } }
+            items
+        },
+        .Action | .Clip | .Chat => [],
     }
 }
 
@@ -102,7 +115,7 @@ pub fn menu_show(mut s: blood_type.State, x: f32, y: f32, by_key: bool) {
     if items.is_empty() { return }
     s.panel.menu_serial += 1u64
     let serial = s.panel.menu_serial
-    let asks = !(entry.kind is .Emoji)
+    let asks = !(entry.kind is .Emoji || entry.kind is .Math || entry.kind is .Row)
     if asks { s.shared.ask(Ask.Choices { entry: entry.clone(), serial: serial }) }
     s.panel.hover = .None
     s.panel.over = ""
@@ -171,7 +184,7 @@ priv fn menu_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, at
     let .Some(menu) = s.panel.menu.clone() else { return }
     if at >= menu.items.len() || !menu_ready(s, menu) { return }
     let entry = menu.entry.clone()
-    if menu.items[at].act is .Trash && !menu.armed {
+    if (menu.items[at].act is .Trash || menu.items[at].act is .Row { ends: true, .. }) && !menu.armed {
         menu.chosen = .Some(at)
         menu.armed = true
         menu.waiting = false
@@ -183,12 +196,13 @@ priv fn menu_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, at
         .Act => panel_do(mut s, mut cmds, entry),
         .Open => panel_launch(mut s, entry, .Open),
         .Reveal => panel_ask(mut s, entry, .Reveal),
-        .CopyPath => panel_ask(mut s, entry, .CopyPath),
-        .CopyName => panel_ask(mut s, entry, .CopyName),
+        .CopyPath => if entry.kind is .Math { panel_copy_math(mut s, entry, math_line(entry)) } else { panel_ask(mut s, entry, .CopyPath) },
+        .CopyName => if entry.kind is .Math { panel_copy_math(mut s, entry, math_number_of(entry)) } else { panel_ask(mut s, entry, .CopyName) },
         .Trash => panel_ask(mut s, entry, .Trash),
         .Hide => menu_hide(mut s, entry),
         .Settings => panel_own_action(mut s, ACTION_SETTINGS),
         .Results { side } => grab_side(mut s, side),
+        .Row { at: step, ends: _ } => if row_of(s, entry) is .Some(row) && step < row.acts.len() { row_do(mut s, entry, row.acts[step].act) },
         .With { choice } => {
             let query = s.panel.field.value.clone()
             s.shared.wish(Wish.Choose { entry: entry, choice: choice.clone(), query: query })
@@ -262,14 +276,14 @@ priv fn menu_row(k: Kit, mut v: ui.View<blood_type.Msg>, menu: PanelMenu, at: u6
     let item = menu.items[at].clone()
     let wide = MENU_WIDE - MENU_INSET * 2.0
     let chosen = menu.chosen == .Some(at)
-    let armed = menu.armed && item.act is .Trash
+    let armed = menu.armed && chosen && (item.act is .Trash || item.act is .Row { ends: true, .. })
     let ground: Option<ui.Color> = if chosen { .Some(k.selected) } else { .None }
     let radius = k.u(std.f32.max(0.0, std.f32.min(10.0, k.radius) - 6.0))
     k.placed(mut v, "item$at", ui.Rect.new(k.u(MENU_INSET), k.u(y), k.u(wide), k.u(MENU_ITEM)), ui.Style { bg: ground, radius: radius }, { mut v =>
         let keys = k.width(mut v, item.keys, .Meta)
         let room = k.u(wide - 20.0) - keys - (if keys > 0.0 { k.u(12.0) } else { 0.0 })
         let ink = if armed { k.danger } else { k.text }
-        let label = if armed { "Press again to move" } else { item.label.clone() }
+        let label = if armed && item.act is .Trash { "Press again to move" } else if armed { "Press again to do it" } else { item.label.clone() }
         k.ink(mut v, label, .Body, ink, ui.Rect.new(k.u(10.0), k.u(4.0), room, k.u(20.0)), .Left, .Right)
         if item.marked {
             k.place(mut v, "mark", ui.Rect.new(k.u(wide - 22.0), k.u(8.0), k.u(12.0), k.u(12.0)), ui.Style {}) { mut v =>

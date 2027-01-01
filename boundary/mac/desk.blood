@@ -256,7 +256,7 @@ pub fn open_command(entry: blood_type.Entry) -> Vec<str> fails { blood_type.Trou
             if !std.text.starts_with(entry.path, "/") { fail .Refused { why: "not an absolute path" } }
             [OPEN, entry.path.clone()]
         }
-        .Emoji | .Action | .Clip => fail .Unsupported { what: "opening this kind of result" }
+        .Emoji | .Action | .Clip | .Chat | .Math | .Row => fail .Unsupported { what: "opening this kind of result" }
     }
 }
 
@@ -297,6 +297,16 @@ pub layer blood_type.Desk.Mac(move env: std.sys.EnvMap): blood_type.Desk needs {
                 let _ = ran([OSASCRIPT, "-e", "on run argv", "-e", "tell application \"Finder\" to delete (POSIX file (item 1 of argv) as alias)", "-e", "end run", "--", entry.path.clone()], TOOL_BYTES, TOOL_TIMEOUT_MS)?
             }
         }
+    }
+
+    fn to_front(holder: blood_type.ChatHolder, _startup: Option<str>) -> bool fails { blood_type.Trouble } {
+        for program in holder.programs {
+            let cut = program.find(".app/Contents/") ?? 0
+            if cut == 0 { continue }
+            let _ = ran([OPEN, program[0..cut + 4].clone()], TOOL_BYTES, TOOL_TIMEOUT_MS)?
+            return true
+        }
+        false
     }
 
     fn choices(entry: blood_type.Entry) -> Vec<blood_type.Entry> {

@@ -1,0 +1,82 @@
+namespace blood_type
+
+pub struct RowGroup {
+    title: str
+    rows: Vec<Row>
+}
+
+priv fn agent_group(place: ChatPlace) -> u64 {
+    match place.state {
+        .Answer | .Permission | .Waiting => 0
+        .Busy => 1
+        .Idle => 2
+        .Saved => 9
+        .Open | .Background | .Maybe => 3
+    }
+}
+
+priv fn agent_group_name(group: u64) -> str {
+    match group {
+        0 => "Needs you"
+        1 => "Working"
+        2 => "Idle"
+        _ => "Other open agents"
+    }
+}
+
+priv fn agent_works(place: ChatPlace) -> bool { agent_group(place) < 2 }
+
+priv fn agent_neighbor(places: [ChatPlace], place: ChatPlace) -> str {
+    if place.folder.is_empty() || !agent_works(place) { return "" }
+    for one in places { if one.id != place.id && agent_works(one) && one.folder == place.folder { return chat_label(places, one) } }
+    ""
+}
+
+priv fn agent_row(places: [ChatPlace], place: ChatPlace, home: str, wall_s: i64) -> Row {
+    let name = chat_label(places, place)
+    let parts: Vec<str> = [chat_state(place, wall_s)]
+    let waits = agent_group(place) == 0 && place.since > 0
+    if waits { parts.push(chat_ago(place.since, wall_s)) }
+    let other = agent_neighbor(places, place)
+    if !other.is_empty() { parts.push("$other works here too") }
+    if !place.folder.is_empty() { parts.push(shown_folder(place.folder, home)) }
+    let acts: Vec<RowAct> = [RowAct { label: "Go to it", act: RowDo.Visit { id: place.id.clone() } }]
+    acts.push(RowAct { label: "Message it", act: RowDo.Message { id: place.id.clone() } })
+    if place.road is .Relay && !(place.state is .Idle) { acts.push(tripwire_set_act("Tell me when it is idle", Tripwire { watch: place.chat.clone(), watch_name: name.clone(), watch_pid: place.pid, when: .Idle })) }
+    if !place.folder.is_empty() { acts.push(RowAct { label: "Open its folder", act: RowDo.Open { address: place.folder.clone() } }) }
+    let facts: Vec<str> = []
+    if !other.is_empty() { facts.push("$name and $other work in the same folder. Each can overwrite what the other changes.\n") }
+    for (label, value) in chat_facts(place, wall_s) { facts.push("$label: $value") }
+    if !place.folder.is_empty() { facts.push("Folder: ${shown_folder(place.folder, home)}") }
+    Row { body: std.text.join(facts, "\n"), note: chat_tool_name(place.tool), ..row_make("agent/${place.id}", name, std.text.join(parts, " · "), if other.is_empty() { "chat" } else { "warn" }, acts) }
+}
+
+pub fn agent_groups(places: [ChatPlace], held: [Tripwire], filter: str, home: str, wall_s: i64) -> Vec<RowGroup> {
+    let words = std.text.split_whitespace(std.text.lower(filter))
+    let ranked: Vec<(u64, i64, Row)> = []
+    for place in places {
+        let group = agent_group(place)
+        if group == 9 || place.tool is .Own || place.chat.is_empty() { continue }
+        let row = agent_row(places, place, home, wall_s)
+        let text = std.text.lower("${row.entry.name} ${chat_detail(place, home, wall_s)} ${chat_tool_name(place.tool)} ${place.chat}")
+        let fits = true
+        for word in words { if !text.contains(word) { fits = false } }
+        if fits { ranked.push((group, if group == 0 { place.since } else { 0 - place.at }, row)) }
+    }
+    ranked.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.entry.name.cmp(b.2.entry.name)) }
+    let out: Vec<RowGroup> = []
+    for group in 0..4u64 {
+        let rows: Vec<Row> = []
+        for one in ranked { if one.0 == group { rows.push(one.2.clone()) } }
+        if !rows.is_empty() { out.push(RowGroup { title: agent_group_name(group), rows }) }
+    }
+    let wires: Vec<Row> = []
+    for one in held {
+        let low = std.text.lower(tripwire_title(one))
+        let fits = true
+        for word in words { if !low.contains(word) { fits = false } }
+        if fits { wires.push(tripwire_row(one, "")) }
+    }
+    if !wires.is_empty() { out.push(RowGroup { title: "Tripwires", rows: wires }) }
+    out
+}

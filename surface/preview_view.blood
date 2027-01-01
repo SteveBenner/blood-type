@@ -88,14 +88,70 @@ priv fn preview_action(k: Kit, mut v: ui.View<blood_type.Msg>, entry: Entry) {
     preview_line(k, mut v, entry.detail, .Meta, k.text_quiet, 12.0, 160.0, 340.0, .Center, .Right)
 }
 
+priv fn preview_math(k: Kit, mut v: ui.View<blood_type.Msg>, entry: Entry) {
+    preview_centered(k, mut v, "big", .Math, 32.0, 56.0, k.text_quiet)
+    preview_line(k, mut v, entry.detail, .Meta, k.text_quiet, 12.0, 108.0, 340.0, .Center, .Middle)
+    let answer = k.fit(mut v, entry.name, .Title, k.u(340.0), .Middle)
+    preview_line(k, mut v, answer, .Title, k.text, 12.0, 130.0, 340.0, .Center, .Right)
+    let note = if math_answer(entry.detail) is .Some(found) { found.note.clone() } else { "" }
+    let y: f32 = 176.0
+    for line in preview_wrapped(k, mut v, note, .Meta, k.u(300.0), 2u64) {
+        preview_line(k, mut v, line, .Meta, k.text_quiet, 12.0, y, 340.0, .Center, .Right)
+        y += 18.0
+    }
+}
+
+priv fn preview_source(s: blood_type.State, entry: Entry) -> str {
+    let id = entry.id[0u64..entry.id.find("/") ?? entry.id.len()].clone()
+    if id == "link" { return "Quick links" }
+    for one in s.shared.platelets_built { if one.id == id { return one.name.clone() } }
+    for one in s.shared.platelets_own { if one.platelet.id == id { return one.platelet.name.clone() } }
+    "Platelet"
+}
+
+priv fn preview_row(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, entry: Entry) {
+    let body = if row_of(s, entry) is .Some(row) { row.body.clone() } else { "" }
+    let plain = body.is_empty()
+    if plain { preview_centered(k, mut v, "big", panel_kind_glyph(entry), 32.0, 72.0, k.text_quiet) }
+    let y: f32 = if plain { 120.0 } else { 16.0 }
+    let align: ui.TextAlign = if plain { .Center } else { .Left }
+    for line in preview_wrapped(k, mut v, entry.name, .Strong, k.u(PREVIEW_WIDE - 32.0), 3u64) {
+        let shown = k.fit(mut v, line, .Strong, k.u(PREVIEW_WIDE - 32.0), .Right).clone()
+        preview_line(k, mut v, shown, .Strong, k.text, 16.0, y, PREVIEW_WIDE - 32.0, align, .Right)
+        y += 22.0
+    }
+    y += 4.0
+    if plain { for line in preview_wrapped(k, mut v, entry.detail, .Meta, k.u(PREVIEW_WIDE - 48.0), 4u64) {
+        preview_line(k, mut v, line, .Meta, k.text_quiet, 16.0, y, PREVIEW_WIDE - 32.0, align, .Right)
+        y += 18.0
+    } }
+    let most = s.panel.preview_scroll + 24u64
+    let out: Vec<PreviewSaid> = []
+    preview_said(k, mut v, mut out, body, most)
+    for i in std.num.min(s.panel.preview_scroll, out.len())..out.len() {
+        if y >= PREVIEW_TALL { break }
+        let line = out[i].text.clone()
+        if line.is_empty() {
+            y += 10.0
+            continue
+        }
+        preview_line(k, mut v, line, .Body, k.text, 16.0, y, PREVIEW_WIDE - 32.0, .Left, .Right)
+        y += 20.0
+    }
+}
+
 priv fn preview_wrapped(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face, width: f32, most: u64) -> Vec<str> {
     let font = k.font(face)
     let out: Vec<str> = []
     let line = ""
+    let gap = v.measure_text("a a", font) - v.measure_text("aa", font)
+    let wide: f32 = 0.0
     for word in text.split(" ") {
         if word.is_empty() { continue }
         let next = if line.is_empty() { word.clone() } else { "$line $word" }
-        if v.measure_text(next, font) <= width || line.is_empty() {
+        let own = v.measure_text(word, font)
+        if wide + gap + own <= width || line.is_empty() {
+            wide = if line.is_empty() { own } else { wide + gap + own }
             line = next
             continue
         }
@@ -105,6 +161,7 @@ priv fn preview_wrapped(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face:
         }
         out.push(line.clone())
         line = word.clone()
+        wide = own
     }
     if !line.is_empty() && out.len() < most { out.push(line) }
     out
@@ -222,6 +279,80 @@ priv fn preview_markdown(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.
     }
 }
 
+priv struct PreviewSaid {
+    text: str
+    face: Face
+    quiet: bool = false
+    bad: bool = false
+}
+
+priv fn preview_said(k: Kit, mut v: ui.View<blood_type.Msg>, mut out: Vec<PreviewSaid>, text: str, most: u64) {
+    for part in std.text.split_views(text, "\n") {
+        if out.len() >= most { return }
+        if part.len() == 0u64 {
+            out.push(PreviewSaid { text: "", face: .Body })
+            continue
+        }
+        for line in preview_wrapped(k, mut v, part.to_owned(), .Body, k.u(PREVIEW_WIDE - 32.0), most) { out.push(PreviewSaid { text: line.clone(), face: .Body }) }
+    }
+}
+
+priv fn preview_talk(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, talk: SendTalk) {
+    let most = s.panel.preview_scroll + 24u64
+    let who = k.fit(mut v, talk.name, .MetaStrong, k.u(PREVIEW_WIDE - 32.0), .Middle)
+    preview_line(k, mut v, who, .MetaStrong, k.text_quiet, 16.0, 16.0, PREVIEW_WIDE - 32.0, .Left, .Right)
+    let out: Vec<PreviewSaid> = []
+    let at = talk.said.len()
+    while at > 0u64 && out.len() < most {
+        at -= 1u64
+        let one = talk.said[at].clone()
+        out.push(PreviewSaid { text: if one.mine { "You" } else { "Answer" }, face: .MetaStrong })
+        preview_said(k, mut v, mut out, one.text, most)
+        if one.mine {
+            for line in preview_wrapped(k, mut v, one.state, .Meta, k.u(PREVIEW_WIDE - 32.0), 4u64) { out.push(PreviewSaid { text: line.clone(), face: .Meta, quiet: true, bad: one.bad }) }
+        }
+        out.push(PreviewSaid { text: "", face: .Body })
+    }
+    let y: f32 = 44.0
+    for i in std.num.min(s.panel.preview_scroll, out.len())..out.len() {
+        if y >= PREVIEW_TALL { break }
+        let line = out[i].clone()
+        if line.text.is_empty() {
+            y += 10.0
+            continue
+        }
+        let ink = if line.bad { k.danger } else if line.quiet { k.text_quiet } else { k.text }
+        preview_line(k, mut v, line.text, line.face, ink, 16.0, y, PREVIEW_WIDE - 32.0, .Left, .Right)
+        y += 20.0
+    }
+}
+
+priv fn preview_chat(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, entry: Entry) {
+    if send_talk(s, entry.id) is .Some(at) {
+        preview_talk(k, s, mut v, s.panel.send.talks[at])
+        return
+    }
+    let facts: Vec<(str, str)> = if send_place(s, entry.id) is .Some(place) { chat_facts(place, s.wall_s) } else { [] }
+    let plain = facts.is_empty()
+    if plain { preview_centered(k, mut v, "big", .Chat, 32.0, 72.0, k.text_quiet) }
+    let y: f32 = if plain { 120.0 } else { 16.0 }
+    let name = k.fit(mut v, entry.name, .Strong, k.u(PREVIEW_WIDE - 32.0), .Middle)
+    preview_line(k, mut v, name, .Strong, k.text, 16.0, y, PREVIEW_WIDE - 32.0, if plain { .Center } else { .Left }, .Right)
+    y += 26.0
+    for line in preview_wrapped(k, mut v, send_explained(s, entry), .Meta, k.u(PREVIEW_WIDE - 48.0), 3u64) {
+        preview_line(k, mut v, line, .Meta, k.text_quiet, 16.0, y, PREVIEW_WIDE - 32.0, if plain { .Center } else { .Left }, .Right)
+        y += 18.0
+    }
+    y += 10.0
+    for fact in facts {
+        let (label, value) = fact
+        preview_line(k, mut v, label, .Meta, k.text_quiet, 16.0, y, 88.0, .Left, .Right)
+        let shown = k.fit(mut v, value, .Meta, k.u(PREVIEW_WIDE - 124.0), .Middle)
+        preview_line(k, mut v, shown, .Meta, k.text, 108.0, y, PREVIEW_WIDE - 124.0, .Left, .Right)
+        y += 22.0
+    }
+}
+
 priv fn preview_folder(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, made: PanelPreview) {
     let first = std.num.min(s.panel.preview_scroll, made.lines.len())
     let last = std.num.min(made.lines.len(), first + 10u64)
@@ -290,6 +421,9 @@ priv fn preview_named(entry: Entry) -> str {
         .App => "App",
         .Folder => "Folder",
         .Clip => "Clipboard",
+        .Chat => "Chat",
+        .Math => "Calculator",
+        .Row => "Platelet",
         .File | .Emoji | .Action => facts_kind_of(entry.path),
     }
 }
@@ -301,6 +435,18 @@ priv fn preview_content(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.M
     }
     if entry.kind is .Action {
         preview_action(k, mut v, entry)
+        return
+    }
+    if entry.kind is .Row {
+        preview_row(k, s, mut v, entry)
+        return
+    }
+    if entry.kind is .Math {
+        preview_math(k, mut v, entry)
+        return
+    }
+    if entry.kind is .Chat {
+        preview_chat(k, s, mut v, entry)
         return
     }
     let glyph = panel_kind_glyph(entry)
@@ -350,7 +496,12 @@ priv struct PreviewFactLine {
 priv fn preview_fact_line(s: blood_type.State, entry: Entry) -> PreviewFactLine {
     let parts: Vec<str> = []
     if entry.kind is .Emoji { return PreviewFactLine { kind: "Emoji", parts: parts } }
+    if entry.kind is .Row { return PreviewFactLine { kind: if row_of(s, entry) is .Some(row) && !row.note.is_empty() { row.note.clone() } else { preview_source(s, entry) }, parts: parts } }
     if entry.kind is .Action { return PreviewFactLine { kind: "Type", parts: parts } }
+    if entry.kind is .Chat {
+        if send_place(s, entry.id) is .Some(place) { return PreviewFactLine { kind: chat_tool_name(place.tool), parts: if chat_is_open(place) { [chat_road_name(place), chat_state(place, s.wall_s), chat_short(place)] } else { [chat_road_name(place)] } } }
+        return PreviewFactLine { kind: "Claude Code and Codex", parts: parts }
+    }
     let found: Option<PanelPreview> = .None
     if !s.panel.preview_bad.is_empty() && s.panel.preview_bad == entry.path {
         found = .Some(preview_told_made(s, entry))
@@ -401,7 +552,8 @@ priv fn preview_below(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg
     let path: str = match entry.kind {
         .File | .Folder => shown_folder(entry.path, home),
         .App => entry.path.clone(),
-        .Emoji | .Action | .Clip => "",
+        .Emoji | .Action | .Clip | .Math | .Row => "",
+        .Chat => if send_place(s, entry.id) is .Some(place) { shown_folder(place.folder, home) } else { "" },
     }
     k.ink(mut v, path, .Meta, k.text_quiet, ui.Rect.new(k.u(PREVIEW_BOX_X), k.u(330.0), k.u(PREVIEW_WIDE), k.u(16.0)), .Left, .Left)
 }

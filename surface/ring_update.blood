@@ -1,0 +1,72 @@
+namespace blood_type
+
+priv const RING_SURE_MS: u64 = 600
+
+pub fn ring_open(s: blood_type.State) -> Option<Ring> {
+    for one in s.shared.rings { if one.call.id == s.panel.ring_write { return .Some(one.clone()) } }
+    .None
+}
+
+pub fn ring_place(s: blood_type.State, id: str) -> Option<Option<ChatPlace>> {
+    for one in s.shared.rings { if one.place is .Some(place) && place.id == id { return .Some(.Some(place.clone())) } }
+    .None
+}
+
+pub fn ring_early(s: blood_type.State, entry: Entry) -> bool { entry.id.starts_with("ring/") && s.shared.now_ns < s.panel.rings_at + panel_ns(RING_SURE_MS) }
+
+pub fn ring_query(s: blood_type.State) -> Query {
+    let serial = s.panel.query_serial
+    if ring_open(s) is .Some(_) { return Query { text: s.panel.field.value.clone(), mode: .Ring, serial } }
+    let found = parse(s.panel.field.value, serial, s.shared.clips, s.shared.chats)
+    if found.mode is .All && found.text.is_empty() && !s.shared.rings.is_empty() { Query { text: "", mode: .Ring, serial } } else { found }
+}
+
+priv fn rings_fresh(mut s: blood_type.State) {
+    if !s.panel.shown || s.panel.closing_at != 0u64 { return }
+    if s.panel.mode is .Ring || (s.panel.mode is .All && s.panel.field.value.is_empty()) {
+        let was = s.panel.mode is .Ring
+        s.panel.holding = true
+        panel_find(mut s)
+        if was && !(s.panel.mode is .Ring) { row_fill(mut s, s.panel.field.value.clone()) }
+        panel_resize(mut s)
+    } else if s.panel.mode is .Agents { rows_renew(mut s) }
+}
+
+pub fn rings_seen(mut s: blood_type.State, rings: Vec<Ring>) {
+    let kept: Vec<Ring> = []
+    for one in rings {
+        if s.panel.rings_done.contains(one.call.id) { continue }
+        kept.push(one.clone())
+    }
+    let same = kept == s.shared.rings
+    s.shared.rings = kept
+    if !s.panel.ring_write.is_empty() && ring_open(s) is .None {
+        s.panel.ring_write = ""
+        s.panel.failure = "The agent no longer waits for this answer."
+    }
+    if same { return }
+    s.panel.rings_at = std.num.max(s.shared.now_ns, 1u64)
+    rings_fresh(mut s)
+}
+
+pub fn ring_reply(mut s: blood_type.State, id: str, reply: RingReply) {
+    let kept: Vec<Ring> = []
+    for one in s.shared.rings { if one.call.id == id { s.shared.ask(Ask.AnswerRing { call: one.call.clone(), reply: reply.clone() }) } else { kept.push(one.clone()) } }
+    s.panel.rings_done.push(id.clone())
+    if s.panel.rings_done.len() > 64 { s.panel.rings_done.drop_front(1) }
+    s.shared.rings = kept
+    s.panel.ring_write = ""
+    if s.shared.rings.is_empty() {
+        panel_close(mut s)
+        return
+    }
+    s.panel.rings_at = std.num.max(s.shared.now_ns, 1u64)
+    row_fill(mut s, "")
+    panel_say(mut s, "Answered")
+}
+
+pub fn ring_failed(mut s: blood_type.State, id: str, why: Trouble) {
+    s.panel.rings_done = [one.clone() for one in s.panel.rings_done if one != id]
+    s.panel.failure = "Your answer did not reach the agent. ${trouble_sentence(why)}"
+    s.shared.ask(Ask.FindRings)
+}

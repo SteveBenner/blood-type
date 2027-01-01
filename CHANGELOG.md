@@ -2,6 +2,93 @@
 
 This project follows semantic versioning.
 
+## [0.2.11] - 2027-01-01
+
+### Added
+- A history of your agents. `what happened at 2pm` shows how each Claude Code agent stood at that moment, with the changes, messages, and questions around it. Days, `2 hours ago`, and an agent's name work too, and `history` shows the last 24 hours.
+- Enter on a moment starts a new chat that gets the story, with the folders and sessions of the agents.
+- The history stays on your computer for 14 days and includes the text of your messages. `history clear` removes it, and the switch for Agent history on the Platelets page stops it.
+
+## [0.2.10] - 2027-01-01
+
+### Added
+- Make your own small function by saying what you want: `make: show my unsaved git work in ~/Projects`. Claude Code or Codex writes the platelet in a folder of its own, BloodType checks it and sends faults back, and nothing runs before you allow it on the Platelets page. The agent is told to put as much as possible into scripts and to use a model only where judgment is needed.
+- `make: NAME: what to change` changes one of your own platelets. The version before stays in `platelet-drafts`.
+
+## [0.2.9] - 2026-12-31
+
+### Added
+- Agents can ask you. `blood-type mcp` gives Claude Code and Codex the tool `ask_user`: the question waits in the bar with its choices, and one key answers it. You can also write your own answer, go to the agent, or decline. The README has the two commands that connect them.
+- `tell_user`, a short message from an agent on your desktop.
+- Small functions as agent tools: ports, dates, timers, UUIDs, and your own platelets with `for_agents: yes`. A tool that changes something waits until you allow that one call.
+- Skills inside an allowed platelet are offered to agents as files to read. Nothing is installed.
+
+### Changed
+- A result without a second line stands in the middle of its row.
+
+### Fixed
+- Long text in the preview sometimes broke its lines too early.
+
+## [0.2.8] - 2026-12-31
+
+### Added
+- Saved prompts: `#` lists them, and Enter sends one to an open or a new agent. Save with `# review = Review my changes`, with Ctrl+S on a typed message, or on the new Prompts page of the settings. A small number shows how often you sent each one. Every prompt is a Markdown file of your own.
+- `@` shows your open agents, with those that wait for you first. Enter goes to the agent, Ctrl+Enter writes to it, and Alt+Enter tells you when it is idle. Two agents at work in the same folder get a warning.
+- Tripwires: `when parser is idle, tell docs to update the guide`, or `when parser needs me, tell me`. BloodType watches, acts once, and keeps them over a restart.
+
+### Changed
+- In the settings, Ctrl+3 opens Prompts, and the pages after it moved by one.
+
+### Fixed
+- Ctrl+Enter and Ctrl+comma did nothing in the bar on Linux. They work now.
+- A small function, such as `uuid`, sometimes did not answer the last letter that was typed.
+
+## [0.2.7] - 2026-12-31
+
+### Added
+- Platelets: small functions for the bar, and a way to add your own. A platelet is a folder with a `platelet.yml`, scripts, and, if you like, agent skills, specs, and docs. `specs/platelet.yml` is the contract.
+- Your own platelets run only after you allow them, in a sandbox that holds them to the folders, network, and programs they named. Change one byte, and BloodType asks again.
+- Port finder: `port 3000` shows which program uses the port, and a second Enter stops it. `ports` lists all.
+- Dates and time zones: `days until june 12`, `june 12 + 3 weeks`, `5pm london`, and `time in tokyo`.
+- Timers: `timer 10 min tea` rings even after a restart, and `timers` lists and stops them.
+- Quick links: a word of your own opens an address with the rest of the line in it, such as `gh blood`.
+- Generators: `uuid` and `password 24`. BloodType keeps neither.
+- Settings, Platelets: switch the built-in ones off, read what your own may touch, allow them or take that back, and edit quick links.
+- `blood-type platelet check`, `list`, `try`, and `contract`.
+
+## [0.2.6] - 2026-12-31
+
+### Added
+- A calculator. Type `12*4`, `100 + 16%`, `20% of 50`, `2^10`, or `sqrt(2)`, and the answer is the first result. Enter copies it, Alt+Enter copies the question with the answer, and Tab puts the answer in the bar to go on with.
+- Unit conversions, such as `72 kg in lb`, `350 F in C`, `5 ft 10 in in cm`, and `3 GB in MB`: length, mass, temperature, volume, area, speed, time, data, energy, pressure, power, and angle.
+- The menu of a converted answer also copies the number without its unit.
+
+Everything is calculated on your computer. Dates, phone numbers, and year ranges are searched as before; start with `=` to calculate them.
+
+## [0.2.5] - 2026-12-31
+
+### Added
+- The bar says which agent gets your message before you press Enter, and the panel names it again after delivery.
+- Open agents come first under their own heading, with what each is doing: idle, working, waiting for your answer or for permission, or in the background.
+- The preview of a chat shows its status, folder, ID, process, start, and last message. Codex chats show the model and the Git branch.
+- Two agents with the same name show a short ID. You can also find an agent by its ID, process number, or branch.
+- Codex chats that look open are marked "Probably open". Codex does not say which are open, so BloodType looks at the files its programs hold open, and misses some.
+
+### Changed
+- The list is read again every 5 seconds while it is shown. If the agent you chose closes, BloodType says so and waits for a second Enter.
+
+### Fixed
+- When two open agents share a name and Claude Code gives no address for the chosen one, the message is refused. Before, it could reach the other one.
+
+## [0.2.4] - 2026-12-31
+
+### Added
+- Send a message to Claude Code or Codex from the bar. Type `>` and your message, or choose the last row of any search. It goes to an open chat, a recent chat, or a new chat in one of your projects, on the command line or in the desktop app. Tab finds another place.
+- An open Claude Code chat gets the message through a small helper Claude, and its answer shows in BloodType. The helper may only pass messages, and BloodType checks that it passed yours on unchanged.
+- Settings, Search: Send at once, which can be turned off to only fill messages in, and places of your own, each a name and a command.
+
+Messages work on Linux and macOS, and only when Claude Code or Codex is installed. The Mac part is not run on a real Mac yet.
+
 ## [0.2.3] - 2026-12-31
 
 ### Added

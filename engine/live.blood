@@ -1,6 +1,6 @@
 namespace blood_type
 
-const LANES: u64 = 8
+const LANES: u64 = 13
 const LANES_END_NS: u64 = 5_000_000_000
 const LANES_LOOK_MS: i64 = 20
 
@@ -33,7 +33,7 @@ fn live_end(mail: Mail, at: Places) needs { std.sys.Fs, std.sys.Clock, std.sys.P
     }
 }
 
-pub fn live(at: Places, seat: Seat) needs { ui.WindowHost, Bell, Desk, FileIndex, Drives, Thumbs, ClipSource, Setup, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
+pub fn live(at: Places, seat: Seat, host: PlateletHost) needs { std.sys.Random, ui.WindowHost, Bell, Desk, FileIndex, Drives, Thumbs, ClipSource, Chats, Setup, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
     let program = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => fail .Broken { why: "BloodType cannot find its own program: ${kind.message()}" } }
     let loaded = load_settings(at)
     let mail = Mail.open()?
@@ -43,6 +43,7 @@ pub fn live(at: Places, seat: Seat) needs { ui.WindowHost, Bell, Desk, FileIndex
         note(at, "settings", [("note", why)])
     }
     s.shared.clips = ClipSource.present()
+    s.shared.chats = Chats.present()
     let tools = PreviewTools { home: at.home.clone(), program: program.clone() }
     note(at, "start", [("version", VERSION)])
     scope {
@@ -55,6 +56,11 @@ pub fn live(at: Places, seat: Seat) needs { ui.WindowHost, Bell, Desk, FileIndex
         let index = fork { index_lane(mail, at); mail.lane_ends() }
         let drive = fork { drive_lane(mail, at, program); mail.lane_ends() }
         let release = fork { release_lane(mail, at); mail.lane_ends() }
+        let chat = fork { chat_lane(mail, at, host); mail.lane_ends() }
+        let platelet = fork { platelet_lane(mail, at, host); mail.lane_ends() }
+        let typing = fork { typing_lane(mail, at, host); mail.lane_ends() }
+        let errand = fork { errand_lane(mail, at, host); mail.lane_ends() }
+        let forge = fork { forge_lane(mail, at, host); mail.lane_ends() }
         live_loop(mail, seat, at, mut s)
         mail.close_asks()
         live_end(mail, at)
@@ -66,6 +72,11 @@ pub fn live(at: Places, seat: Seat) needs { ui.WindowHost, Bell, Desk, FileIndex
         std.tasks.Task.join_ok(move index)
         std.tasks.Task.join_ok(move drive)
         std.tasks.Task.join_ok(move release)
+        std.tasks.Task.join_ok(move chat)
+        std.tasks.Task.join_ok(move platelet)
+        std.tasks.Task.join_ok(move typing)
+        std.tasks.Task.join_ok(move errand)
+        std.tasks.Task.join_ok(move forge)
     }
     mail.shut()
     note(at, "stop", [])

@@ -1,0 +1,263 @@
+namespace blood_type
+
+pub const CHAT_TEXT_MAX: u64 = 32_000
+pub const CHAT_OWN_MAX: u64 = 20
+pub const CHAT_MARK: str = "{message}"
+priv const CHAT_LINK_TERMINAL: u64 = 5_000
+priv const CHAT_LINK_APP: u64 = 14_000
+priv const CHAT_RECENT_MAX: u64 = 12
+priv const CHAT_ROWS_MAX: u64 = 200
+
+pub fn chat_text(value: str) -> str {
+    let typed = std.text.trim(value)
+    if typed.starts_with(">") { std.text.trim(typed[1..typed.len()]) } else { typed }
+}
+
+pub fn chat_way(place: ChatPlace, at_once: bool, bytes: u64) -> ChatWay {
+    if place.tool is .Own { return .Start }
+    match place.road {
+        .Relay => if at_once { .Relay } else { .Paste }
+        .App => if place.chat.is_empty() && bytes <= CHAT_LINK_APP { .Fill } else { .Paste }
+        .Terminal => if at_once { .Start } else if place.tool is .Claude && place.chat.is_empty() && bytes <= CHAT_LINK_TERMINAL { .Fill } else { .Paste }
+    }
+}
+
+pub fn chat_verb(way: ChatWay) -> Verb {
+    match way {
+        .Relay | .Start => .Send
+        .Fill => .Fill
+        .Paste => .Paste
+    }
+}
+
+pub fn chat_tool_name(tool: ChatTool) -> str {
+    match tool {
+        .Claude => "Claude Code"
+        .Codex => "Codex"
+        .Own => "Your command"
+    }
+}
+
+pub fn chat_road_name(place: ChatPlace) -> str {
+    if place.tool is .Own { return "in a terminal" }
+    if place.road is .App { "app" } else { "command line" }
+}
+
+pub fn chat_ago(at: i64, wall_s: i64) -> str {
+    let passed = std.num.max(wall_s - at, 0)
+    if at <= 0 { return "" }
+    if passed < 60 { return "just now" }
+    if passed < 3_600 { return "${passed / 60} min ago" }
+    if passed < 86_400 { return "${passed / 3_600} h ago" }
+    let days = passed / 86_400
+    if days == 1 { "yesterday" } else { "$days days ago" }
+}
+
+pub fn chat_explained(place: ChatPlace, way: ChatWay) -> str {
+    let tool = chat_tool_name(place.tool)
+    match way {
+        .Relay => "A small helper Claude passes your message on, then shows the answer here."
+        .Start => if place.tool is .Own { "Your command runs in a terminal with the message." } else if place.state is .Maybe { "Codex may have this chat open already. It opens a second time, in a new terminal." } else { "Sent at once, in a new terminal window." }
+        .Fill => if place.road is .App { "The $tool app opens with your message filled in. Press Enter there to send it." } else { "A terminal opens with your message filled in. Press Enter there to send it." }
+        .Paste => if place.road is .Relay { "Your message is copied. Paste it into the open chat." } else { "Your message is copied and the chat opens. Paste it there." }
+    }
+}
+
+pub fn chat_is_open(place: ChatPlace) -> bool { !(place.state is .Saved) }
+
+pub fn chat_short(place: ChatPlace) -> str {
+    if place.tool is .Own || place.chat.len() <= 8 { return place.chat.clone() }
+    if place.tool is .Codex { place.chat[place.chat.len() - 8..place.chat.len()].clone() } else { place.chat[0..8].clone() }
+}
+
+pub fn chat_state(place: ChatPlace, wall_s: i64) -> str {
+    match place.state {
+        .Saved => chat_ago(place.at, wall_s)
+        .Open => "Open"
+        .Idle => "Idle"
+        .Busy => "Working"
+        .Answer => "Waiting for your answer"
+        .Permission => "Waiting for permission"
+        .Waiting => "Waiting for you"
+        .Background => "In the background"
+        .Maybe => "Probably open"
+    }
+}
+
+pub fn chat_detail(place: ChatPlace, home: str, wall_s: i64) -> str {
+    let parts: Vec<str> = []
+    if place.tool is .Own {
+        parts.push(place.chat.clone())
+    } else {
+        let app = place.road is .App
+        if place.chat.is_empty() {
+            parts.push(if app { "App" } else { "Command line" })
+        } else {
+            let state = chat_state(place, wall_s)
+            if !state.is_empty() { parts.push(state) }
+        }
+        if !place.folder.is_empty() { parts.push(shown_folder(place.folder, home)) }
+        if !place.chat.is_empty() { parts.push(if app { "${chat_tool_name(place.tool)} app" } else { chat_tool_name(place.tool) }) }
+    }
+    std.text.join(parts, " · ")
+}
+
+pub fn chat_facts(place: ChatPlace, wall_s: i64) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if place.tool is .Own || place.chat.is_empty() { return out }
+    out.push(("Status", if place.state is .Saved { "Saved, not known to be open" } else { chat_state(place, wall_s) }))
+    out.push(("ID", place.chat.clone()))
+    if place.pid > 0 { out.push(("Process", "${place.pid}")) }
+    if place.began > 0 { out.push(("Started", chat_ago(place.began, wall_s))) }
+    if place.typed > 0 { out.push(("Last message", chat_ago(place.typed, wall_s))) }
+    if place.typed == 0 && !(place.road is .Relay) && place.at > 0 { out.push(("Last used", chat_ago(place.at, wall_s))) }
+    if !place.model.is_empty() { out.push(("Model", place.model.clone())) }
+    if !place.branch.is_empty() { out.push(("Branch", place.branch.clone())) }
+    out
+}
+
+pub fn chat_label(places: [ChatPlace], place: ChatPlace) -> str {
+    if place.tool is .Own || place.chat.is_empty() { return place.name.clone() }
+    for one in places {
+        if one.id != place.id && one.name == place.name && !one.chat.is_empty() && !(one.tool is .Own) { return "${place.name} · ${chat_short(place)}" }
+    }
+    place.name.clone()
+}
+
+pub fn chat_own_places(own: [OwnChat]) -> Vec<ChatPlace> {
+    [ChatPlace { id: "own ${one.name}", tool: .Own, road: .Terminal, name: one.name.clone(), folder: "", chat: one.command.clone() } for one in own]
+}
+
+priv fn chat_group(place: ChatPlace, first: str) -> i64 {
+    if place.id == first { return 0 }
+    if chat_is_open(place) { return 1 }
+    if place.tool is .Own { return 2 }
+    if place.chat.is_empty() { 4 } else { 3 }
+}
+
+priv fn chat_group_name(group: i64, picked: bool) -> str {
+    if group == 0 { return if picked { "Chosen" } else { "Last used" } }
+    if group == 1 { return "Open agents" }
+    if group == 2 { return "Your own places" }
+    if group == 3 { "Recent chats" } else { "New chat" }
+}
+
+priv fn chat_turn(recent: [str], id: str) -> i64 {
+    for i in 0..recent.len { if recent[i] == id { return i.to_i64() } }
+    1_000
+}
+
+priv fn chat_matches(words: [str], place: ChatPlace, detail: str) -> bool {
+    if words.len == 0 { return true }
+    let kind = if place.chat.is_empty() { "new" } else if chat_is_open(place) { "open agent" } else { "recent" }
+    let text = std.text.lower("${place.name} $detail $kind ${chat_road_name(place)} ${place.chat} ${place.pid} ${place.branch}")
+    for word in words {
+        if !text.contains(word) { return false }
+    }
+    true
+}
+
+pub fn chat_entry(place: ChatPlace, name: str, verb: Verb, detail: str) -> Entry {
+    Entry { kind: .Chat, id: place.id.clone(), name: name.clone(), detail: detail.clone(), path: "", icon: "", words: "", modified: place.at, verb }
+}
+
+pub struct ChatRow {
+    title: str
+    hit: Hit
+}
+
+pub fn chat_rows(places: [ChatPlace], pick: str, recent: [str], filter: str, home: str, wall_s: i64, at_once: bool, bytes: u64, picks: bool) -> Vec<ChatRow> {
+    let words = std.text.split_whitespace(std.text.lower(filter))
+    let first = pick.clone()
+    let best: i64 = 1_000
+    let open = false
+    for place in places { if chat_is_open(place) { open = true } }
+    if first.is_empty() && !open {
+        for place in places {
+            let turn = chat_turn(recent, place.id)
+            if turn < best {
+                best = turn
+                first = place.id.clone()
+            }
+        }
+    }
+    let ranked: Vec<(i64, i64, i64, Entry)> = []
+    for place in places {
+        let detail = chat_detail(place, home, wall_s)
+        if !chat_matches(words.view_of(), place, detail) { continue }
+        let verb = if picks { Verb.Pick } else { chat_verb(chat_way(place, at_once, bytes)) }
+        ranked.push((chat_group(place, first), chat_turn(recent, place.id), 0 - place.at, chat_entry(place, chat_label(places, place), verb, detail)))
+    }
+    ranked.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)).then(a.3.name.cmp(b.3.name)) }
+    ranked.truncate(CHAT_ROWS_MAX)
+    [ChatRow { title: chat_group_name(one.0, !pick.is_empty()), hit: Hit { entry: one.3.clone(), score: 0, marks: [] } } for one in ranked]
+}
+
+pub fn chat_used(mut recent: Vec<str>, id: str) {
+    let kept: Vec<str> = [id.clone()]
+    for one in recent {
+        if one != id && kept.len() < CHAT_RECENT_MAX { kept.push(one.clone()) }
+    }
+    recent = kept
+}
+
+pub fn chat_command(command: str, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let quote: u8 = 0
+    let begun = false
+    let from: u64 = 0
+    for i in 0..command.len() {
+        let b = command.byte(i)
+        let ends = quote == 0 && (b == ' ' || b == '\t')
+        let turns = (quote == 0 && (b == '"' || b == '\'')) || (quote != 0 && b == quote)
+        if !ends && !turns { continue }
+        if i > from {
+            word.push(command[from..i])
+            begun = true
+        }
+        from = i + 1
+        if turns {
+            quote = if quote == 0 { b } else { 0 }
+            begun = true
+        } else if begun {
+            out.push(word)
+            word = ""
+            begun = false
+        }
+    }
+    if command.len() > from {
+        word.push(command[from..command.len()])
+        begun = true
+    }
+    if begun { out.push(word) }
+    let placed = false
+    for i in 0..out.len() {
+        if out[i].contains(CHAT_MARK) {
+            out[i] = out[i].replace(CHAT_MARK, text)
+            placed = true
+        }
+    }
+    if !placed { out.push(text.clone()) }
+    out
+}
+
+pub fn chat_own_of(typed: str) -> Option<OwnChat> {
+    let at = typed.find("=") ?? 0
+    if at == 0 { return .None }
+    let name = std.text.trim(typed[0..at])
+    let command = std.text.trim(typed[at + 1..typed.len()])
+    if name.is_empty() || command.is_empty() { return .None }
+    .Some(OwnChat { name, command })
+}
+
+pub fn chat_own_problem(typed: str, own: [OwnChat]) -> str {
+    if std.text.trim(typed).is_empty() { return "" }
+    let .Some(made) = chat_own_of(typed) else { return "Write a name, an equals sign, and a command." }
+    if made.command == CHAT_MARK { return "Write a command before {message}." }
+    for one in own {
+        if one.name == made.name { return "You have a place with this name already." }
+    }
+    if own.len >= CHAT_OWN_MAX { return "You can save up to $CHAT_OWN_MAX places." }
+    ""
+}
