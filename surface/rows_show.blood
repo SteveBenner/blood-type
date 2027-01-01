@@ -13,6 +13,17 @@ priv fn rows_groups(s: blood_type.State) -> Vec<RowGroup> {
     if panel_typed(s).is_empty() { for one in s.shared.rings { out.push(ring_group(one)) } }
     if s.panel.mode is .Ring { return out }
     for one in agent_groups(send_places(s).view_of(), s.shared.tripwires.view_of(), panel_typed(s), s.shared.places.home, s.wall_s) { out.push(RowGroup { title: one.title.clone(), rows: one.rows.clone() }) }
+    if !panel_typed(s).is_empty() || !s.panel.send.settled || !s.shared.chats { return out }
+    let open = false
+    for place in send_places(s) { if chat_is_open(place) { open = true } }
+    let waits = send_waits(s)
+    if !waits.is_empty() {
+        out.push(RowGroup { title: "Your other computers", rows: [Row { note: "Another computer", ..row_plain("look-wait", "Looking on $waits", "Its agents show here in a moment", "chat") }] })
+        return out
+    }
+    let off = computers_off(s.shared.computers.view_of(), s.shared.settings.computers.view_of())
+    if !off.is_empty() { out.push(RowGroup { title: if open { "Your other computers" } else { "No agent is open here. Look on another computer" }, rows: agent_far_rows(off.view_of()) }) }
+    if !open { out.push(RowGroup { title: if off.is_empty() { send_covers(s) } else { "Or start one here" }, rows: [Row { note: "New agent", ..row_make("agent-new", "Start a new agent", "Write a message, then choose the app", "chat", [RowAct { label: "Write", act: RowDo.Fill { text: "> " } }]) }] }) }
     out
 }
 
@@ -104,13 +115,13 @@ pub fn prompt_kept(mut s: blood_type.State, name: str) {
     panel_say(mut s, "Prompt saved")
 }
 
-pub fn prompt_send(mut s: blood_type.State, name: str) {
+pub fn prompt_send(mut s: blood_type.State, name: str, text: str) {
     let .Some(one) = prompt_find(s.shared.prompts.view_of(), name) else { return }
-    if one.text.is_empty() {
+    if text.is_empty() {
         s.panel.failure = "${one.name} is empty. Write its text first."
         return
     }
-    s.panel.send.message = one.text.clone()
+    s.panel.send.message = text.clone()
     s.panel.send.prompt = one.name.clone()
     s.panel.send.fresh = false
     s.panel.send.seeking = true
@@ -129,15 +140,15 @@ pub fn flight_chat(mut s: blood_type.State, title: str, text: str) {
     row_fill(mut s, "")
 }
 
-pub fn prompt_draft(mut s: blood_type.State, name: str) {
+pub fn prompt_draft(mut s: blood_type.State, name: str, text: str) {
     let .Some(one) = prompt_find(s.shared.prompts.view_of(), name) else { return }
     if !s.shared.chats { return }
-    if prompt_is_long(one.text) || one.text.is_empty() {
-        prompt_send(mut s, name)
+    if prompt_is_long(text) || text.is_empty() {
+        prompt_send(mut s, name, text)
         return
     }
     s.panel.send.drafted = one.name.clone()
-    row_fill(mut s, "> ${one.text}")
+    row_fill(mut s, "> $text")
 }
 
 pub fn prompt_from_message(mut s: blood_type.State) {

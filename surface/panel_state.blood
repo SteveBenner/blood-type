@@ -164,6 +164,7 @@ pub struct SendState {
     far: Vec<SendFar> = []
     claude: Vec<ChatPlace> = []
     codex: Vec<ChatPlace> = []
+    apps: Vec<ChatPlace> = []
     asked_at: u64 = 0
     loading: bool = false
     trouble: str = ""

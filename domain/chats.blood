@@ -5,6 +5,10 @@ pub const CHAT_OWN_MAX: u64 = 20
 pub const CHAT_MARK: str = "{message}"
 priv const CHAT_LINK_TERMINAL: u64 = 5_000
 priv const CHAT_LINK_APP: u64 = 14_000
+priv const CHAT_LINK_WEB: u64 = 6_000
+pub const CHAT_GROK_BUILD: str = "Grok Build"
+pub const CHAT_FAR: str = "far-on "
+priv const CHAT_NEW: str = "Start a new agent"
 priv const CHAT_RECENT_MAX: u64 = 12
 priv const CHAT_ROWS_MAX: u64 = 200
 priv const CHAT_OPEN_FIRST: u64 = 4
@@ -18,7 +22,8 @@ pub fn chat_way(place: ChatPlace, at_once: bool, bytes: u64) -> ChatWay {
     if place.tool is .Own { return .Start }
     match place.road {
         .Relay => if at_once { .Relay } else { .Paste }
-        .App => if place.chat.is_empty() && bytes <= CHAT_LINK_APP { .Fill } else { .Paste }
+        .Web => if (place.tool is .Claude || place.tool is .Grok) && bytes <= CHAT_LINK_WEB { .Fill } else { .Paste }
+        .App => if (place.tool is .Grok && place.name != CHAT_GROK_BUILD) || (place.tool is .Antigravity && bytes > CHAT_LINK_WEB) { .Paste } else if place.chat.is_empty() && bytes <= CHAT_LINK_APP { .Fill } else { .Paste }
         .Terminal => if at_once { .Start } else if place.tool is .Claude && place.host.is_empty() && place.chat.is_empty() && bytes <= CHAT_LINK_TERMINAL { .Fill } else { .Paste }
     }
 }
@@ -35,13 +40,43 @@ pub fn chat_tool_name(tool: ChatTool) -> str {
     match tool {
         .Claude => "Claude Code"
         .Codex => "Codex"
+        .Grok => "Grok"
+        .Gemini => "Gemini"
+        .Antigravity => "Antigravity"
         .Own => "Your command"
     }
 }
 
 pub fn chat_road_name(place: ChatPlace) -> str {
     if place.tool is .Own { return "in a terminal" }
+    if place.road is .Web { return "web" }
     if place.road is .App { "app" } else { "command line" }
+}
+
+priv fn chat_site(tool: ChatTool) -> str {
+    match tool {
+        .Claude => "claude.ai"
+        .Codex => "chatgpt.com"
+        .Grok => "grok.com"
+        .Gemini => "gemini.google.com"
+        .Antigravity | .Own => ""
+    }
+}
+
+pub fn chat_web_places() -> Vec<ChatPlace> {
+    let out: Vec<ChatPlace> = []
+    for (tool, word) in [(ChatTool.Claude, "claude"), (ChatTool.Codex, "codex"), (ChatTool.Grok, "grok"), (ChatTool.Gemini, "gemini")] {
+        out.push(ChatPlace { id: "new $word web", tool, road: .Web, name: "${chat_tool_name(tool)} on the web", folder: "" })
+    }
+    out
+}
+
+priv fn chat_new_kind(place: ChatPlace) -> str {
+    match place.road {
+        .Web => chat_site(place.tool)
+        .App => if place.tool is .Codex { "ChatGPT desktop app" } else if place.tool is .Claude { "Claude desktop app" } else { "Desktop app" }
+        .Relay | .Terminal => "Command line"
+    }
 }
 
 pub fn chat_ago(at: i64, wall_s: i64) -> str {
@@ -59,8 +94,8 @@ pub fn chat_explained(place: ChatPlace, way: ChatWay) -> str {
     match way {
         .Relay => "A small helper Claude passes your message on, then shows the answer here."
         .Start => if place.tool is .Own { "Your command runs in a terminal with the message." } else if place.state is .Maybe { "Codex may have this chat open already. It opens a second time, in a new terminal." } else { "Sent at once, in a new terminal window${if place.computer.is_empty() { "" } else { " that is connected to ${place.computer}" }}." }
-        .Fill => if place.road is .App { "The $tool app opens with your message filled in. Press Enter there to send it." } else { "A terminal opens with your message filled in. Press Enter there to send it." }
-        .Paste => if place.road is .Relay { "Your message is copied. Paste it into the open chat." } else { "Your message is copied and the chat opens. Paste it there." }
+        .Fill => if place.road is .Web { "${chat_site(place.tool)} opens in your browser with your message filled in. You send it there." } else if place.road is .App { "The $tool app opens with your message filled in. Press Enter there to send it." } else { "A terminal opens with your message filled in. Press Enter there to send it." }
+        .Paste => if place.road is .Web { "Your message is copied, and ${chat_site(place.tool)} opens in your browser. Paste it there." } else if place.road is .Relay { "Your message is copied. Paste it into the open chat." } else { "Your message is copied and the chat opens. Paste it there." }
     }
 }
 
@@ -92,7 +127,7 @@ pub fn chat_detail(place: ChatPlace, home: str, wall_s: i64) -> str {
     } else {
         let app = place.road is .App
         if place.chat.is_empty() {
-            parts.push(if app { "App" } else { "Command line" })
+            parts.push(chat_new_kind(place))
         } else {
             let state = chat_state(place, wall_s)
             if !state.is_empty() { parts.push(state) }
@@ -137,7 +172,7 @@ priv fn chat_nearest(places: [ChatPlace]) -> Vec<str> {
         if place.tool is .Own || !place.chat.is_empty() { continue }
         let known = false
         for i in 0..best.len() {
-            if best[i].tool != place.tool || best[i].road != place.road || best[i].host != place.host { continue }
+            if best[i].tool != place.tool || best[i].road != place.road || best[i].host != place.host || (place.folder.is_empty() && best[i].name != place.name) { continue }
             known = true
             if place.at > best[i].at { best[i] = place.clone() }
         }
@@ -148,8 +183,15 @@ priv fn chat_nearest(places: [ChatPlace]) -> Vec<str> {
 
 priv fn chat_kind_turn(place: ChatPlace) -> i64 {
     let far: i64 = if place.host.is_empty() { 0 } else { 4 }
-    let codex: i64 = if place.tool is .Codex { 2 } else { 0 }
-    far + codex + (if place.road is .App { 1 } else { 0 })
+    let kind: i64 = match place.tool {
+        .Claude => 0
+        .Codex => 2
+        .Grok => 12
+        .Gemini => 14
+        .Antigravity => 10
+        .Own => 16
+    }
+    far * 2 + kind + (if place.road is .App { 1 } else { 0 }) + (if place.road is .Web { 20 } else { 0 })
 }
 
 priv fn chat_group(place: ChatPlace, first: str, near: Vec<str>) -> i64 {
@@ -163,10 +205,10 @@ priv fn chat_group(place: ChatPlace, first: str, near: Vec<str>) -> i64 {
 priv fn chat_group_name(group: i64, picked: bool) -> str {
     if group == 0 { return if picked { "Chosen" } else { "Last used" } }
     if group == 1 { return "Open agents" }
-    if group == 2 { return "New chat" }
+    if group == 2 { return CHAT_NEW }
     if group == 3 { return "Your own places" }
     if group == 4 { return "More open agents" }
-    if group == 5 { "Recent chats" } else { "New chat in another folder" }
+    if group == 5 { "Recent chats" } else { "New agent in another folder" }
 }
 
 priv fn chat_turn(recent: [str], id: str) -> i64 {
@@ -229,6 +271,22 @@ pub fn chat_rows(places: [ChatPlace], pick: str, recent: [str], filter: str, hom
     }
     ranked.truncate(CHAT_ROWS_MAX)
     [ChatRow { title: chat_group_name(one.0, !pick.is_empty()), hit: Hit { entry: one.3.clone(), score: 0, marks: [] } } for one in ranked]
+}
+
+pub fn chat_offered(rows: [ChatRow], off: [Computer]) -> Vec<ChatRow> {
+    let at: u64 = 0
+    for i in 0..rows.len { if rows[i].title == CHAT_NEW { at = i + 1 } }
+    let out: Vec<ChatRow> = []
+    for i in 0..rows.len + 1 {
+        if i == at {
+            for one in off {
+                let entry = Entry { kind: .Chat, id: "$CHAT_FAR${one.ssh}", name: "Look for agents on ${one.name}", detail: "Switches it on. Uses ssh with your keys", path: "", icon: "", words: "", verb: .Pick }
+                out.push(ChatRow { title: "Your other computers", hit: Hit { entry, score: 0, marks: [] } })
+            }
+        }
+        if i < rows.len { out.push(rows[i].clone()) }
+    }
+    out
 }
 
 pub fn chat_used(mut recent: Vec<str>, id: str) {

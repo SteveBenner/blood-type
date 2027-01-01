@@ -10,10 +10,11 @@ fn chat_trouble(before: str, list: ChatList) -> str {
 fn chat_find(mail: Mail) needs { Chats, std.sys.Net } {
     let claude = Chats.claude_places()
     let trouble = chat_trouble("", claude)
-    mail.answer(.ChatsFound { places: claude.places.clone(), codex: false, done: false, trouble: trouble.clone() })
+    mail.answer(.ChatsFound { places: claude.places.clone(), from: .Claude, done: false, trouble: trouble.clone() })
+    mail.answer(.ChatsFound { places: Chats.app_places(), from: .Grok, done: false, trouble: trouble.clone() })
     let codex = Chats.codex_places()
     trouble = chat_trouble(trouble, codex)
-    mail.answer(.ChatsFound { places: codex.places.clone(), codex: true, done: true, trouble })
+    mail.answer(.ChatsFound { places: codex.places.clone(), from: .Codex, done: true, trouble })
 }
 
 fn chat_send(mail: Mail, d: TripwireDesk, at: Places, place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) needs { Chats, std.sys.Fs, std.sys.Clock, std.sys.Net } {

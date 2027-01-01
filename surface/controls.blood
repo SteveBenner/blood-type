@@ -73,6 +73,16 @@ pub fn settings_text(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Fa
     k.ink(mut v, text, face, color, ui.Rect.new(k.u(x), k.u(y), k.u(w), k.line(face)), align, ui.tokens.Cut.Right)
 }
 
+pub fn settings_braced(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face, color: ui.Color, x: f32, y: f32, w: f32) {
+    let before = ""
+    let edge = settings_width(k, mut v, "|", face)
+    for (part, blank) in brace_parts(text) {
+        let at = if before.is_empty() { 0.0 } else { settings_width(k, mut v, "$before|", face) - edge }
+        if at < w { settings_text(k, mut v, part, face, if blank { k.blank } else { color }, x + at, y, w - at, .Left) }
+        before.push(part)
+    }
+}
+
 pub fn settings_path_text(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, face: Face, color: ui.Color, x: f32, y: f32, w: f32, align: ui.TextAlign) {
     k.ink(mut v, text, face, color, ui.Rect.new(k.u(x), k.u(y), k.u(w), k.line(face)), align, ui.tokens.Cut.Left)
 }

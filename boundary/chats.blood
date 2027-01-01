@@ -70,6 +70,8 @@ struct ChatsHelper {
 
 struct ChatsDesk {
     helpers: std.Vec<ChatsHelper>
+    apps: Vec<ChatPlace> = []
+    apps_at: u64 = 0
 }
 
 const CHATS_BREW: str = "linuxbrew/.linuxbrew/bin"
@@ -130,12 +132,7 @@ fn chats_app(host: ChatsHost, tool: ChatTool) -> bool needs { std.sys.Fs, std.sy
         if claude { return chats_there("/Applications/Claude.app") || chats_there("${host.home}/Applications/Claude.app") }
         return chats_there("/Applications/ChatGPT.app") || chats_there("/Applications/Codex.app") || chats_there("${host.home}/Applications/ChatGPT.app")
     }
-    let scheme = if claude { "x-scheme-handler/claude" } else { "x-scheme-handler/codex" }
-    let asked: Result<Output, Trouble> = try run_in([linux_tool("xdg-mime"), "query", "default", scheme], host.env.view_of(), CHATS_NAME_CHARS * 8, CHATS_LIST_MS, { => false })
-    match asked {
-        .Ok(answer) => answer.ok() && !std.text.trim(answer.text()).is_empty()
-        .Err(_) => false
-    }
+    chats_handler(host, if claude { "claude" } else { "codex" })
 }
 
 fn chats_tail(path: str) -> str needs { std.sys.Fs } {
@@ -515,6 +512,14 @@ fn chats_begin(host: ChatsHost, place: ChatPlace, text: str, way: ChatWay, start
         chats_terminal(host, host.home, argv.view_of(), startup)?
         return
     }
+    if place.road is .Web {
+        chats_link(host, chats_web_link(place.tool, if way is .Fill { text.clone() } else { "" }), startup, place.name)?
+        return
+    }
+    if place.tool is .Grok || place.tool is .Antigravity {
+        chats_open_app(host, place, if way is .Fill { text.clone() } else { "" }, startup)?
+        return
+    }
     if place.road is .App {
         chats_link(host, chats_app_link(place, if way is .Fill { text.clone() } else { "" }), startup, "the ${chat_tool_name(place.tool)} app")?
         return
@@ -737,7 +742,7 @@ fn chats_hear(mut desk: ChatsDesk) -> Vec<ChatNews> needs { std.sys.Process, std
 
 fn chats_close(move held: std.sync.Mutex<ChatsDesk>) needs { std.sys.Process } {
     let desk = std.sync.Mutex.into_inner(move held)
-    let ChatsDesk { helpers } = desk
+    let ChatsDesk { helpers, apps: _, apps_at: _ } = desk
     helpers.drain_with({ move helper => chats_end(move helper) })
 }
 
@@ -747,7 +752,7 @@ pub layer Chats.Local(move env: std.sys.EnvMap, mac: bool): Chats needs { std.sy
     defer chats_close(move desk)
 
     fn present() -> bool {
-        !chats_find(host, "claude").is_empty() || !chats_find(host, "codex").is_empty() || chats_app(host, .Claude) || chats_app(host, .Codex)
+        !chats_find(host, "claude").is_empty() || !chats_find(host, "codex").is_empty() || chats_app(host, .Claude) || chats_app(host, .Codex) || chats_browser(host)
     }
 
     fn maker() -> ChatMaker {
@@ -768,6 +773,8 @@ pub layer Chats.Local(move env: std.sys.EnvMap, mac: bool): Chats needs { std.sy
             .Err(why) => ChatList { trouble: .Some(why) }
         }
     }
+
+    fn app_places() -> Vec<ChatPlace> { std.sync.Mutex.with(desk, { mut held => chats_apps(host, mut held) }) }
 
     fn codex_places() -> ChatList { chats_codex(host) }
 

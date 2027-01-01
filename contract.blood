@@ -1,6 +1,6 @@
 namespace blood_type
 
-pub const VERSION: str = "0.2.14"
+pub const VERSION: str = "0.2.15"
 pub const PAGE_ROWS: u64 = 60
 pub const CHOICE_TERMINAL: str = "blood-type:terminal"
 pub const NAMES_CAP: u64 = 250_000
@@ -391,10 +391,10 @@ pub shareable service ClipSource {
 }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum ChatTool { Claude, Codex, Own }
+pub enum ChatTool { Claude, Codex, Grok, Gemini, Antigravity, Own }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum ChatRoad { Relay, Terminal, App }
+pub enum ChatRoad { Relay, Terminal, App, Web }
 
 @derive(std.Eq, Copy, std.Show)
 pub enum ChatState { Saved, Open, Idle, Busy, Answer, Permission, Waiting, Background, Maybe }
@@ -461,6 +461,7 @@ pub shareable service Chats {
     fn maker() -> ChatMaker
     fn claude_places() -> ChatList
     fn claude_open() -> ChatList
+    fn app_places() -> Vec<ChatPlace>
     fn codex_places() -> ChatList
     fn computers() -> Vec<Computer>
     fn far_open(one: Computer) -> ChatList
@@ -506,6 +507,7 @@ pub layer Chats.None: Chats {
     fn present() -> bool { false }
     fn claude_places() -> ChatList { ChatList {} }
     fn claude_open() -> ChatList { ChatList {} }
+    fn app_places() -> Vec<ChatPlace> { [] }
     fn codex_places() -> ChatList { ChatList {} }
     fn computers() -> Vec<Computer> { [] }
     fn far_open(_one: Computer) -> ChatList { ChatList {} }

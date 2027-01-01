@@ -1,7 +1,7 @@
 namespace blood_type
 
 priv const PROMPTS_TOP: f32 = 76.0
-priv const PROMPTS_LIST: f32 = 232.0
+priv const PROMPTS_LIST: f32 = 288.0
 priv const PROMPT_ROW: f32 = 52.0
 
 pub fn prompts_height(s: State) -> f32 { PROMPTS_LIST + std.num.max(s.shared.prompts.len(), 1).to_f32() * PROMPT_ROW + 48.0 }
@@ -56,11 +56,15 @@ pub fn draw_prompts(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
     let _ = settings_group(k, mut v, PROMPTS_TOP, if was.is_empty() { "New prompt" } else { "Change “$was”" })
     let fault = prompt_field_fault(s)
     let empty = std.text.trim(s.settings.prompt_field.value).is_empty()
-    settings_input(s, k, mut v, .PromptInput, s.settings.prompt_field, "review = Review my unsaved changes and name the three biggest risks", 0.0, PROMPTS_TOP + 48.0, if was.is_empty() { 584.0 } else { 496.0 }, .Body, false, "prompt")
+    settings_input(s, k, mut v, .PromptInput, s.settings.prompt_field, "name = The prompt, with {blanks} if you like", 0.0, PROMPTS_TOP + 48.0, if was.is_empty() { 584.0 } else { 496.0 }, .Body, false, "prompt")
     if !was.is_empty() { settings_button(s, k, mut v, .PromptStop, "Cancel", 504.0, PROMPTS_TOP + 48.0, 80.0, .Quiet, false, k.canvas, "") }
     settings_button(s, k, mut v, .PromptSave, "Save", 592.0, PROMPTS_TOP + 48.0, 80.0, .Primary, !fault.is_empty(), k.canvas, "")
-    let told = if !s.settings.prompt_note.is_empty() { s.settings.prompt_note.clone() } else if empty || fault.is_empty() { if was.is_empty() { "For a prompt with several lines, save its first line, then open its file." } else { "Leave the text empty to change only the name." } } else { fault }
+    let told = if !s.settings.prompt_note.is_empty() { s.settings.prompt_note.clone() } else if empty || fault.is_empty() { if was.is_empty() { "Write a name, =, and the prompt. A word in braces is a blank to fill in. For several lines, save the first, then open its file." } else { "Leave the text empty to change only the name." } } else { fault }
     settings_text(k, mut v, told, .Meta, if s.settings.prompt_note.is_empty() { k.text_quiet } else { k.danger }, 0.0, PROMPTS_TOP + 84.0, 672.0, .Left)
+    settings_text(k, mut v, "Example", .Meta, k.text_quiet, 0.0, PROMPTS_TOP + 112.0, 72.0, .Left)
+    settings_braced(k, mut v, PROMPT_EXAMPLE, .Code, k.text, 72.0, PROMPTS_TOP + 110.0, 600.0)
+    settings_text(k, mut v, "In the bar", .Meta, k.text_quiet, 0.0, PROMPTS_TOP + 136.0, 72.0, .Left)
+    settings_braced(k, mut v, PROMPT_EXAMPLE_USE, .Code, k.text, 72.0, PROMPTS_TOP + 134.0, 600.0)
     let _ = settings_group(k, mut v, PROMPTS_LIST - 48.0, "Your prompts")
     let _ = settings_quiet_right(s, k, mut v, .PromptsFolder, "Open the folder", 672.0, PROMPTS_LIST - 30.0, .Quiet, false, k.canvas, "")
     if s.shared.prompts.is_empty() { settings_text(k, mut v, "None yet.", .Meta, k.text_quiet, 0.0, PROMPTS_LIST + 4.0, 672.0, .Left) }

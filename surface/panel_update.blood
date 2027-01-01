@@ -511,7 +511,7 @@ priv fn panel_tab(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, ba
         if row.acts.is_empty() { return }
         match row.acts[0u64].act {
             .Fill { text } => panel_type(mut s, mut cmds, text),
-            .Prompt { name } => prompt_draft(mut s, name),
+            .Prompt { name, text } => prompt_draft(mut s, name, text),
             .Visit { id } | .Message { id } => agent_message(mut s, id),
             _ => (),
         }
@@ -965,7 +965,7 @@ pub fn panel_hear(mut s: blood_type.State, answer: blood_type.Answer) {
             s.panel.failure = "$name was not moved to the Trash. $reason"
         },
         .Choices { serial, choices } => menu_hear(mut s, serial, choices),
-        .ChatsFound { places, codex, done, trouble } => send_found(mut s, places, codex, done, trouble),
+        .ChatsFound { places, from, done, trouble } => send_found(mut s, places, from, done, trouble),
         .FarFound { ssh, places, reached, trouble } => send_far(mut s, SendFar { ssh: ssh.clone(), places: places.clone(), reached, trouble: trouble.clone() }),
         .TypedSeen { lines } => past_seen(mut s, lines),
         .ChatFailed { place, text, why } => send_failed(mut s, place, text, why),

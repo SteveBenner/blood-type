@@ -1,7 +1,7 @@
 namespace blood_type
 
 priv const COMMANDS_TOP: f32 = 76.0
-priv const COMMANDS_LIST: f32 = 232.0
+priv const COMMANDS_LIST: f32 = 288.0
 priv const COMMAND_ROW: f32 = 52.0
 priv const SEARCH_ROW: f32 = 36.0
 priv const SEARCH_HEAD: f32 = 52.0
@@ -100,11 +100,15 @@ priv fn commands_own_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
     let _ = settings_group(k, mut v, COMMANDS_TOP, if was.is_empty() { "New command" } else { "Change “$was”" })
     let fault = command_field_fault(s)
     let empty = std.text.trim(s.settings.command_field.value).is_empty()
-    settings_input(s, k, mut v, .CommandInput, s.settings.command_field, "docs My docs = https://example.com/search?q={text} then app Files", 0.0, COMMANDS_TOP + 48.0, if was.is_empty() { 584.0 } else { 496.0 }, .Code, false, "command")
+    settings_input(s, k, mut v, .CommandInput, s.settings.command_field, "word Name = step then step", 0.0, COMMANDS_TOP + 48.0, if was.is_empty() { 584.0 } else { 496.0 }, .Code, false, "command")
     if !was.is_empty() { settings_button(s, k, mut v, .CommandStop, "Cancel", 504.0, COMMANDS_TOP + 48.0, 80.0, .Quiet, false, k.canvas, "") }
     settings_button(s, k, mut v, .CommandSave, "Save", 592.0, COMMANDS_TOP + 48.0, 80.0, .Primary, !fault.is_empty(), k.canvas, "")
     let told = if !s.settings.command_note.is_empty() { s.settings.command_note.clone() } else if empty || fault.is_empty() { "Steps: an address, app, run, start, terminal, platelet, copy, say, or type. Join them with “then”." } else { fault }
     settings_text(k, mut v, told, .Meta, if s.settings.command_note.is_empty() { k.text_quiet } else { k.danger }, 0.0, COMMANDS_TOP + 84.0, 672.0, .Left)
+    settings_text(k, mut v, "Example", .Meta, k.text_quiet, 0.0, COMMANDS_TOP + 112.0, 72.0, .Left)
+    settings_braced(k, mut v, COMMAND_EXAMPLE, .Code, k.text, 72.0, COMMANDS_TOP + 110.0, 600.0)
+    settings_text(k, mut v, "In the bar", .Meta, k.text_quiet, 0.0, COMMANDS_TOP + 136.0, 72.0, .Left)
+    settings_braced(k, mut v, COMMAND_EXAMPLE_USE, .Code, k.text, 72.0, COMMANDS_TOP + 134.0, 600.0)
     let _ = settings_group(k, mut v, COMMANDS_LIST - 48.0, "Your commands")
     let _ = settings_quiet_right(s, k, mut v, .CommandsFolder, "Open the folder", 672.0, COMMANDS_LIST - 30.0, .Quiet, false, k.canvas, "")
     if s.shared.commands.is_empty() { settings_text(k, mut v, "None yet.", .Meta, k.text_quiet, 0.0, COMMANDS_LIST + 4.0, 672.0, .Left) }

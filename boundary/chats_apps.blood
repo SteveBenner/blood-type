@@ -1,0 +1,90 @@
+namespace blood_type
+
+const CHATS_APPS_NS: u64 = 60_000_000_000
+const CHATS_APPS_MAX: u64 = 3
+const CHATS_ANTIGRAVITY: str = "antigravity://open"
+const CHATS_GROK_BUILD: str = "cursor://anysphere.cursor-deeplink/prompt"
+const CHATS_GROK_APP: str = "new grok app "
+
+fn chats_handler(host: ChatsHost, scheme: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let asked: Result<Output, Trouble> = try run_in([linux_tool("xdg-mime"), "query", "default", "x-scheme-handler/$scheme"], host.env.view_of(), CHATS_NAME_CHARS * 8, CHATS_LIST_MS, { => false })
+    match asked {
+        .Ok(answer) => answer.ok() && !std.text.trim(answer.text()).is_empty()
+        .Err(_) => false
+    }
+}
+
+fn chats_setting(host: ChatsHost, key: str) -> str {
+    for one in host.env { if one.starts_with("$key=") { return one[key.len() + 1..one.len()].clone() } }
+    ""
+}
+
+fn chats_browser(host: ChatsHost) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } { host.mac || chats_handler(host, "https") }
+
+fn chats_grok(host: ChatsHost) -> Vec<ChatPlace> needs { std.sys.Fs } {
+    let found: Vec<(str, str)> = []
+    if host.mac {
+        for folder in ["/Applications", "${host.home}/Applications"] {
+            for name in ["Grok", "Grok Bot", "Grok Build"] { if chats_there("$folder/$name.app") { found.push((name.clone(), "$folder/$name.app")) } }
+        }
+    } else {
+        let own = chats_setting(host, "XDG_DATA_HOME")
+        let shared = chats_setting(host, "XDG_DATA_DIRS")
+        let roots: Vec<str> = [if own.starts_with("/") { own } else { "${host.home}/.local/share" }]
+        for dir in std.text.split(if shared.is_empty() { "/usr/local/share:/usr/share" } else { shared }, ":") { if dir.starts_with("/") { roots.push(dir.clone()) } }
+        let none: Vec<str> = []
+        let listed: Result<AppsScan, Trouble> = try desktop_scan(roots.view_of(), none.view_of(), none.view_of(), host.dirs.view_of())
+        if listed is .Ok(scan) { for app in scan.apps { if "${std.text.lower(app.name)} ".starts_with("grok ") { found.push((app.name.clone(), app.path.clone())) } } }
+    }
+    let out: Vec<ChatPlace> = []
+    for pair in found {
+        let (name, path) = pair.clone()
+        if out.len() < CHATS_APPS_MAX { out.push(ChatPlace { id: "$CHATS_GROK_APP$path", tool: .Grok, road: .App, name, folder: "" }) }
+    }
+    out
+}
+
+fn chats_apps_seen(host: ChatsHost) -> Vec<ChatPlace> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let out: Vec<ChatPlace> = []
+    let there = if host.mac { chats_there("/Applications/Antigravity.app") || chats_there("${host.home}/Applications/Antigravity.app") } else { chats_handler(host, "antigravity") }
+    if there { out.push(ChatPlace { id: "new antigravity app", tool: .Antigravity, road: .App, name: "Antigravity", folder: "" }) }
+    for one in chats_grok(host) { out.push(one.clone()) }
+    if chats_browser(host) { for one in chat_web_places() { out.push(one.clone()) } }
+    out
+}
+
+fn chats_apps(host: ChatsHost, mut desk: ChatsDesk) -> Vec<ChatPlace> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let now = std.sys.Clock.now()
+    if desk.apps_at == 0 || now > desk.apps_at + CHATS_APPS_NS {
+        desk.apps = chats_apps_seen(host)
+        desk.apps_at = now
+    }
+    desk.apps.clone()
+}
+
+fn chats_web_link(tool: ChatTool, text: str) -> str {
+    let words = chats_coded(text)
+    match tool {
+        .Claude => if text.is_empty() { "https://claude.ai/code" } else { "https://claude.ai/code?prompt=$words" }
+        .Grok => if text.is_empty() { "https://grok.com/" } else { "https://grok.com/?q=$words" }
+        .Gemini => "https://gemini.google.com/app"
+        .Codex | .Antigravity | .Own => "https://chatgpt.com/codex"
+    }
+}
+
+fn chats_with(address: str, key: str, text: str) -> str { if text.is_empty() { address.clone() } else { "$address?$key=${chats_coded(text)}" } }
+
+fn chats_open_app(host: ChatsHost, place: ChatPlace, text: str, startup: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    if place.tool is .Antigravity {
+        chats_link(host, chats_with(CHATS_ANTIGRAVITY, "prompt", text), startup, "the Antigravity app")?
+        return
+    }
+    if !text.is_empty() {
+        chats_link(host, chats_with(CHATS_GROK_BUILD, "text", text), startup, "the ${place.name} app")?
+        return
+    }
+    let path = place.id[CHATS_GROK_APP.len()..place.id.len()].clone()
+    if !chats_there(path) { fail .Missing { what: "the ${place.name} app" } }
+    let argv: Vec<str> = if host.mac { ["/usr/bin/open", path] } else { [linux_tool("gio"), "launch", path] }
+    chats_launch(host, argv.view_of(), startup, "starting the ${place.name} app", "the ${place.name} app did not start")?
+}

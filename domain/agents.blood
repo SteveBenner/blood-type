@@ -53,6 +53,10 @@ priv fn agent_row(places: [ChatPlace], place: ChatPlace, home: str, wall_s: i64)
     Row { body: std.text.join(facts, "\n"), note: chat_tool_name(place.tool), ..row_make("agent/${place.id}", name, std.text.join(parts, " · "), if other.is_empty() { "chat" } else { "warn" }, acts) }
 }
 
+pub fn agent_far_rows(off: [Computer]) -> Vec<Row> {
+    [Row { body: "BloodType lists the agents, chats, and projects there.\n\nIt uses ssh with your own keys and never asks for a password.\n\nSettings, Search switches it off again.", note: "Another computer", ..row_make("look-on/${one.ssh}", "Look for agents on ${one.name}", "Switches it on. Uses ssh with your keys", "chat", [RowAct { label: "Look there", act: RowDo.LookOn { ssh: one.ssh.clone() } }]) } for one in off]
+}
+
 pub fn agent_groups(places: [ChatPlace], held: [Tripwire], filter: str, home: str, wall_s: i64) -> Vec<RowGroup> {
     let words = std.text.split_whitespace(std.text.lower(filter))
     let ranked: Vec<(u64, i64, Row)> = []

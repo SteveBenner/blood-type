@@ -102,7 +102,8 @@ pub fn row_do(mut s: blood_type.State, entry: Entry, act: RowDo) {
             s.shared.wish(Wish.Open { entry: action, verb: .Run, query: "" })
             panel_close(mut s)
         },
-        .Prompt { name } => prompt_send(mut s, name),
+        .Prompt { name, text } => prompt_send(mut s, name, text),
+        .LookOn { ssh } => far_switch(mut s, ssh),
         .KeepPrompt { name, text } => s.shared.ask(Ask.KeepPrompt { name: name.clone(), text: text.clone(), was: "" }),
         .Visit { id } => agent_visit(mut s, id),
         .Message { id } => agent_message(mut s, id),

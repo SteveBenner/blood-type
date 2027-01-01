@@ -12,6 +12,7 @@ pub fn send_places(s: blood_type.State) -> Vec<ChatPlace> {
     let out = chat_own_places(s.shared.settings.own_chats.view_of())
     for place in s.panel.send.claude { out.push(place.clone()) }
     for place in s.panel.send.codex { out.push(place.clone()) }
+    for place in s.panel.send.apps { out.push(place.clone()) }
     for one in s.panel.send.far { if computer_on(s.shared.settings.computers.view_of(), one.ssh) { for place in one.places { out.push(place.clone()) } } }
     out
 }
@@ -25,7 +26,39 @@ pub fn send_label(s: blood_type.State, place: ChatPlace) -> str { chat_label(sen
 
 pub fn send_target(s: blood_type.State) -> str {
     if !(s.panel.mode is .Send) || s.panel.send.seeking || s.panel.chosen >= s.panel.hits.len() { return "" }
-    s.panel.hits[s.panel.chosen].entry.name.clone()
+    let entry = s.panel.hits[s.panel.chosen].entry.clone()
+    if entry.id.starts_with("$CHAT_FAR") { "" } else { entry.name }
+}
+
+pub fn send_waits(s: blood_type.State) -> str {
+    for one in s.shared.settings.computers {
+        let heard = false
+        for seen in s.panel.send.far { if seen.ssh == one.ssh { heard = true } }
+        if !heard { return one.name.clone() }
+    }
+    ""
+}
+
+pub fn send_dark(s: blood_type.State) -> Vec<Computer> {
+    if !send_waits(s).is_empty() { return [] }
+    for place in send_places(s) { if chat_is_open(place) { return [] } }
+    computers_off(s.shared.computers.view_of(), s.shared.settings.computers.view_of())
+}
+
+pub fn far_switch(mut s: blood_type.State, ssh: str) {
+    let on = s.shared.settings.computers.clone()
+    let name = ""
+    for one in s.shared.computers {
+        if one.ssh == ssh && !computer_on(on.view_of(), ssh) {
+            on.push(one.clone())
+            name = one.name.clone()
+        }
+    }
+    if name.is_empty() { return }
+    s.shared.settings.computers = on
+    s.shared.keep_settings()
+    panel_say(mut s, "Looking on $name")
+    if s.panel.mode is .Send { send_rows(mut s, "") } else { rows_renew(mut s) }
 }
 
 pub fn send_talk(s: blood_type.State, id: str) -> Option<u64> {
@@ -50,6 +83,7 @@ priv fn send_text(s: blood_type.State) -> str { chat_text(if send_seeks(s) { s.p
 
 pub fn send_explained(s: blood_type.State, entry: Entry) -> str {
     if entry.id == SEND_ROW { return "Choose where it goes in the next step." }
+    if entry.id.starts_with("$CHAT_FAR") { return "BloodType lists the agents, chats, and projects there. Your message stays here. Settings, Search switches it off again." }
     let .Some(place) = send_place(s, entry.id) else { return "" }
     chat_explained(place, chat_way(place, s.shared.settings.send_at_once, send_text(s).len()))
 }
@@ -69,6 +103,7 @@ priv fn send_rows(mut s: blood_type.State, held: str) {
     let places = send_places(s)
     if s.panel.send.fresh { places = [one.clone() for one in places if one.chat.is_empty()] }
     let rows = chat_rows(places.view_of(), s.panel.send.pick, set.recent_chats.view_of(), filter, s.shared.places.home, s.wall_s, set.send_at_once, send_text(s).len(), (send_seeks(s) && s.panel.send.prompt.is_empty()) || send_text(s).is_empty())
+    if filter.is_empty() && s.panel.send.settled { rows = chat_offered(rows.view_of(), send_dark(s).view_of()) }
     let hits: Vec<Hit> = []
     let headings: Vec<PanelHeading> = []
     let tops: Vec<f32> = []
@@ -143,10 +178,14 @@ pub fn send_refresh(mut s: blood_type.State) -> bool {
     true
 }
 
-pub fn send_found(mut s: blood_type.State, places: Vec<ChatPlace>, codex: bool, done: bool, trouble: str) {
+pub fn send_found(mut s: blood_type.State, places: Vec<ChatPlace>, from: ChatTool, done: bool, trouble: str) {
     let first = !s.panel.send.settled && s.panel.chosen == 0u64
     if done { s.panel.send.settled = true }
-    if codex { s.panel.send.codex = places.clone() } else { s.panel.send.claude = places.clone() }
+    match from {
+        .Codex => s.panel.send.codex = places.clone(),
+        .Claude => s.panel.send.claude = places.clone(),
+        _ => s.panel.send.apps = places.clone(),
+    }
     if done {
         s.panel.send.loading = false
         s.panel.send.trouble = trouble.clone()
@@ -184,10 +223,10 @@ pub fn send_trouble(s: blood_type.State) -> str {
 }
 
 pub fn send_covers(s: blood_type.State) -> str {
-    let names: Vec<str> = []
+    let names: Vec<str> = ["this computer"]
     for one in s.shared.settings.computers { names.push(one.name.clone()) }
-    if names.is_empty() { return "This covers this computer only. Add others in Settings, under Search." }
-    "This covers this computer and ${std.text.join(names, ", ")}."
+    if names.len() == 1 { return "None is open on this computer" }
+    "None is open. Looked on: ${std.text.join(names, ", ")}"
 }
 
 pub fn send_tail(mut s: blood_type.State, page: Page) {
@@ -202,7 +241,7 @@ pub fn send_tail(mut s: blood_type.State, page: Page) {
         return
     }
     let none = s.panel.hits.is_empty()
-    s.panel.hits.push(Hit { entry: Entry { kind: .Chat, id: SEND_ROW, name: "Send “$text”", detail: "To Claude Code or Codex", path: "", icon: "", words: "", verb: .Pick }, score: 0, marks: [] })
+    s.panel.hits.push(Hit { entry: Entry { kind: .Chat, id: SEND_ROW, name: "Send “$text”", detail: "To an agent or an AI app", path: "", icon: "", words: "", verb: .Pick }, score: 0, marks: [] })
     if !none || !s.panel.leads.is_empty() { return }
     let .Some(one) = command_offer(s.shared.commands, searches_on(s.shared.searches, s.shared.settings.searches_on)) else { return }
     s.panel.hits.push(Hit { entry: Entry { kind: .Action, id: ACTION_WEB, name: "${one.name}: $text", detail: "Searches the web in your browser", path: "", icon: "", words: "", verb: .Run }, score: 0, marks: [] })
@@ -227,6 +266,10 @@ pub fn send_back(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>) {
 }
 
 priv fn send_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, id: str) {
+    if id.starts_with("$CHAT_FAR") {
+        far_switch(mut s, id[CHAT_FAR.len()..id.len()].clone())
+        return
+    }
     s.panel.send.pick = id.clone()
     send_back(mut s, mut cmds)
 }
@@ -269,6 +312,10 @@ priv fn send_add(mut s: blood_type.State, at: u64, said: SendSaid) {
 pub fn send_do(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, entry: Entry) {
     if entry.id == SEND_ROW {
         panel_type(mut s, mut cmds, "> ${panel_typed(s)}")
+        return
+    }
+    if entry.id.starts_with("$CHAT_FAR") {
+        far_switch(mut s, entry.id[CHAT_FAR.len()..entry.id.len()].clone())
         return
     }
     if s.panel.send.seeking && s.panel.send.prompt.is_empty() {

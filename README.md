@@ -36,7 +36,7 @@ The command is `blood-type`. BloodType is written in [Blood](https://github.com/
 | Right click, or Shift+F10 | The menu of a result: open with another app, open in the terminal, copy the path or name, hide, move to the Trash |
 | `:` | Search emoji. Tab changes the skin tone |
 | `/` or `~` | List a folder |
-| `>` | Write to Claude Code or Codex |
+| `>` | Write to an agent or an AI app |
 | `@` | Open agents, those that wait for you first |
 | `#` | Your saved prompts |
 | `!`, Ctrl+H, or the clock | What you typed before |
@@ -157,21 +157,23 @@ Type `make:` and what you want, such as `make: show my unsaved git work in ~/Pro
 
 Your line goes to that agent, and so do the files of the platelet that you change. Name the folders and programs it should use, because the agent cannot look at your computer.
 
-### Send a message to Claude Code or Codex
+### Send a message to an agent or an AI app
 
-Type `>` and your message, and press Enter. The bar names the agent that gets it. The list shows open agents first, with what each is doing, then a new chat for each tool, on the command line and in its desktop app, then recent chats and your other projects. The preview shows the folder, ID, process, and times of a chat. Press Tab to find another one by typing. In a normal search, the last row sends what you typed.
+Type `>` and your message, and press Enter. The bar names the agent that gets it. The list shows open agents first, with what each is doing, then everything on your computer that can start a new one, then recent chats and your other projects. The preview shows the folder, ID, process, and times of a chat. Press Tab to find another one by typing. In a normal search, the last row sends what you typed.
 
 - An open Claude Code chat gets the message through a small helper Claude that uses your own account, and its answer shows in BloodType. The chat sees it as a message from another session, so it may ask you before it does something.
+- A new agent can start in Claude Code or Codex on the command line, in the Claude or ChatGPT desktop app, in Antigravity, in a Grok app, or on the web pages of Claude Code, Codex, Grok, and Gemini. Only those that your computer can start are listed.
+- Claude Code and Grok on the web open with your message filled in. Codex and Gemini on the web take no text from outside, so your message is copied, and you paste it there.
 - The desktop apps open with the message filled in, and you press Enter there. An existing Codex app chat opens with the message copied, for you to paste.
 - Everything else is sent at once in a new terminal window. Send at once, on the Search page of the settings, turns that off.
 - Claude Code says which chats are open, but Codex does not. A Codex chat marked "Probably open" is a guess from the files that Codex holds open, and some open chats are missed.
 - A place of your own is a name and a command, such as `Notes = codex -C ~/Notes {message}`.
 
-This needs Claude Code or Codex on Linux or macOS. It has not been run on a real Mac yet.
+This works on Linux and macOS. It has not been run on a real Mac yet.
 
 ### Use agents on your other computers
 
-The Search page of the settings lists the computers from your ssh setup, under Other computers. All are off at first. When you switch one on, its open agents, recent chats, and projects show beside the ones here, with its name on each row. Messages, tripwires, and the agent history work with them too, and a new chat opens in a terminal window that is connected to that computer.
+The Search page of the settings lists the computers from your ssh setup, under Other computers. All are off at first. `@` also offers "Look for agents on NAME" for each one that is off, and Enter there switches it on. When one is on, its open agents, recent chats, and projects show beside the ones here, with its name on each row. Messages, tripwires, and the agent history work with them too, and a new chat opens in a terminal window that is connected to that computer.
 
 BloodType uses your ssh keys and never asks for a password, so a computer has to answer `ssh NAME` without one. Claude Code or Codex must be installed there.
 
@@ -182,6 +184,8 @@ Click the clock in the lower left corner, press Ctrl+H, or type `!`. Enter puts 
 ### Save prompts
 
 Type `# review = Review my unsaved changes` to save a prompt, or press Ctrl+S while you write a message. `#` lists your prompts: type to filter, press Enter, and choose the open agent or new chat that gets it. Tab puts a prompt of one line in the bar so that you can change it first. The small number says how often you sent it.
+
+A word in braces is a blank. Save `# review = Review {file} and name the three biggest risks`, then type `# review login.rs` to fill it in. With several blanks, put commas between the words.
 
 Each prompt is a Markdown file in `~/.local/share/blood-type/prompts`, or `~/Library/Application Support/blood-type/prompts` on a Mac. The Prompts page of the settings renames, changes, opens, and removes them. Write prompts of several lines in their file.
 
@@ -247,7 +251,7 @@ The app is signed for local use only. A copy that a browser downloaded is stoppe
 
 ## Privacy
 
-BloodType connects to GitHub and nowhere else, to look for its own new releases and to download one when you press Install. It sends its own version and nothing about you; as with every website, GitHub sees the address of your connection. The switch is in Settings, Updates, and `BLOOD_TYPE_NO_UPDATES=1` turns it off for good. A message to Claude Code or Codex leaves only when you send it, and then through that program. What you write after `make:` goes the same way. A platelet of your own reaches the network only when it says so and you allowed it. A website search opens in your browser, so that website sees what you typed. A program that one of your commands starts can do what you can. An issue report leaves your computer only when you send it in your browser. It writes its settings, the results you chose, a cache of previews, and the history of your agents with your messages under your home folder. You can switch the learning and the history off or clear them. The log never holds a search text, a message, a file name, or clipboard text.
+BloodType connects to GitHub and nowhere else, to look for its own new releases and to download one when you press Install. It sends its own version and nothing about you; as with every website, GitHub sees the address of your connection. The switch is in Settings, Updates, and `BLOOD_TYPE_NO_UPDATES=1` turns it off for good. A message to an agent or an AI app leaves only when you send it, and then through that program. On the web, the message is part of the address, so Claude Code and Grok get it as soon as their page opens. What you write after `make:` goes the same way. A platelet of your own reaches the network only when it says so and you allowed it. A website search opens in your browser, so that website sees what you typed. A program that one of your commands starts can do what you can. An issue report leaves your computer only when you send it in your browser. It writes its settings, the results you chose, a cache of previews, and the history of your agents with your messages under your home folder. You can switch the learning and the history off or clear them. The log never holds a search text, a message, a file name, or clipboard text.
 
 ## More
 

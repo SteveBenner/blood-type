@@ -3,6 +3,9 @@ namespace blood_type
 pub const PROMPTS_MAX: u64 = 200
 pub const PROMPT_NAME_CHARS: u64 = 60
 priv const PROMPT_AUTO_WORDS: u64 = 5
+priv const PROMPT_BLANK_CHARS: u64 = 30
+pub const PROMPT_EXAMPLE: str = "review = Review {file} and name the three biggest risks"
+pub const PROMPT_EXAMPLE_USE: str = "# review login.rs"
 
 @derive(std.Eq, std.Show)
 pub struct Prompt {
@@ -40,6 +43,85 @@ pub fn prompt_typed(typed: str) -> Option<(str, str)> {
     let name = std.text.join(std.text.split_whitespace(typed[0..at].clone()), " ")
     if name.is_empty() { return .None }
     .Some((name, std.text.trim(typed[at + 1..typed.len()])))
+}
+
+pub fn brace_parts(text: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    let from: u64 = 0
+    let open: Option<u64> = .None
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '{' {
+            open = .Some(i)
+            continue
+        }
+        let .Some(at) = open else { continue }
+        if b == '}' {
+            if i > at + 1 {
+                if at > from { out.push((text[from..at].clone(), false)) }
+                out.push((text[at..i + 1].clone(), true))
+                from = i + 1
+            }
+            open = .None
+            continue
+        }
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        let more = (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if !(letter || (more && i > at + 1)) || i - at > PROMPT_BLANK_CHARS { open = .None }
+    }
+    if from < text.len() { out.push((text[from..text.len()].clone(), false)) }
+    out
+}
+
+pub fn prompt_blanks(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for (part, blank) in brace_parts(text) { if blank && !out.contains(part) { out.push(part.clone()) } }
+    out
+}
+
+priv fn prompt_values(typed: str, count: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = typed.clone()
+    while out.len() + 1 < count {
+        if !rest.contains(",") { break }
+        let at = rest.find(",") ?? 0
+        out.push(std.text.trim(rest[0..at]))
+        rest = rest[at + 1..rest.len()].clone()
+    }
+    out.push(std.text.trim(rest))
+    out
+}
+
+priv fn prompt_filled(text: str, blanks: [str], values: [str]) -> str {
+    let out = ""
+    for (part, blank) in brace_parts(text) {
+        let said = part.clone()
+        if blank { for i in 0..blanks.len { if blanks[i] == part && i < values.len { said = values[i].clone() } } }
+        out.push(said)
+    }
+    out
+}
+
+priv fn prompt_fill_row(one: Prompt, typed: str, chats: bool, wall_s: i64) -> Option<Row> {
+    let blanks = prompt_blanks(one.text)
+    let name = std.text.lower(one.name)
+    let low = std.text.lower(typed)
+    if blanks.is_empty() || !"$low ".starts_with("$name ") || name.len() > typed.len() { return .None }
+    let rest = std.text.trim(typed[name.len()..typed.len()])
+    if rest.is_empty() {
+        let ask = if blanks.len() == 1 { "Type what goes in place of ${blanks[0]}" } else { "Type ${std.text.join(blanks, ", ")}" }
+        return .Some(Row { body: one.text.clone(), count: one.runs, note: prompt_runs(one, wall_s), ..row_hint("prompt/${one.name}", one.name, ask, "prompt", "# ${one.name} ") })
+    }
+    let values = prompt_values(rest, blanks.len())
+    for i in 0..blanks.len() {
+        if i < values.len() && !values[i].is_empty() { continue }
+        return .Some(Row { body: one.text.clone(), count: one.runs, note: prompt_runs(one, wall_s), ..row_plain("prompt/${one.name}", one.name, "Now a comma, then ${blanks[i]}", "prompt") })
+    }
+    let text = prompt_filled(one.text, blanks.view_of(), values.view_of())
+    let acts: Vec<RowAct> = []
+    if chats { acts.push(RowAct { label: "Send to an agent", act: RowDo.Prompt { name: one.name.clone(), text: text.clone() } }) }
+    acts.push(RowAct { label: "Copy", act: RowDo.Copy { text: text.clone() } })
+    .Some(Row { body: text.clone(), count: one.runs, note: prompt_runs(one, wall_s), ..row_make("prompt/${one.name}", "${one.name}: $rest", prompt_first_line(text), "prompt", acts) })
 }
 
 pub fn prompt_auto_name(text: str) -> str {
@@ -91,7 +173,8 @@ pub fn prompt_ordered(prompts: [Prompt], filter: str) -> Vec<Prompt> {
 
 pub fn prompt_row(one: Prompt, chats: bool, wall_s: i64) -> Row {
     let acts: Vec<RowAct> = []
-    if chats { acts.push(RowAct { label: "Send to an agent", act: RowDo.Prompt { name: one.name.clone() } }) }
+    if !prompt_blanks(one.text).is_empty() { acts.push(RowAct { label: "Fill in", act: RowDo.Fill { text: "# ${one.name} " } }) }
+    if chats { acts.push(RowAct { label: if acts.is_empty() { "Send to an agent" } else { "Send as it is" }, act: RowDo.Prompt { name: one.name.clone(), text: one.text.clone() } }) }
     acts.push(RowAct { label: "Copy", act: RowDo.Copy { text: one.text.clone() } })
     acts.push(if prompt_is_long(one.text) { RowAct { label: "Edit the file", act: RowDo.Open { address: one.path.clone() } } } else { RowAct { label: "Edit", act: RowDo.Fill { text: "# ${one.name} = ${std.text.trim(one.text)}" } } })
     Row { body: one.text.clone(), count: one.runs, note: prompt_runs(one, wall_s), ..row_make("prompt/${one.name}", one.name, prompt_first_line(one.text), "prompt", acts) }
@@ -99,6 +182,10 @@ pub fn prompt_row(one: Prompt, chats: bool, wall_s: i64) -> Row {
 
 pub fn prompt_rows(prompts: [Prompt], typed: str, chats: bool, wall_s: i64) -> Vec<Row> {
     let out: Vec<Row> = []
+    if !typed.contains(" = ") {
+        for one in prompts { if prompt_fill_row(one, typed, chats, wall_s) is .Some(row) { out.push(row) } }
+        if !out.is_empty() { return out }
+    }
     if prompt_typed(typed) is .Some(made) {
         let (name, text) = made
         let old = prompt_find(prompts, name)
@@ -112,7 +199,7 @@ pub fn prompt_rows(prompts: [Prompt], typed: str, chats: bool, wall_s: i64) -> V
     for one in prompt_ordered(prompts, typed) { out.push(prompt_row(one, chats, wall_s)) }
     if out.is_empty() {
         let name = if prompt_name_fault(typed).is_empty() { typed.clone() } else { "review" }
-        out.push(Row { note: "Prompt", ..row_hint("prompt/new", if prompts.len == 0 && typed.is_empty() { "Save your first prompt" } else if typed.is_empty() { "Save a prompt" } else { "Save a prompt as “$name”" }, "Type a name, an equals sign, and the prompt", "prompt", "# $name = ") })
+        out.push(Row { note: "Prompt", body: "For example:\n# $PROMPT_EXAMPLE\n\nThen type:\n$PROMPT_EXAMPLE_USE\n\nA word in braces is a blank. What you type after the name takes its place.", ..row_hint("prompt/new", if prompts.len == 0 && typed.is_empty() { "Save your first prompt" } else if typed.is_empty() { "Save a prompt" } else { "Save a prompt as “$name”" }, "Type a name, an equals sign, and the prompt", "prompt", "# $name = ") })
     }
     out
 }

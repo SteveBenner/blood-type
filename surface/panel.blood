@@ -662,7 +662,7 @@ priv struct PanelWay {
 }
 
 priv fn panel_ways(clips: bool, chats: bool) -> Vec<PanelWay> {
-    let out: Vec<PanelWay> = [PanelWay { mark: ":", word: "Emoji" }, PanelWay { mark: "/", word: "Folders" }]
+    let out: Vec<PanelWay> = [PanelWay { mark: ":", word: "Emoji" }]
     if clips { out.push(PanelWay { mark: ";", word: "Clipboard" }) }
     if chats {
         out.push(PanelWay { mark: ">", word: "Message" })

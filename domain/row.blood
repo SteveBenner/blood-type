@@ -17,7 +17,8 @@ pub enum RowDo {
     Again
     Settings
     Commands
-    Prompt { name: str }
+    Prompt { name: str, text: str }
+    LookOn { ssh: str }
     KeepPrompt { name: str, text: str }
     Visit { id: str }
     Message { id: str }

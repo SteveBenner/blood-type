@@ -110,7 +110,7 @@ pub enum Answer {
     ReportOpened { paste: Option<str> }
     ReportFailed { why: Trouble }
     PageFailed { why: Trouble }
-    ChatsFound { places: Vec<ChatPlace>, codex: bool, done: bool, trouble: str }
+    ChatsFound { places: Vec<ChatPlace>, from: ChatTool, done: bool, trouble: str }
     FarFound { ssh: str, places: Vec<ChatPlace>, reached: bool, trouble: str }
     ComputersSeen { found: Vec<Computer> }
     TypedSeen { lines: Vec<TypedLine> }

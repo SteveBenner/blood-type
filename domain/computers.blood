@@ -81,6 +81,8 @@ pub fn computer_on(on: [Computer], ssh: str) -> bool {
     false
 }
 
+pub fn computers_off(found: [Computer], on: [Computer]) -> Vec<Computer> { [one.clone() for one in found if !computer_on(on, one.ssh)] }
+
 pub fn far_joined(here: [ChatPlace], far: [FarSeen]) -> Vec<ChatPlace> {
     let out = here.to_vec()
     for one in far { for place in one.places { out.push(place.clone()) } }

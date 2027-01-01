@@ -2,6 +2,20 @@
 
 This project follows semantic versioning.
 
+## [0.2.15] - 2027-01-01
+
+### Added
+- A message can start a new agent in more places: Claude Code, Codex, Grok, and Gemini on the web, Antigravity, and the Grok apps, besides the command lines and the Claude and ChatGPT desktop apps. BloodType lists only what your computer can start. Claude Code and Grok on the web, Antigravity, and Grok Build open with your message filled in. For the others your message is copied, and you paste it.
+- Blanks in saved prompts. Save `review = Review {file} and name the three biggest risks`, then type `# review login.rs`. With several blanks, put commas between the words.
+- The Prompts and Commands pages and the `#` list show a worked example with the blank in its own color. Previews of prompts color their blanks too.
+
+### Removed
+- The Folders button in the empty bar. Typing `/` or `~` opens folders as before.
+
+### Fixed
+- The agents list was empty when your agents run on another computer, and it did not say why. It now offers "Look for agents on NAME" for each computer in your ssh setup that is off. One Enter switches it on and lists its agents. The message list offers the same while no agent is open.
+- When no agent is open anywhere, the list says where BloodType looked and offers to start one.
+
 ## [0.2.14] - 2027-01-01
 
 ### Changed

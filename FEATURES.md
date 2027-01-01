@@ -4,7 +4,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | | |
 |---|---|
-| Registry for | 0.2.14 |
+| Registry for | 0.2.15 |
 | Last audited | 2027-01-01 |
 | Coverage | Complete |
 | Checked on | Ubuntu 26.04, GNOME Shell on Wayland, in a separate desktop session without a screen, drawn in software. 0.1.5 is also installed and running on one Ubuntu 26.04 laptop, where the shortcut and the index are active |
@@ -64,8 +64,8 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 ### 2.5 · The menu of a result
 **✅ Shipped · 🟢 Live · —** A right click or Shift+F10. Files: open, show in folder, up to four other apps that open the type, open in the terminal, copy the path or the name, hide, and move to the Trash. Folders and apps have their own lists, and an app shows up to five of its own actions. Move to Trash asks for a second press in the same place and never deletes for good. Hide adds a rule that the Index page can switch off. Copying the file itself is missing, because Blood can put only text on the Linux clipboard.
 
-### 2.6 · Send a message to Claude Code or Codex
-**🟡 Partial · 🔵 Built, not in use yet · Access** `>` starts a message, and the last row of every search sends what was typed. Places are open Claude Code chats, recent chats of both tools, new chats in known project folders, and the user's own commands. An open Claude chat takes messages only from another Claude, so BloodType starts a small one that may do nothing but pass messages, compares its text with the typed one, and shows the answer. Open agents stand first with their state, folder, ID, process, and times, the bar names the one that gets the message, and the list is read again every 5 seconds. When the chosen agent closes, one Enter is held back. When two open agents share a name and the chosen one has no address of its own, the message is refused. Codex does not say which chats are open, so "Probably open" is a guess from the files that its programs hold, and misses some. The desktop apps can only be filled in, and an existing Codex app chat gets the text by the clipboard. BloodType does not send into an open Codex chat on the command line, because delivery there could not be shown to work. Checked on Linux with stand-in programs, and the helper with one real Claude chat. Not run on a real Mac, and Windows has none of it.
+### 2.6 · Send a message to an agent or an AI app
+**🟡 Partial · 🔵 Built, not in use yet · Access** `>` starts a message, and the last row of every search sends what was typed. Places are open Claude Code chats, recent chats of both tools, new chats in known project folders, and the user's own commands. An open Claude chat takes messages only from another Claude, so BloodType starts a small one that may do nothing but pass messages, compares its text with the typed one, and shows the answer. Open agents stand first with their state, folder, ID, process, and times, the bar names the one that gets the message, and the list is read again every 5 seconds. When the chosen agent closes, one Enter is held back. When two open agents share a name and the chosen one has no address of its own, the message is refused. Codex does not say which chats are open, so "Probably open" is a guess from the files that its programs hold, and misses some. The desktop apps can only be filled in, and an existing Codex app chat gets the text by the clipboard. BloodType does not send into an open Codex chat on the command line, because delivery there could not be shown to work. A new agent also starts in Antigravity, in an installed Grok app, and on the web pages of Claude Code, Codex, Grok, and Gemini, and only those that the computer can start are listed. Codex and Gemini on the web and Grok Bot offer no way to fill in a text, so the message is copied. Checked on Linux with stand-in programs, and the helper with one real Claude chat. What each website does with a filled-in message follows its documentation or reports by others and was not seen in a signed-in browser. Not run on a real Mac, and Windows has none of it.
 
 ### 2.7 · Calculator and unit conversions
 **✅ Shipped · 🔵 Built, not in use yet · —** A calculation or a conversion typed in a normal search is answered by the first row, with no prefix. It is BloodType's own code: numbers of 64 bits, up to 14 digits shown, 6 for a conversion, and 81 units of 12 kinds. Text that only looks like math, such as a date, a phone number, or a year range, is left to the search, and `=` overrules that. Currencies are left out on purpose, because BloodType connects only to GitHub. An answer that does not exist is said in words. Checked on Linux with about 150 inputs and in the panel.
@@ -211,10 +211,10 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 ## 9. Agents
 
 ### 9.1 · Saved prompts
-**✅ Shipped · 🔵 Built, not in use yet · —** `#` lists prompts that are plain Markdown files, so they can be edited, synced, and kept in Git. One goes to exactly one agent, open or new. Runs are counted when a prompt is sent, and not when it is copied. The bar holds one line, so longer prompts are written in their file.
+**✅ Shipped · 🔵 Built, not in use yet · —** `#` lists prompts that are plain Markdown files, so they can be edited, synced, and kept in Git. One goes to exactly one agent, open or new. Runs are counted when a prompt is sent, and not when it is copied. The bar holds one line, so longer prompts are written in their file. Words in braces are blanks that are filled from what is typed after the name.
 
 ### 9.2 · Who needs me
-**✅ Shipped · 🔵 Built, not in use yet · —** `@` lists open Claude Code agents, those that wait for the person first, with a warning when two at work share a folder. Codex reports no states, so its chats are listed only as probably open.
+**✅ Shipped · 🔵 Built, not in use yet · —** `@` lists open Claude Code agents, those that wait for the person first, with a warning when two at work share a folder. Codex reports no states, so its chats are listed only as probably open. An empty list says where BloodType looked and offers the computers that are off.
 
 ### 9.3 · Go to an agent
 **🟡 Partial · 🔵 Built, not in use yet · Access** Enter selects the tmux pane or opens a background agent in a terminal, both checked. Raising the window of a terminal without tmux works only under X11 and has not been tried on a real desktop, and neither has macOS. Where it cannot be done, the panel says so.

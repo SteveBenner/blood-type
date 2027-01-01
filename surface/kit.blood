@@ -5,6 +5,8 @@ priv const KIT_UI_MEDIUM: u8 = 17u8
 priv const KIT_UI_SEMIBOLD: u8 = 18u8
 priv const KIT_UI_MONO: u8 = 19u8
 priv const KIT_RADIUS_MOST: f32 = 20.0
+priv const KIT_BLANK_STEPS: u64 = 12
+priv const KIT_BLANK_CONTRAST: f64 = 8.0
 
 pub struct Kit {
     roles: Roles
@@ -31,6 +33,7 @@ pub struct Kit {
     edge: ui.Color
     thumb: ui.Color
     focus: ui.Color
+    blank: ui.Color
     ok: ui.Color
     warn: ui.Color
     danger: ui.Color
@@ -58,6 +61,16 @@ pub fn kit_color(c: Rgba) -> ui.Color { ui.Color.srgb(kit_byte(c.r), kit_byte(c.
 
 priv fn kit_solid(c: Rgba) -> ui.Color { ui.Color.srgb(kit_byte(c.r), kit_byte(c.g), kit_byte(c.b), 1.0) }
 
+priv fn kit_blank(r: Roles) -> Rgba {
+    let to: f64 = if contrast(r.text, r.raised) > 1.0 && r.text.r + r.text.g + r.text.b > 1.5 { 1.0 } else { 0.0 }
+    let c = r.focus
+    for _ in 0..KIT_BLANK_STEPS {
+        if contrast(c, r.raised) >= KIT_BLANK_CONTRAST { break }
+        c = Rgba { r: c.r + (to - c.r) * 0.1, g: c.g + (to - c.g) * 0.1, b: c.b + (to - c.b) * 0.1, a: 1.0 }
+    }
+    c
+}
+
 priv fn kit_from(r: Roles, scale: f64, platform: Platform) -> Kit {
     Kit {
         roles: r.clone()
@@ -84,6 +97,7 @@ priv fn kit_from(r: Roles, scale: f64, platform: Platform) -> Kit {
         edge: kit_solid(r.edge)
         thumb: kit_solid(r.thumb)
         focus: kit_solid(r.focus)
+        blank: kit_solid(kit_blank(r))
         ok: kit_solid(r.ok)
         warn: kit_solid(r.warn)
         danger: kit_solid(r.danger)
