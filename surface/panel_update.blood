@@ -418,6 +418,7 @@ priv fn panel_own_action(mut s: blood_type.State, id: str) {
 }
 
 pub fn panel_launch(mut s: blood_type.State, entry: Entry, verb: Verb) {
+    past_keep(mut s, s.panel.field.value.clone())
     let query = s.panel.field.value.clone()
     s.shared.wish(Wish.Open { entry: entry.clone(), verb: verb, query: query })
     panel_close(mut s)
@@ -511,7 +512,7 @@ priv fn panel_tab(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, ba
         match row.acts[0u64].act {
             .Fill { text } => panel_type(mut s, mut cmds, text),
             .Prompt { name } => prompt_draft(mut s, name),
-            .Visit { id } => agent_message(mut s, id),
+            .Visit { id } | .Message { id } => agent_message(mut s, id),
             _ => (),
         }
     } else if entry.kind is .Math {
@@ -620,6 +621,8 @@ priv fn panel_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, i
         panel_type(mut s, mut cmds, "")
     } else if id == "settings" {
         panel_own_action(mut s, ACTION_SETTINGS)
+    } else if id == "past" {
+        past_turn(mut s, mut cmds)
     } else if id == "fix" {
         panel_own_action(mut s, ACTION_INDEX)
     } else if id == "retry" {
@@ -689,6 +692,7 @@ pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut 
         .Escape => panel_escape(mut s, mut cmds),
         .Settings => panel_own_action(mut s, ACTION_SETTINGS),
         .KeepMessage => prompt_from_message(mut s),
+        .Past => past_turn(mut s, mut cmds),
         .Over { id } => {
             if s.panel.over != id {
                 s.panel.over = id.clone()
@@ -717,12 +721,16 @@ pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut 
         .Leave { at } => {
             if s.panel.hover == .Some(at) { s.panel.hover = .None }
         },
-        .Press { at } => s.panel.pressed = .Some(at),
+        .Press { at, clicks } => {
+            s.panel.pressed = .Some(at)
+            s.panel.clicks = clicks
+        },
         .Release { at, inside } => {
             s.panel.pressed = .None
             if inside && at < s.panel.hits.len() {
-                panel_choose(mut s, at, true)
-                panel_act(mut s, mut cmds)
+                let same = at == s.panel.chosen
+                panel_move(mut s, mut cmds, at, true)
+                if s.shared.settings.click_opens || (same && s.panel.clicks == 2u32) { panel_act(mut s, mut cmds) }
             }
         },
         .Wheel { dy } => panel_scroll_by(mut s, dy),
@@ -770,6 +778,7 @@ priv fn panel_judge(s: blood_type.State, page: Page) -> PanelVerdict {
         .Clip => if text.is_empty() { .ClipboardEmpty } else { .NoResults },
         .Send => .NoChats,
         .Prompts | .Agents | .Ring | .Make => .NoAgents,
+        .Past => .NoPast,
         .All => if !text.is_empty() { .NoResults } else if s.panel.failure.is_empty() { .Quiet } else { .Unopened },
     }
 }
@@ -957,6 +966,8 @@ pub fn panel_hear(mut s: blood_type.State, answer: blood_type.Answer) {
         },
         .Choices { serial, choices } => menu_hear(mut s, serial, choices),
         .ChatsFound { places, codex, done, trouble } => send_found(mut s, places, codex, done, trouble),
+        .FarFound { ssh, places, reached, trouble } => send_far(mut s, SendFar { ssh: ssh.clone(), places: places.clone(), reached, trouble: trouble.clone() }),
+        .TypedSeen { lines } => past_seen(mut s, lines),
         .ChatFailed { place, text, why } => send_failed(mut s, place, text, why),
         .ChatHeard { news } => send_heard(mut s, news),
         .PromptsSeen { prompts } => prompts_seen(mut s, prompts),
@@ -967,6 +978,7 @@ pub fn panel_hear(mut s: blood_type.State, answer: blood_type.Answer) {
         .RingFailed { id, why } => ring_failed(mut s, id, why),
         .TripwiresSeen { held } => tripwires_seen(mut s, held),
         .RowsFound { serial, rows, bare } => rows_hear(mut s, serial, rows, bare),
+        .OrderDone { serial, trouble, stays, .. } => row_ran(mut s, serial, "", if stays { trouble.clone() } else { "" }, false, ""),
         .RowRan { serial, done, trouble, again, fill } => row_ran(mut s, serial, done, trouble, again, fill),
         _ => (),
     }

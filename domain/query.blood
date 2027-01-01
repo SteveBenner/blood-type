@@ -25,6 +25,9 @@ pub fn parse(text: str, serial: u64, clips: bool, chats: bool) -> Query {
     if bytes.len > 4 && std.text.lower(typed[0..std.text.floor_char_boundary(typed, 5)]) == "make:" {
         return Query { text: std.text.trim(typed[5..bytes.len]), mode: .Make, serial }
     }
+    if bytes.len > 0 && bytes[0] == '!' {
+        return Query { text: std.text.trim(typed[1..bytes.len]), mode: .Past, serial }
+    }
     if bytes.len > 0 && bytes[0] == '#' {
         return Query { text: std.text.trim(typed[1..bytes.len]), mode: .Prompts, serial }
     }

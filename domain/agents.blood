@@ -28,22 +28,24 @@ priv fn agent_works(place: ChatPlace) -> bool { agent_group(place) < 2 }
 
 priv fn agent_neighbor(places: [ChatPlace], place: ChatPlace) -> str {
     if place.folder.is_empty() || !agent_works(place) { return "" }
-    for one in places { if one.id != place.id && agent_works(one) && one.folder == place.folder { return chat_label(places, one) } }
+    for one in places { if one.id != place.id && agent_works(one) && one.folder == place.folder && one.host == place.host { return chat_label(places, one) } }
     ""
 }
 
 priv fn agent_row(places: [ChatPlace], place: ChatPlace, home: str, wall_s: i64) -> Row {
     let name = chat_label(places, place)
     let parts: Vec<str> = [chat_state(place, wall_s)]
+    if !place.computer.is_empty() { parts.push("on ${place.computer}") }
     let waits = agent_group(place) == 0 && place.since > 0
     if waits { parts.push(chat_ago(place.since, wall_s)) }
     let other = agent_neighbor(places, place)
     if !other.is_empty() { parts.push("$other works here too") }
     if !place.folder.is_empty() { parts.push(shown_folder(place.folder, home)) }
-    let acts: Vec<RowAct> = [RowAct { label: "Go to it", act: RowDo.Visit { id: place.id.clone() } }]
+    let acts: Vec<RowAct> = []
+    if place.host.is_empty() { acts.push(RowAct { label: "Go to it", act: RowDo.Visit { id: place.id.clone() } }) }
     acts.push(RowAct { label: "Message it", act: RowDo.Message { id: place.id.clone() } })
-    if place.road is .Relay && !(place.state is .Idle) { acts.push(tripwire_set_act("Tell me when it is idle", Tripwire { watch: place.chat.clone(), watch_name: name.clone(), watch_pid: place.pid, when: .Idle })) }
-    if !place.folder.is_empty() { acts.push(RowAct { label: "Open its folder", act: RowDo.Open { address: place.folder.clone() } }) }
+    if place.road is .Relay && !(place.state is .Idle) { acts.push(tripwire_set_act("Tell me when it is idle", Tripwire { watch: place.chat.clone(), watch_name: name.clone(), watch_pid: place.pid, watch_host: place.host.clone(), when: .Idle })) }
+    if !place.folder.is_empty() && place.host.is_empty() { acts.push(RowAct { label: "Open its folder", act: RowDo.Open { address: place.folder.clone() } }) }
     let facts: Vec<str> = []
     if !other.is_empty() { facts.push("$name and $other work in the same folder. Each can overwrite what the other changes.\n") }
     for (label, value) in chat_facts(place, wall_s) { facts.push("$label: $value") }

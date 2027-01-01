@@ -69,7 +69,12 @@ pub struct Shared {
     platelets_built: Vec<Platelet> = []
     platelets_own: Vec<PlateletFound> = []
     lead_words: Vec<str> = []
+    commands: Vec<Command> = []
+    commands_seen: bool = false
+    searches: Vec<SearchGroup> = []
     prompts: Vec<Prompt> = []
+    computers: Vec<Computer> = []
+    typed: Vec<TypedLine> = []
     tripwires: Vec<Tripwire> = []
     rings: Vec<Ring> = []
     forge: Forge = Forge {}
@@ -87,6 +92,7 @@ pub struct State {
     hot_key_due: bool = false
     minute_due: bool = false
     quit_due: bool = false
+    welcome_due: bool = false
     follow_until: u64 = 0
     had_focus: bool = false
     stays: bool = false

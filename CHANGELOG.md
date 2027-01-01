@@ -2,6 +2,38 @@
 
 This project follows semantic versioning.
 
+## [0.2.14] - 2027-01-01
+
+### Changed
+- The folders where BloodType looks for programs on another computer are a plain list in the code. It looks in the same places as before.
+
+## [0.2.13] - 2027-01-01
+
+### Added
+- Commands of your own. A word opens a page, a file, or an app, runs a program, or does several of these in order: `docs My docs = https://example.com/search?q={text} then app Files`. Each command is a small text file, and the new Commands page of the settings makes and changes them.
+- A command that runs a program shows its exact steps and asks for a second Enter the first time, and again after every change to its file.
+- 84 ready-made searches, among them Google, YouTube, GitHub, Stack Overflow, Hacker News, Reddit, X, LinkedIn, Amazon, npm, PyPI, and ArchWiki. Type `yt cats` and press Enter. All are off until you switch them on.
+- At the very first start, a welcome page lets you pick the searches you want.
+- `blood-type do yt cats` runs a command from a script or from a keyboard shortcut of your desktop.
+- `commands` lists your commands and the searches that are on. When nothing matches and Google or DuckDuckGo is on, a row offers a web search.
+
+### Changed
+- Quick links are commands now. BloodType moves the ones you have by itself, once.
+- When you type only the word of a small function, an app stands above it only if a word of the app's name starts with it. `yt` no longer puts Rhythmbox first.
+
+## [0.2.12] - 2027-01-01
+
+### Added
+- A history of what you typed: the clock beside the settings button, Ctrl+H, or `!`. Search it, use a text again, copy it, remove it, or clear everything. It keeps 200 texts on your computer, and a switch turns it off.
+- Agents on your other computers. Switch a computer from your ssh setup on in the settings, under Search, and its open agents, recent chats, and projects show beside the ones here, with its name. Messages, tripwires, and new chats work there too.
+
+### Changed
+- A click selects a result, and a double-click opens it. Open with one click, in the settings under Search, brings the old way back.
+- When you write a message, a new chat in Claude Code, Codex, and each of their installed desktop apps stands right below the open agents. They were at the end of a long list before.
+
+### Fixed
+- An empty list of agents now says which computers it covers. It gave no hint that agents on another computer were left out.
+
 ## [0.2.11] - 2027-01-01
 
 ### Added

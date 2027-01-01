@@ -22,6 +22,7 @@ pub struct Places {
 pub struct Loaded {
     settings: blood_type.Settings
     note: Option<str>
+    fresh: bool = false
 }
 
 @derive(std.Json)
@@ -202,7 +203,7 @@ pub fn load_settings(at: Places) -> Loaded needs { std.sys.Fs } {
     let path = files_settings_path(at)
     if path.is_empty() { return files_defaults(.Some(FILES_SETTINGS_UNREAD)) }
     match files_read(path, FILES_SETTINGS_MAX_BYTES) {
-        .Absent => files_defaults(.None),
+        .Absent => Loaded { settings: blood_type.Settings {}, note: .None, fresh: true },
         .Unread => files_defaults(.Some(FILES_SETTINGS_UNREAD)),
         .Newer => files_defaults(.Some(FILES_SETTINGS_NEWER)),
         .Damaged => {

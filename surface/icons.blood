@@ -3,7 +3,7 @@ namespace blood_type
 @derive(std.Eq, Copy, std.Show)
 pub enum Glyph {
     Search, Sliders, Folder, File, Text, Code, Picture, Page, App, Action, Emoji, Clipboard,
-    Enter, Close, ChevronDown, ChevronRight, Check, Plus, Reset, Warn, Swap, Working, TypeMark, Update, Flag, Chat, Math, Date, Key, Link, List, Platelet, Port, Timer, Prompt, Pencil, Tripwire, Agents,
+    Enter, Close, ChevronDown, ChevronRight, Check, Plus, Reset, Warn, Swap, Working, TypeMark, Update, Flag, Chat, Math, Date, Key, Link, List, Platelet, Port, Timer, Prompt, Pencil, Tripwire, Agents, Past,
 }
 
 priv fn icons_at(x: f32, y: f32, s: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * s, y * s) }
@@ -154,6 +154,10 @@ priv fn icons_paint(mut c: ui.canvas.Ctx, glyph: Glyph, s: f32, pen: ui.canvas.S
         .Agents => {
             icons_ring(mut c, s, pen, 8.0, 5.2, 2.7)
             icons_arc(mut c, s, pen, 8.0, 14.2, 5.0, 190.0, 350.0)
+        },
+        .Past => {
+            icons_ring(mut c, s, pen, 8.0, 8.0, 5.8)
+            icons_poly(mut c, s, pen, [8.0, 4.6, 8.0, 8.2, 10.4, 9.8])
         },
         .Timer => {
             icons_ring(mut c, s, pen, 8.0, 8.8, 5.2)

@@ -7,6 +7,7 @@ const CHATS_LINE_BYTES: u64 = 2_097_152
 const CHATS_TAIL_BYTES: u64 = 262_144
 const CHATS_RECENT: u64 = 40
 const CHATS_FOLDERS: u64 = 12
+const CHATS_ASKED: u64 = 100
 const CHATS_NAME_CHARS: u64 = 80
 const CHATS_ANSWER_BYTES: u64 = 16_384
 const CHATS_HELPERS: u64 = 4
@@ -37,9 +38,18 @@ struct ChatsTurn {
     message: ChatsTurnBody
 }
 
+struct ChatsHeld {
+    session: str = ""
+    socket: str = ""
+    typed: i64 = 0
+    since: i64 = 0
+}
+
 struct ChatsHost {
+    patience_ns: u64 = DESK_LAUNCH_NS
     home: str
     cache: str
+    runtime: str
     mac: bool
     dirs: Vec<str>
     env: Vec<str>
@@ -84,7 +94,8 @@ fn chats_host(env: std.sys.EnvMap, mac: bool) -> ChatsHost {
     let cache = env.get("XDG_CACHE_HOME") ?? ""
     if mac { cache = "$home/Library/Caches" }
     if !cache.starts_with("/") { cache = "$home/.cache" }
-    ChatsHost { home: home.clone(), cache: "$cache/blood-type", mac, dirs, env: kept }
+    let run = env.get("XDG_RUNTIME_DIR") ?? ""
+    ChatsHost { home: home.clone(), cache: "$cache/blood-type", runtime: if run.starts_with("/") { "$run/blood-type" } else { "" }, mac, dirs, env: kept }
 }
 
 fn chats_find(host: ChatsHost, name: str) -> str needs { std.sys.Fs } { apps_find(name, host.dirs.view_of()) ?? "" }
@@ -157,30 +168,63 @@ fn chats_new(mut out: Vec<ChatPlace>, folders: [(str, i64)], tool: ChatTool, ter
     }
 }
 
-fn chats_folder(mut folders: Vec<(str, i64)>, folder: str, at: i64) needs { std.sys.Fs } {
-    if !folder.starts_with("/") { return }
+fn chats_folders_of(lists: [Vec<ChatPlace>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for list in lists { for one in list { if one.folder.starts_with("/") && out.len() < CHATS_ASKED && !out.contains(one.folder) { out.push(one.folder.clone()) } } }
+    out
+}
+
+fn chats_gathered(opened: [ChatPlace], saved: [ChatPlace], there: Vec<str>, home: str, tool: ChatTool, terminal: bool, app: bool) -> Vec<ChatPlace> {
+    let out: Vec<ChatPlace> = []
+    let folders: Vec<(str, i64)> = [(home.clone(), 0)]
+    let taken: Vec<str> = []
+    for one in opened {
+        taken.push(one.chat.clone())
+        chats_folder(mut folders, there, one.folder, one.at)
+    }
+    for one in saved {
+        let known = there.contains(one.folder)
+        chats_folder(mut folders, there, one.folder, one.at)
+        if (!known && !(one.road is .App)) || taken.contains(one.chat) || out.len() >= CHATS_RECENT { continue }
+        taken.push(one.chat.clone())
+        out.push(one.clone())
+    }
+    chats_new(mut out, folders.view_of(), tool, terminal, app)
+    out
+}
+
+fn chats_folder(mut folders: Vec<(str, i64)>, there: Vec<str>, folder: str, at: i64) {
     for i in 0..folders.len() {
         if folders[i].0 == folder {
             if at > folders[i].1 { folders[i] = (folder.clone(), at) }
             return
         }
     }
-    if folders.len() >= CHATS_FOLDERS || !chats_there(folder) { return }
-    folders.push((folder.clone(), at))
+    if folders.len() < CHATS_FOLDERS && there.contains(folder) { folders.push((folder.clone(), at)) }
+}
+
+fn chats_held(line: str) -> ChatsHeld {
+    let read = try std.json.Value.parse(line)
+    let .Ok(body) = move read else { return ChatsHeld {} }
+    ChatsHeld { session: chats_text(body, "sessionId"), socket: chats_text(body, "messagingSocketPath"), typed: chats_number(body, "promptedAt") / 1_000, since: chats_number(body, "statusUpdatedAt") / 1_000 }
+}
+
+fn chats_held_by(host: ChatsHost, pid: i64) -> ChatsHeld needs { std.sys.Fs } {
+    if pid <= 0 { return ChatsHeld {} }
+    let held = std.sys.Fs.read_regular_bounded("${host.home}/.claude/sessions/$pid.json", CHATS_LINE_BYTES) catch { std.sys.IoError { .. } => return ChatsHeld {} }
+    chats_held(std.text.from_utf8_lossy(held.view_of()))
+}
+
+fn chats_clock(mut place: ChatPlace, held: ChatsHeld) {
+    if held.session != place.chat { return }
+    place.typed = held.typed
+    place.since = held.since
+    place.at = std.num.max(place.began, held.typed)
 }
 
 fn chats_address(host: ChatsHost, pid: i64, session: str, name: str) -> str needs { std.sys.Fs } {
-    let held = std.sys.Fs.read_regular_bounded("${host.home}/.claude/sessions/$pid.json", CHATS_LINE_BYTES) catch { std.sys.IoError { .. } => return name.clone() }
-    let body = std.json.Value.parse_bytes(held.view_of()) catch { std.json.Bad { .. } => return name.clone() }
-    let socket = chats_text(body, "messagingSocketPath")
-    if chats_text(body, "sessionId") == session && socket.starts_with("/") { "uds:$socket" } else { name.clone() }
-}
-
-fn chats_times(host: ChatsHost, pid: i64, session: str) -> (i64, i64) needs { std.sys.Fs } {
-    if pid <= 0 { return (0, 0) }
-    let held = std.sys.Fs.read_regular_bounded("${host.home}/.claude/sessions/$pid.json", CHATS_LINE_BYTES) catch { std.sys.IoError { .. } => return (0, 0) }
-    let body = std.json.Value.parse_bytes(held.view_of()) catch { std.json.Bad { .. } => return (0, 0) }
-    if chats_text(body, "sessionId") == session { (chats_number(body, "promptedAt") / 1_000, chats_number(body, "statusUpdatedAt") / 1_000) } else { (0, 0) }
+    let held = chats_held_by(host, pid)
+    if held.session == session && held.socket.starts_with("/") { "uds:${held.socket}" } else { name.clone() }
 }
 
 fn chats_state(one: std.json.Value) -> ChatState {
@@ -195,30 +239,54 @@ fn chats_state(one: std.json.Value) -> ChatState {
     if chats_text(one, "kind") == "background" { .Background } else { .Open }
 }
 
-fn chats_open(host: ChatsHost, claude: str) -> Vec<ChatPlace> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
-    let answer = run_in([claude.clone(), "agents", "--json"], host.env.view_of(), CHATS_LIST_BYTES, CHATS_LIST_MS, { => false })?
-    if !answer.ok() { fail .Broken { why: "Claude Code did not list its open chats" } }
-    let body = std.json.Value.parse(answer.text()) catch { std.json.Bad { .. } => fail .Broken { why: "Claude Code listed its open chats in a form BloodType does not know" } }
+fn chats_opened(text: str) -> Vec<ChatPlace> fails { Trouble } {
+    let body = std.json.Value.parse(text) catch { std.json.Bad { .. } => fail .Broken { why: "Claude Code listed its open chats in a form BloodType does not know" } }
     let out: Vec<ChatPlace> = []
     for i in 0..std.num.min(body.len(), CHATS_RECENT) {
         let .Some(one) = body.at_view(i) else { continue }
         let session = chats_text(one, "sessionId")
         if session.is_empty() { continue }
         let folder = chats_text(one, "cwd")
-        let pid = chats_number(one, "pid")
         let began = chats_number(one, "startedAt") / 1_000
-        let (typed, since) = chats_times(host, pid, session)
-        let name = chats_name(chats_text(one, "name"), path_base(folder))
-        out.push(ChatPlace { id: "chat claude $session", tool: .Claude, road: .Relay, name, folder, chat: session, at: std.num.max(began, typed), state: chats_state(one), pid, began, typed, since })
+        out.push(ChatPlace { id: "chat claude $session", tool: .Claude, road: .Relay, name: chats_name(chats_text(one, "name"), path_base(folder)), folder, chat: session, at: began, state: chats_state(one), pid: chats_number(one, "pid"), began })
     }
     out
 }
+
+fn chats_open(host: ChatsHost, claude: str) -> Vec<ChatPlace> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let answer = run_in([claude.clone(), "agents", "--json"], host.env.view_of(), CHATS_LIST_BYTES, CHATS_LIST_MS, { => false })?
+    if !answer.ok() { fail .Broken { why: "Claude Code did not list its open chats" } }
+    let out = chats_opened(answer.text())?
+    for i in 0..out.len() { chats_clock(mut out[i], chats_held_by(host, out[i].pid)) }
+    out
+}
+
+fn chats_past(text: str) -> Vec<ChatPlace> {
+    let lines = std.text.split(text, "\n")
+    let out: Vec<ChatPlace> = []
+    let taken: Set<str> = Set.new()
+    let at = lines.len()
+    while at > 0 && out.len() < CHATS_ASKED {
+        at -= 1
+        if lines[at].len() < 2 { continue }
+        let read = try std.json.Value.parse(lines[at])
+        let .Ok(body) = move read else { continue }
+        let folder = chats_text(body, "project")
+        let session = chats_text(body, "sessionId")
+        if session.is_empty() || taken.contains(session) { continue }
+        taken.insert(session.clone())
+        out.push(ChatPlace { id: "chat claude $session", tool: .Claude, road: .Terminal, name: chats_name(chats_text(body, "display"), path_base(folder)), folder, chat: session, at: chats_number(body, "timestamp") / 1_000 })
+    }
+    out
+}
+
+fn chats_standing(folders: [str]) -> Vec<str> needs { std.sys.Fs } { [one.clone() for one in folders if chats_there(one)] }
 
 fn chats_claude(host: ChatsHost) -> ChatList needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let claude = chats_find(host, "claude")
     let app = chats_app(host, .Claude)
     let out: Vec<ChatPlace> = []
-    let folders: Vec<(str, i64)> = []
+    let past: Vec<ChatPlace> = []
     let trouble: Option<Trouble> = .None
     if !claude.is_empty() {
         let opened: Result<Vec<ChatPlace>, Trouble> = try chats_open(host, claude)
@@ -226,30 +294,10 @@ fn chats_claude(host: ChatsHost) -> ChatList needs { std.sys.Fs, std.sys.Process
             .Ok(found) => out = found
             .Err(why) => trouble = .Some(why)
         }
-        let open_count = out.len()
-        let lines: Vec<str> = []
-        for line in std.text.split_views(chats_tail("${host.home}/.claude/history.jsonl"), "\n") {
-            if line.len() > 1 { lines.push(line.to_owned()) }
-        }
-        let at = lines.len()
-        let taken: Set<str> = Set.new()
-        for one in out { taken.insert(one.chat.clone()) }
-        while at > 0 && out.len() - open_count < CHATS_RECENT {
-            at -= 1
-            let read = try std.json.Value.parse(lines[at])
-            let .Ok(body) = move read else { continue }
-            let folder = chats_text(body, "project")
-            let when = chats_number(body, "timestamp") / 1_000
-            chats_folder(mut folders, folder, when)
-            let session = chats_text(body, "sessionId")
-            if session.is_empty() || taken.contains(session) || !chats_there(folder) { continue }
-            taken.insert(session.clone())
-            out.push(ChatPlace { id: "chat claude $session", tool: .Claude, road: .Terminal, name: chats_name(chats_text(body, "display"), path_base(folder)), folder, chat: session, at: when })
-        }
-        for i in 0..open_count { chats_folder(mut folders, out[i].folder.clone(), out[i].at) }
+        past = chats_past(chats_tail("${host.home}/.claude/history.jsonl"))
     }
-    chats_folder(mut folders, host.home, 0)
-    chats_new(mut out, folders.view_of(), .Claude, !claude.is_empty(), app)
+    let there = chats_standing(chats_folders_of([out.clone(), past.clone()]).view_of())
+    for one in chats_gathered(out.view_of(), past.view_of(), there, host.home, .Claude, !claude.is_empty(), app) { out.push(one.clone()) }
     ChatList { places: out, trouble }
 }
 
@@ -261,9 +309,9 @@ fn chats_is_list(line: str) -> bool {
     }
 }
 
-fn chats_codex_list(host: ChatsHost, codex: str) -> str needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
-    let deadline = std.sys.Clock.now() + CHATS_LIST_MS * CHATS_MS_NS
-    let child = chats_spawn(host, [codex.clone(), "app-server"], host.home)?
+fn chats_codex_list(host: ChatsHost, argv: [str], wait_ms: u64) -> str needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let deadline = std.sys.Clock.now() + wait_ms * CHATS_MS_NS
+    let child = chats_spawn(host, argv, host.home)?
     let got = std.bytes.Bytes.new()
     let found = ""
     let trouble: Option<Trouble> = .None
@@ -309,12 +357,10 @@ fn chats_held_linux() -> Vec<(str, i64)> needs { std.sys.Fs } {
     out
 }
 
-fn chats_held_mac(host: ChatsHost) -> Vec<(str, i64)> needs { std.sys.Process, std.sys.Clock } {
+fn chats_held_files(text: str) -> Vec<(str, i64)> {
     let out: Vec<(str, i64)> = []
-    let asked: Result<Output, Trouble> = try run_in(["/usr/sbin/lsof", "-w", "-c", "codex", "-Fpn"], host.env.view_of(), CHATS_LIST_BYTES, CHATS_LIST_MS, { => false })
-    let .Ok(answer) = move asked else { return out }
     let pid: i64 = 0
-    for part in std.text.split_views(answer.text(), "\n") {
+    for part in std.text.split_views(text, "\n") {
         let line = part.to_owned()
         if line.starts_with("p") { pid = (std.num.parse_u64(line[1..line.len()]) ?? 0).to_i64() }
         if line.starts_with("n") && line.contains("/sessions/") { out.push((path_base(line), pid)) }
@@ -322,51 +368,55 @@ fn chats_held_mac(host: ChatsHost) -> Vec<(str, i64)> needs { std.sys.Process, s
     out
 }
 
+fn chats_held_mac(host: ChatsHost) -> Vec<(str, i64)> needs { std.sys.Process, std.sys.Clock } {
+    let asked: Result<Output, Trouble> = try run_in(["/usr/sbin/lsof", "-w", "-c", "codex", "-Fpn"], host.env.view_of(), CHATS_LIST_BYTES, CHATS_LIST_MS, { => false })
+    let .Ok(answer) = move asked else { return [] }
+    chats_held_files(answer.text())
+}
+
 fn chats_holder(held: [(str, i64)], id: str) -> i64 {
     for pair in held { if pair.0.contains(id) { return pair.1 } }
     0
 }
 
+fn chats_codex_rows(line: str, held: [(str, i64)], app: bool) -> Vec<ChatPlace> {
+    let out: Vec<ChatPlace> = []
+    let read = try std.json.Value.parse(line)
+    let .Ok(body) = move read else { return out }
+    let .Some(result) = body.get_view("result") else { return out }
+    let .Some(rows) = result.get_view("data") else { return out }
+    for i in 0..std.num.min(rows.len(), CHATS_RECENT) {
+        let .Some(one) = rows.at_view(i) else { continue }
+        let id = chats_text(one, "id")
+        if id.is_empty() { continue }
+        let folder = chats_text(one, "cwd")
+        let typed = chats_text(one, "source") == "cli" || !app
+        let title = chats_text(one, "name")
+        if title.is_empty() { title = chats_text(one, "preview") }
+        let pid = chats_holder(held, id)
+        let branch = if one.get_view("gitInfo") is .Some(git) { chats_text(git, "branch") } else { "" }
+        out.push(ChatPlace { id: "chat codex $id", tool: .Codex, road: if typed { .Terminal } else { .App }, name: chats_name(title, path_base(folder)), folder, chat: id.clone(), at: std.num.max(chats_number(one, "recencyAt"), chats_number(one, "updatedAt")), state: if pid > 0 { .Maybe } else { .Saved }, pid, began: chats_number(one, "createdAt"), model: chats_text(one, "model"), branch })
+    }
+    out
+}
+
 fn chats_codex(host: ChatsHost) -> ChatList needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let codex = chats_find(host, "codex")
     let app = chats_app(host, .Codex)
-    let out: Vec<ChatPlace> = []
-    let folders: Vec<(str, i64)> = []
+    let rows: Vec<ChatPlace> = []
     let trouble: Option<Trouble> = .None
     if !codex.is_empty() {
-        let listed: Result<str, Trouble> = try chats_codex_list(host, codex)
+        let listed: Result<str, Trouble> = try chats_codex_list(host, [codex.clone(), "app-server"], CHATS_LIST_MS)
         match move listed {
             .Ok(line) => {
-                let read = try std.json.Value.parse(line)
-                if read is .Ok(body) {
-                    if body.get_view("result") is .Some(result) {
-                        if result.get_view("data") is .Some(rows) {
-                            let held = if host.mac { chats_held_mac(host) } else { chats_held_linux() }
-                            for i in 0..std.num.min(rows.len(), CHATS_RECENT) {
-                                let .Some(one) = rows.at_view(i) else { continue }
-                                let id = chats_text(one, "id")
-                                let folder = chats_text(one, "cwd")
-                                let at = std.num.max(chats_number(one, "recencyAt"), chats_number(one, "updatedAt"))
-                                if id.is_empty() { continue }
-                                chats_folder(mut folders, folder, at)
-                                let line = chats_text(one, "source") == "cli" || !app
-                                if line && !chats_there(folder) { continue }
-                                let title = chats_text(one, "name")
-                                if title.is_empty() { title = chats_text(one, "preview") }
-                                let pid = chats_holder(held.view_of(), id)
-                                let branch = if one.get_view("gitInfo") is .Some(git) { chats_text(git, "branch") } else { "" }
-                                out.push(ChatPlace { id: "chat codex $id", tool: .Codex, road: if line { .Terminal } else { .App }, name: chats_name(title, path_base(folder)), folder, chat: id.clone(), at, state: if pid > 0 { .Maybe } else { .Saved }, pid, began: chats_number(one, "createdAt"), model: chats_text(one, "model"), branch })
-                            }
-                        }
-                    }
-                }
+                let held = if host.mac { chats_held_mac(host) } else { chats_held_linux() }
+                rows = chats_codex_rows(line, held.view_of(), app)
             }
             .Err(why) => trouble = .Some(why)
         }
     }
-    if !codex.is_empty() || app { chats_folder(mut folders, host.home, 0) }
-    chats_new(mut out, folders.view_of(), .Codex, !codex.is_empty(), app)
-    ChatList { places: out, trouble }
+    let there = chats_standing(chats_folders_of([rows.clone()]).view_of())
+    ChatList { places: chats_gathered([], rows.view_of(), there, host.home, .Codex, !codex.is_empty(), app), trouble }
 }
 
 fn chats_spawn(host: ChatsHost, argv: [str], folder: str) -> std.sys.IoChild needs { std.sys.Process } fails { Trouble } {
@@ -409,7 +459,7 @@ fn chats_launch(host: ChatsHost, argv: [str], startup: Option<str>, what: str, r
         env.push("DESKTOP_STARTUP_ID=$id")
         env.push("XDG_ACTIVATION_TOKEN=$id")
     }
-    desk_launch(argv, env, what, refused)?
+    desk_launch_within(argv, env, what, refused, host.patience_ns)?
 }
 
 fn chats_terminal(host: ChatsHost, folder: str, argv: [str], startup: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
@@ -469,6 +519,10 @@ fn chats_begin(host: ChatsHost, place: ChatPlace, text: str, way: ChatWay, start
         chats_link(host, chats_app_link(place, if way is .Fill { text.clone() } else { "" }), startup, "the ${chat_tool_name(place.tool)} app")?
         return
     }
+    if !place.host.is_empty() {
+        far_begin(host, place, text, way, startup)?
+        return
+    }
     if !chats_there(place.folder) { fail .Missing { what: "the folder of this chat" } }
     if way is .Fill {
         let words = chats_coded(text)
@@ -492,8 +546,10 @@ fn chats_begin(host: ChatsHost, place: ChatPlace, text: str, way: ChatWay, start
 }
 
 fn chats_helper(host: ChatsHost, place: ChatPlace, claude: str, to: str) -> ChatsHelper needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
-    let argv = [claude.clone(), "-p", "--safe-mode", "--no-session-persistence", "--model", "haiku", "--effort", "low", "--system-prompt", CHATS_RULE, "--tools", "SendMessage", "--allowedTools", "SendMessage", "--replay-user-messages", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
-    let child = chats_spawn(host, argv, host.home)?
+    let words: Vec<str> = ["-p", "--safe-mode", "--no-session-persistence", "--model", "haiku", "--effort", "low", "--system-prompt", CHATS_RULE, "--tools", "SendMessage", "--allowedTools", "SendMessage", "--replay-user-messages", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+    let argv: Vec<str> = [claude.clone()]
+    if place.host.is_empty() { for one in words { argv.push(one.clone()) } } else { argv = far_argv(host, place.host, false, "exec claude \"$$@\"", words.view_of())? }
+    let child = chats_spawn(host, argv.view_of(), host.home)?
     ChatsHelper { id: place.id.clone(), to: to.clone(), child: move child, pending: std.bytes.Bytes.new(), want: "", exact: false, sent_at: 0, used_at: 0, reached: true, heard: [] }
 }
 
@@ -655,9 +711,9 @@ fn chats_make_room(mut desk: ChatsDesk) needs { std.sys.Process } {
 
 fn chats_relay(host: ChatsHost, mut desk: ChatsDesk, place: ChatPlace, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
     let claude = chats_find(host, "claude")
-    if claude.is_empty() { fail .Missing { what: "Claude Code" } }
+    if claude.is_empty() && place.host.is_empty() { fail .Missing { what: "Claude Code" } }
     if chats_again(mut desk, place.id, text)? { return }
-    let to = chats_reach(host, claude, place)?
+    let to = if place.host.is_empty() { chats_reach(host, claude, place)? } else { far_address(host, place)? }
     chats_make_room(mut desk)
     let made = chats_helper(host, place, claude, to)?
     let told: Result<(), Trouble> = try chats_say(mut made, text)
@@ -715,7 +771,28 @@ pub layer Chats.Local(move env: std.sys.EnvMap, mac: bool): Chats needs { std.sy
 
     fn codex_places() -> ChatList { chats_codex(host) }
 
-    fn holder(place: ChatPlace, startup: Option<str>) -> ChatHolder fails { Trouble } { chats_holder_of(host, place, startup)? }
+    fn computers() -> Vec<Computer> { far_computers(host) }
+
+    fn far_open(one: Computer) -> ChatList {
+        let look: Result<FarLook, Trouble> = try far_look(host, one, false)
+        match move look {
+            .Ok(found) => ChatList { places: found.opened.clone() }
+            .Err(why) => ChatList { trouble: .Some(why), cut_off: true }
+        }
+    }
+
+    fn far_places(one: Computer) -> ChatList {
+        let found: Result<ChatList, Trouble> = try far_listed(host, one)
+        match move found {
+            .Ok(list) => list
+            .Err(why) => ChatList { trouble: .Some(why), cut_off: true }
+        }
+    }
+
+    fn holder(place: ChatPlace, startup: Option<str>) -> ChatHolder fails { Trouble } {
+        if !place.host.is_empty() { fail .Unsupported { what: "going to a chat on another computer" } }
+        chats_holder_of(host, place, startup)?
+    }
 
     fn begin(place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) fails { Trouble } { chats_begin(host, place, text, way, startup)? }
 

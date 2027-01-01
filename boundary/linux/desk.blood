@@ -168,7 +168,9 @@ fn desk_is_running(app: DesktopApp, seen: DeskRunning) -> bool {
     !desk_generic(program) && seen.programs.contains(program)
 }
 
-fn desk_launch(argv: [str], env: Vec<str>, what: str, refused: str) needs { std.sys.Process } fails { Trouble } {
+fn desk_launch(argv: [str], env: Vec<str>, what: str, refused: str) needs { std.sys.Process } fails { Trouble } { desk_launch_within(argv, env, what, refused, DESK_LAUNCH_NS)? }
+
+fn desk_launch_within(argv: [str], env: Vec<str>, what: str, refused: str, patience_ns: u64) needs { std.sys.Process } fails { Trouble } {
     let cmd = std.sys.command(argv[0])
     for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
     cmd.env = .Some(env.clone())
@@ -181,7 +183,7 @@ fn desk_launch(argv: [str], env: Vec<str>, what: str, refused: str) needs { std.
         detached: true
     }
     let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => fail .Missing { what: path_base(argv[0]) } }
-    let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try child.wait_within(DESK_LAUNCH_NS)
+    let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try child.wait_within(patience_ns)
     match waited {
         .Ok(found) => {
             if found is .Some(exit) {

@@ -1,0 +1,160 @@
+namespace blood_type
+
+const COMMAND_START_NS: u64 = 300_000_000
+const COMMAND_GRANTS_BYTES: u64 = 262_144
+
+@derive(std.Json)
+struct CommandGrants {
+    schema: u32 = 1
+    digests: Vec<str> = []
+}
+
+pub fn commands_folder(h: PlateletHost) -> str { "${h.data}/commands" }
+
+fn commands_grants_path(h: PlateletHost) -> str { "${h.data}/command-grants.json" }
+
+fn command_digest(word: str, bytes: [u8]) -> str {
+    let all = std.crypto.Sha256.new()
+    all.update(std.bytes.of_str("$word\n").view_of())
+    all.update(bytes)
+    std.enc.hex_str(all.finish())
+}
+
+fn commands_grants(h: PlateletHost) -> Vec<str> needs { std.sys.Fs } {
+    match files_read(commands_grants_path(h), COMMAND_GRANTS_BYTES) {
+        .Good { bytes } => {
+            let held: Option<CommandGrants> = try std.json.decode_bytes(bytes.view_of())
+            if held is .Some(found) { found.digests.clone() } else { [] }
+        }
+        _ => []
+    }
+}
+
+pub fn commands_list(h: PlateletHost) -> Vec<Command> needs { std.sys.Fs } {
+    let out: Vec<Command> = []
+    let folder = commands_folder(h)
+    let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(folder)
+    let .Some(found) = move listed else { return out }
+    let grants = commands_grants(h)
+    for one in found {
+        if out.len() >= COMMANDS_MAX { break }
+        if !one.name.ends_with(".txt") || one.name.starts_with(".") { continue }
+        let word = one.name[0..one.name.len() - 4].clone()
+        let path = "$folder/${one.name}"
+        let read = try std.sys.Fs.read_regular_bounded(path, COMMAND_BYTES)
+        let .Ok(bytes) = move read else { continue }
+        let made = command_read(word, std.text.from_utf8_lossy(bytes.view_of()))
+        made.path = path
+        made.digest = command_digest(word, bytes.view_of())
+        made.granted = !command_runs(made) || platelet_among(grants, made.digest)
+        out.push(made)
+    }
+    out.sort_by { a, b => a.word.cmp(b.word) }
+    out
+}
+
+pub fn command_allow(h: PlateletHost, digest: str) needs { std.sys.Fs } fails { Trouble } {
+    let live = [one.digest.clone() for one in commands_list(h)]
+    if digest.is_empty() || !platelet_among(live, digest) { fail .Refused { why: "its file changed after it was shown" } }
+    let kept: Vec<str> = [one.clone() for one in commands_grants(h) if platelet_among(live, one) && one != digest]
+    kept.push(digest.clone())
+    let text = std.json.encode(CommandGrants { digests: kept })
+    files_replace(h.data, commands_grants_path(h), std.bytes.of_str(text).view_of(), "the allowed commands")?
+}
+
+pub fn command_keep(h: PlateletHost, line: str, was: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let .Some(made) = command_typed(line) else { fail .Refused { why: "write a word, then =, then what it does" } }
+    if !made.fault.is_empty() { fail .Refused { why: made.fault } }
+    let all = commands_list(h)
+    for one in all {
+        if one.word == was { continue }
+        for word in command_words(made) { if platelet_among(command_words(one), word) { fail .Refused { why: "the word $word belongs to ${one.name}" } } }
+    }
+    if was.is_empty() && all.len() >= COMMANDS_MAX { fail .Refused { why: "there are $COMMANDS_MAX commands already" } }
+    let folder = commands_folder(h)
+    let text = command_text(made)
+    let bytes = std.bytes.of_str(text)
+    files_replace(folder, "$folder/${made.word}.txt", bytes.view_of(), "the command")?
+    if !was.is_empty() && was != made.word { std.sys.Fs.remove("$folder/$was.txt") catch { std.sys.IoError { kind, .. } => fail .Broken { why: "the old file of the command stays: ${kind.message()}" } } }
+    if command_runs(made) { command_allow(h, command_digest(made.word, bytes.view_of()))? }
+    made.word.clone()
+}
+
+pub fn commands_take_links(h: PlateletHost, links: [QuickLink]) needs { std.sys.Fs } fails { Trouble } {
+    let all = commands_list(h)
+    for link in links {
+        let made = Command { word: link.word.clone(), name: link.name.clone(), steps: [CommandStep { verb: "open", rest: link.address.clone() }] }
+        if command_find(all, link.word) is .Some(_) || !command_fault(made).is_empty() { continue }
+        let folder = commands_folder(h)
+        files_replace(folder, "$folder/${link.word}.txt", std.bytes.of_str(command_text(made)).view_of(), "the command")?
+    }
+}
+
+fn command_full(h: PlateletHost, path: str) -> str { if path.starts_with("~/") { "${h.home}${path[1..path.len()]}" } else { path.clone() } }
+
+fn command_argv(h: PlateletHost, tools: ChatsHost, rest: str, fill: CommandFill) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let .Some(parts) = command_parts(rest) else { fail .Refused { why: "a quote is not closed" } }
+    let out: Vec<str> = []
+    for part in parts { out.push(if part.starts_with("~/") { command_full(h, command_filled(part, fill, false)) } else { command_filled(part, fill, false) }) }
+    if !out[0].contains("/") {
+        let found = chats_find(tools, out[0])
+        if found.is_empty() { fail .Missing { what: "the program ${out[0]}" } }
+        out[0] = found
+    }
+    out
+}
+
+fn command_app(apps: [Entry], name: str) -> Option<Entry> {
+    let want = std.text.lower(std.text.trim(name))
+    for one in apps { if std.text.lower(one.name) == want { return .Some(one.clone()) } }
+    for one in apps { if std.text.lower(one.name).starts_with(want) { return .Some(one.clone()) } }
+    .None
+}
+
+fn command_open(h: PlateletHost, tools: ChatsHost, step: CommandStep, fill: CommandFill, startup: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let target = std.text.trim(command_filled(step.rest, fill, command_is_web(step.rest)))
+    if command_is_web(target) || target.starts_with("mailto:") {
+        chats_link(tools, target, startup, "the page")?
+        return
+    }
+    if !(target.starts_with("/") || target.starts_with("~/")) { fail .Refused { why: "“${platelet_cut(target, 60)}” is no address and no path" } }
+    let path = command_full(h, target)
+    if !chats_there(path) { fail .Missing { what: path } }
+    chats_link(tools, path, startup, path_base(path))?
+}
+
+pub fn command_do(h: PlateletHost, tools: ChatsHost, one: Command, step: CommandStep, fill: CommandFill, startup: Option<str>, stop: () -> bool) -> str needs { Desk, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    match step.verb {
+        "open" => command_open(h, tools, step, fill, startup)?
+        "app" => {
+            let name = command_filled(step.rest, fill, false)
+            let .Some(app) = command_app(Desk.apps()?.entries, name) else { fail .Missing { what: "the app $name" } }
+            Desk.open(app, .Open, startup)?
+        }
+        "run" => {
+            let argv = command_argv(h, tools, step.rest, fill)?
+            let said = run_fed(argv, tools.env, h.home, "", 1_048_576, 120_000, stop)?
+            if said.stopped { fail .Refused { why: "BloodType stopped" } }
+            if !said.ok() { fail .Broken { why: platelet_end(path_base(argv[0]), said.errors) } }
+            return std.text.trim(said.text())
+        }
+        "start" => {
+            let argv = command_argv(h, tools, step.rest, fill)?
+            chats_launch(ChatsHost { patience_ns: COMMAND_START_NS, ..tools.clone() }, argv, startup, "starting ${path_base(argv[0])}", "${path_base(argv[0])} stopped at once")?
+        }
+        "terminal" => chats_terminal(ChatsHost { patience_ns: COMMAND_START_NS, ..tools.clone() }, h.home, command_argv(h, tools, step.rest, fill)?, startup)?
+        "platelet" => {
+            let parts = std.text.split_whitespace(step.rest)
+            let there = std.sys.Fs.exists("${platelets_folder(h)}/${parts[0]}/platelet.yml") ?? false
+            if !there { fail .Missing { what: "a platelet of yours with the id ${parts[0]}" } }
+            let input = std.text.join([parts[i].clone() for i in 2..parts.len()], " ")
+            let said = platelet_start(h, parts[0], parts[1], command_filled(input, fill, false), "", "user", 1, stop)?
+            if !said.trouble.is_empty() { fail .Broken { why: said.trouble.clone() } }
+            if said.rows.is_empty() { return said.done.clone() }
+            return if said.rows[0].copy.is_empty() { said.rows[0].title.clone() } else { said.rows[0].copy.clone() }
+        }
+        "say" => desk_tell(h.mac, one.name, command_filled(step.rest, fill, false))?
+        _ => {}
+    }
+    fill.previous.clone()
+}

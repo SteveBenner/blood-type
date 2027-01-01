@@ -66,6 +66,10 @@ priv fn update_enter(mut s: State, page: SettingsPage) {
             s.settings.prompt_note = ""
             s.shared.ask(.FindPrompts)
         },
+        .Commands => {
+            s.settings.command_note = ""
+            s.shared.ask(.ScanCommands)
+        },
         .Platelets => {
             s.settings.platelet_note = ""
             s.shared.ask(.ScanPlatelets)
@@ -88,6 +92,7 @@ priv fn update_load_rules(mut s: State) {
 }
 
 priv fn update_reset_view(mut s: State) {
+    s.settings.welcome = false
     s.settings.scroll = 0.0
     s.settings.confirm = .None
     s.settings.popover = .None
@@ -410,7 +415,7 @@ priv fn update_field_id(act: Act) -> ui.Id {
         .OwnInput => settings_content_path(["own rule"]).child("input"),
         .OwnEdit => settings_content_path(["own edit"]).child("input"),
         .ChatInput => settings_content_path(["chat place"]).child("input"),
-        .LinkInput => settings_content_path(["quick link"]).child("input"),
+        .CommandInput => settings_content_path(["command"]).child("input"),
         .PromptInput => settings_content_path(["prompt"]).child("input"),
         .PopHex => ui.key("settings").child("color cover").child("color box").child("at").child("hex").child("at").child("input"),
         .ReportTitle => settings_content_path(["report title"]).child("input"),
@@ -923,6 +928,26 @@ priv fn update_act(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
             update_animate(mut s, .Learn)
             s.shared.keep_settings()
         },
+        .ClickOpens => {
+            s.shared.settings.click_opens = !s.shared.settings.click_opens
+            update_animate(mut s, .ClickOpens)
+            s.shared.keep_settings()
+        },
+        .History => {
+            s.shared.settings.history = !s.shared.settings.history
+            update_animate(mut s, .History)
+            s.shared.keep_settings()
+        },
+        .Computer { ix } => {
+            let all = search_computers(s)
+            if ix < all.len() {
+                let on = s.shared.settings.computers.clone()
+                if computer_on(on.view_of(), all[ix].ssh) { on = [one.clone() for one in on if one.ssh != all[ix].ssh] } else { on.push(all[ix].clone()) }
+                s.shared.settings.computers = on
+                update_animate(mut s, act)
+                s.shared.keep_settings()
+            }
+        },
         .Forget => if s.shared.learned > 0 { update_confirm(mut s, .Forget, mut cmds) },
         .Pointer => {
             s.shared.settings.pointer_follows = !s.shared.settings.pointer_follows
@@ -952,7 +977,17 @@ priv fn update_act(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
             s.shared.keep_settings()
         },
         .ChatInput => cmds.focus(update_field_id(.ChatInput)),
-        .LinkInput => cmds.focus(update_field_id(.LinkInput)),
+        .CommandInput => cmds.focus(update_field_id(.CommandInput)),
+        .CommandEdit { .. } | .CommandStop => {
+            commands_act(mut s, act)
+            if s.settings.focus == .Some(.CommandInput) { cmds.focus(update_field_id(.CommandInput)) }
+        },
+        .SearchSwitch { .. } => {
+            commands_act(mut s, act)
+            update_animate(mut s, act)
+        },
+        .CommandSave | .CommandsFolder | .CommandOpen { .. } | .CommandRemove { .. } | .SearchGroupSwitch { .. } => commands_act(mut s, act),
+        .WelcomeDone => settings_close(mut s),
         .PromptInput => cmds.focus(update_field_id(.PromptInput)),
         .PromptEdit { .. } | .PromptStop => {
             prompts_act(mut s, act)
@@ -963,7 +998,7 @@ priv fn update_act(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
             platelets_act(mut s, act)
             update_animate(mut s, act)
         },
-        .PlateletsFolder | .PlateletOpen { .. } | .PlateletAllow { .. } | .PlateletFolder { .. } | .LinkAdd | .LinkRemove { .. } => platelets_act(mut s, act),
+        .PlateletsFolder | .PlateletOpen { .. } | .PlateletAllow { .. } | .PlateletFolder { .. } => platelets_act(mut s, act),
         .ChatAdd => update_chat_add(mut s),
         .ChatRemove { ix } => update_chat_remove(mut s, ix),
         .OwnInput => cmds.focus(update_field_id(.OwnInput)),
@@ -1049,7 +1084,7 @@ priv fn update_stop_of(act: Act) -> Act {
 
 priv fn update_is_field(act: Act) -> bool {
     match act {
-        .PresetName | .PresetRename { .. } | .OwnInput | .OwnEdit | .ChatInput | .LinkInput | .PromptInput | .PopHex | .ReportTitle | .ReportWords => true,
+        .PresetName | .PresetRename { .. } | .OwnInput | .OwnEdit | .ChatInput | .CommandInput | .PromptInput | .PopHex | .ReportTitle | .ReportWords => true,
         _ => false,
     }
 }
@@ -1060,6 +1095,7 @@ priv fn update_reveal_focus(mut s: State, act: Act) {
         .Index => index_span(s, act),
         .Search => search_span(s, act),
         .Prompts => prompts_span(act),
+        .Commands => commands_span(s, act),
         .Platelets => platelets_span(s, act),
         _ => Option<(f32, f32)>.None,
     }
@@ -1227,7 +1263,7 @@ priv fn update_activate(mut s: State, mut cmds: ui.Cmds<Msg>) {
         .OwnInput => update_own_add(mut s, mut cmds),
         .OwnEdit => update_own_commit(mut s, mut cmds),
         .ChatInput => update_chat_add(mut s),
-        .LinkInput => platelets_act(mut s, .LinkAdd),
+        .CommandInput => commands_act(mut s, .CommandSave),
         .PromptInput => prompts_act(mut s, .PromptSave),
         .PopHex => update_hex_typed(mut s),
         .ReportTitle => update_focus_on(mut s, .ReportWords, mut cmds),
@@ -1305,8 +1341,9 @@ priv fn update_typed(mut s: State, act: Act, change: ui.FieldChange, mut cmds: u
             s.settings.prompt_note = ""
             let _ = s.settings.prompt_field.apply_change(change)
         },
-        .LinkInput => {
-            let _ = s.settings.link_field.apply_change(change)
+        .CommandInput => {
+            s.settings.command_note = ""
+            let _ = s.settings.command_field.apply_change(change)
         },
         .ReportTitle => {
             let _ = s.settings.report_title.apply_change(change)
@@ -1507,7 +1544,12 @@ pub fn settings_hear(mut s: blood_type.State, answer: blood_type.Answer) {
         .PlateletFailed { why } => s.settings.platelet_note = trouble_sentence(why),
         .PromptKept { name, was } => prompts_hear_kept(mut s, name, was),
         .PromptFailed { why } => s.settings.prompt_note = trouble_sentence(why),
-        .Alternated { act, path } => if act is .Trash && path.starts_with("${s.shared.places.data}/prompts/") { s.shared.ask(.FindPrompts) },
+        .CommandKept { was, .. } => commands_hear_kept(mut s, was),
+        .CommandFailed { why } => s.settings.command_note = trouble_sentence(why),
+        .Alternated { act, path } => if act is .Trash {
+            if path.starts_with("${s.shared.places.data}/prompts/") { s.shared.ask(.FindPrompts) }
+            if path.starts_with("${s.shared.places.data}/commands/") { s.shared.ask(.ScanCommands) }
+        },
         .SaveFailed { why } => s.shared.unsaved = trouble_sentence(why),
         _ => {},
     }

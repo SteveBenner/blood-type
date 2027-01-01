@@ -95,6 +95,7 @@ fn chat_obey(mail: Mail, mut d: TripwireDesk, at: Places, ask: Ask) needs { Chat
         .TuneFlight { on } => flight_tune(mut d.flight, d.host, at, on)
         .FindRings => rings_look(mail, mut d, at)
         .FindChats => chat_find(mail)
+        .KnowFar { seen } => d.far = [FarSeen { ssh: one.ssh.clone(), places: one.places.clone(), reached: one.reached } for one in seen]
         .SendChat { place, text, way, startup } => chat_send(mail, d, at, place, text, way, startup)
         .VisitChat { place, startup } => chat_visit(mail, at, place, startup)
         .RaiseChat { place, holder, startup } => chat_raise(mail, at, place, holder, startup)

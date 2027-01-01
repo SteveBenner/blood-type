@@ -1,0 +1,123 @@
+namespace blood_type
+
+const SEARCHES: str = r#"== Popular
+g|Google|https://www.google.com/search?q={text}
+yt|YouTube|https://www.youtube.com/results?search_query={text}
+ddg|DuckDuckGo|https://duckduckgo.com/?q={text}
+w|Wikipedia|https://en.wikipedia.org/w/index.php?search={text}
+maps|Google Maps|https://www.google.com/maps/search/?api=1&query={text}
+gh|GitHub|https://github.com/search?q={text}&type=repositories
+so|Stack Overflow|https://stackoverflow.com/search?q={text}
+mdn|MDN Web Docs|https://developer.mozilla.org/en-US/search?q={text}
+hn|Hacker News|https://hn.algolia.com/?q={text}
+rd|Reddit|https://www.reddit.com/search/?q={text}
+x|X|https://x.com/search?q={text}
+li|LinkedIn|https://www.linkedin.com/search/results/all/?keywords={text}
+az|Amazon|https://www.amazon.com/s?k={text}
+== Your Google
+gm|Gmail|https://mail.google.com/mail/u/0/#search/{text}
+gd|Google Drive|https://drive.google.com/drive/search?q={text}
+gcal|Google Calendar|https://calendar.google.com/calendar/u/0/r/search?q={text}
+gnews|Google News|https://news.google.com/search?q={text}
+img|Google Images|https://www.google.com/search?udm=2&q={text}
+tr|Google Translate|https://translate.google.com/?sl=auto&tl=en&op=translate&text={text}
+== Code and packages
+ghc|GitHub code|https://github.com/search?q={text}&type=code
+gist|GitHub gists|https://gist.github.com/search?q={text}
+gl|GitLab|https://gitlab.com/search?search={text}
+grep|grep.app|https://grep.app/search?q={text}
+npm|npm|https://www.npmjs.com/search?q={text}
+pypi|PyPI|https://pypi.org/search/?q={text}
+crate|crates.io|https://crates.io/search?q={text}
+gem|RubyGems|https://rubygems.org/search?query={text}
+go|Go packages|https://pkg.go.dev/search?q={text}
+nuget|NuGet|https://www.nuget.org/packages?q={text}
+mvn|Maven Central|https://central.sonatype.com/search?q={text}
+composer|Packagist|https://packagist.org/?query={text}
+vsc|VS Code extensions|https://marketplace.visualstudio.com/search?term={text}&target=VSCode
+== Linux and packages
+aw|ArchWiki|https://wiki.archlinux.org/index.php?search={text}
+aur|AUR|https://aur.archlinux.org/packages?K={text}
+upkg|Ubuntu packages|https://packages.ubuntu.com/search?keywords={text}
+fh|Flathub|https://flathub.org/apps/search?q={text}
+nix|Nix packages|https://search.nixos.org/packages?query={text}
+brew|Homebrew formula|https://formulae.brew.sh/formula/{text}
+man|Man pages|https://man.archlinux.org/search?q={text}
+explain|explainshell|https://explainshell.com/explain?cmd={text}
+au|Ask Ubuntu|https://askubuntu.com/search?q={text}
+su|Super User|https://superuser.com/search?q={text}
+== Docs and reference
+dd|DevDocs|https://devdocs.io/#q={text}
+ciu|Can I use|https://caniuse.com/?search={text}
+py|Python docs|https://docs.python.org/3/search.html?q={text}
+std|Rust std|https://doc.rust-lang.org/std/?search={text}
+rs|Docs.rs|https://docs.rs/releases/search?query={text}
+rails|Ruby on Rails|https://api.rubyonrails.org/?q={text}
+php|PHP manual|https://www.php.net/manual-lookup.php?pattern={text}
+cpp|cppreference|https://en.cppreference.com/w/?search={text}
+ms|Microsoft Learn|https://learn.microsoft.com/en-us/search/?terms={text}
+apple|Apple Developer|https://developer.apple.com/search/?q={text}
+android|Android Developers|https://developer.android.com/s/results?q={text}
+rfc|RFCs|https://datatracker.ietf.org/doc/search/?name={text}&rfcs=on
+== Cloud and AI
+dh|Docker Hub|https://hub.docker.com/search?q={text}
+k8s|Kubernetes docs|https://kubernetes.io/search/?q={text}
+tf|Terraform Registry|https://registry.terraform.io/search/modules?q={text}
+aws|AWS docs|https://docs.aws.amazon.com/search/doc-search.html?searchPath=documentation&searchQuery={text}
+gcp|Google Cloud|https://cloud.google.com/s/results?q={text}
+hf|Hugging Face models|https://huggingface.co/models?search={text}
+hfd|Hugging Face datasets|https://huggingface.co/datasets?search={text}
+arx|arXiv|https://arxiv.org/search/?query={text}&searchtype=all
+claude|Claude|https://claude.ai/new?q={text}
+gpt|ChatGPT|https://chatgpt.com/?q={text}
+== Social and reading
+bsky|Bluesky|https://bsky.app/search?q={text}
+ph|Product Hunt|https://www.producthunt.com/search?q={text}
+devto|DEV Community|https://dev.to/search?q={text}
+lob|Lobsters|https://lobste.rs/search?q={text}&what=stories&order=newest
+med|Medium|https://medium.com/search?q={text}
+sub|Substack|https://substack.com/search/{text}
+== Shopping
+eb|eBay|https://www.ebay.com/sch/i.html?_nkw={text}
+bb|Best Buy|https://www.bestbuy.com/site/searchpage.jsp?st={text}
+ne|Newegg|https://www.newegg.com/p/pl?d={text}
+wm|Walmart|https://www.walmart.com/search?q={text}
+tgt|Target|https://www.target.com/s?searchTerm={text}
+etsy|Etsy|https://www.etsy.com/search?q={text}
+== Media and facts
+sp|Spotify|https://open.spotify.com/search/{text}
+tw|Twitch|https://www.twitch.tv/search?term={text}
+steam|Steam|https://store.steampowered.com/search/?term={text}
+imdb|IMDb|https://www.imdb.com/find/?q={text}
+osm|OpenStreetMap|https://www.openstreetmap.org/search?query={text}
+wa|Wolfram Alpha|https://www.wolframalpha.com/input?i={text}
+def|Wiktionary|https://en.wiktionary.org/w/index.php?search={text}
+sch|Google Scholar|https://scholar.google.com/scholar?q={text}
+"#
+
+@derive(std.Eq, std.Show)
+pub struct SearchGroup {
+    title: str
+    commands: Vec<Command>
+}
+
+pub fn searches_all() -> Vec<SearchGroup> {
+    let out: Vec<SearchGroup> = []
+    for line in std.text.split(SEARCHES, "\n") {
+        if line.starts_with("== ") {
+            out.push(SearchGroup { title: line[3..line.len()].clone(), commands: [] })
+            continue
+        }
+        let parts = std.text.split(line, "|")
+        if parts.len() != 3 || out.is_empty() { continue }
+        let at = out.len() - 1
+        out[at].commands.push(Command { word: parts[0].clone(), name: parts[1].clone(), steps: [CommandStep { verb: "open", rest: parts[2].clone() }], own: false })
+    }
+    out
+}
+
+pub fn searches_on(groups: [SearchGroup], on: [str]) -> Vec<Command> {
+    let out: Vec<Command> = []
+    for group in groups { for one in group.commands { if platelet_among(on, one.word) { out.push(one.clone()) } } }
+    out
+}

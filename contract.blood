@@ -1,6 +1,6 @@
 namespace blood_type
 
-pub const VERSION: str = "0.2.11"
+pub const VERSION: str = "0.2.14"
 pub const PAGE_ROWS: u64 = 60
 pub const CHOICE_TERMINAL: str = "blood-type:terminal"
 pub const NAMES_CAP: u64 = 250_000
@@ -35,7 +35,7 @@ pub enum Verb { Open, Switch, Insert, Copy, Run, Send, Fill, Paste, Pick }
 pub enum Alternate { Reveal, CopyPath, CopyName, Trash }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum Mode { All, Emoji, Path, Clip, Send, Prompts, Agents, Ring, Make }
+pub enum Mode { All, Emoji, Path, Clip, Send, Prompts, Agents, Ring, Make, Past }
 
 @derive(std.Eq, std.Show)
 pub struct Entry {
@@ -198,6 +198,16 @@ pub struct Settings {
     recent_chats: Vec<str> = []
     platelets_off: Vec<str> = []
     quick_links: Vec<QuickLink> = []
+    searches_on: Vec<str> = []
+    computers: Vec<Computer> = []
+    history: bool = true
+    click_opens: bool = false
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Computer {
+    ssh: str
+    name: str
 }
 
 @derive(std.Json, std.Eq, std.Show)
@@ -405,6 +415,8 @@ pub struct ChatPlace {
     since: i64 = 0
     model: str = ""
     branch: str = ""
+    host: str = ""
+    computer: str = ""
 }
 
 @derive(std.Eq, Copy, std.Show)
@@ -427,6 +439,7 @@ pub struct ChatNews {
 pub struct ChatList {
     places: Vec<ChatPlace> = []
     trouble: Option<Trouble> = .None
+    cut_off: bool = false
 }
 
 @derive(std.Eq, std.Show)
@@ -449,6 +462,9 @@ pub shareable service Chats {
     fn claude_places() -> ChatList
     fn claude_open() -> ChatList
     fn codex_places() -> ChatList
+    fn computers() -> Vec<Computer>
+    fn far_open(one: Computer) -> ChatList
+    fn far_places(one: Computer) -> ChatList
     fn begin(place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) fails { Trouble }
     fn relay(place: ChatPlace, text: str) fails { Trouble }
     fn holder(place: ChatPlace, startup: Option<str>) -> ChatHolder fails { Trouble }
@@ -491,6 +507,9 @@ pub layer Chats.None: Chats {
     fn claude_places() -> ChatList { ChatList {} }
     fn claude_open() -> ChatList { ChatList {} }
     fn codex_places() -> ChatList { ChatList {} }
+    fn computers() -> Vec<Computer> { [] }
+    fn far_open(_one: Computer) -> ChatList { ChatList {} }
+    fn far_places(_one: Computer) -> ChatList { ChatList {} }
     fn begin(_place: ChatPlace, _text: str, _way: ChatWay, _startup: Option<str>) fails { Trouble } { fail .Unsupported { what: "sending to a chat" } }
     fn relay(_place: ChatPlace, _text: str) fails { Trouble } { fail .Unsupported { what: "sending to a chat" } }
     fn holder(_place: ChatPlace, _startup: Option<str>) -> ChatHolder fails { Trouble } { fail .Unsupported { what: "going to a chat" } }

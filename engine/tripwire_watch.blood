@@ -9,6 +9,7 @@ struct TripwireDesk {
     told: Vec<(str, str)> = []
     rings: Vec<Ring> = []
     flight: FlightDesk = FlightDesk {}
+    far: Vec<FarSeen> = []
 }
 
 fn tripwires_keep(mail: Mail, d: TripwireDesk, at: Places) needs { std.sys.Fs, std.sys.Clock, std.sys.Net } {
@@ -50,7 +51,7 @@ fn tripwire_goes(mut d: TripwireDesk, at: Places, one: Tripwire, places: [ChatPl
         tripwire_tells(d, at, title, if one.text.is_empty() { "You asked to be told." } else { one.text.clone() })
         return
     }
-    let .Some(place) = tripwire_place(places, one.tell, 0) else {
+    let .Some(place) = tripwire_place(places, one.tell, 0, "") else {
         tripwire_tells(d, at, title, "${one.tell_name} is closed, so it was not told: ${one.text}")
         return
     }
@@ -75,24 +76,29 @@ fn tripwires_look(mail: Mail, mut d: TripwireDesk, at: Places) needs { Chats, st
     if !due && !flight_due(d.flight, now) { return }
     if due { d.looked_at = now }
     let list = Chats.claude_open()
-    if list.trouble is .Some(_) {
+    if list.trouble is .Some(why) && !(why is .Missing { .. }) {
         d.flight.looked_at = now
         return
     }
-    flight_see(mut d.flight, d.host, at, list.places)
+    let places = far_joined(list.places, d.far)
+    flight_see(mut d.flight, d.host, at, places)
     if !due { return }
     let kept: Vec<Tripwire> = []
     let gone: Vec<(Tripwire, TripwireStep)> = []
     for held in d.held {
         let one = held.clone()
-        let step = tripwire_look(mut one, list.places)
+        if far_hidden(d.far, one.watch_host) {
+            kept.push(one)
+            continue
+        }
+        let step = tripwire_look(mut one, places)
         if step is .Waits { kept.push(one) } else { gone.push((one, step)) }
     }
     d.held = kept
     if gone.is_empty() { return }
     tripwires_keep(mail, d, at)
     for (one, step) in gone {
-        if step is .Fires { tripwire_goes(mut d, at, one, list.places) } else { tripwire_tells(d, at, "${one.watch_name} closed", "It did not come to: ${tripwire_title(one)}. The tripwire is off.") }
+        if step is .Fires { tripwire_goes(mut d, at, one, places) } else { tripwire_tells(d, at, "${one.watch_name} closed", "It did not come to: ${tripwire_title(one)}. The tripwire is off.") }
     }
 }
 

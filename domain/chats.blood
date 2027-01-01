@@ -7,6 +7,7 @@ priv const CHAT_LINK_TERMINAL: u64 = 5_000
 priv const CHAT_LINK_APP: u64 = 14_000
 priv const CHAT_RECENT_MAX: u64 = 12
 priv const CHAT_ROWS_MAX: u64 = 200
+priv const CHAT_OPEN_FIRST: u64 = 4
 
 pub fn chat_text(value: str) -> str {
     let typed = std.text.trim(value)
@@ -18,7 +19,7 @@ pub fn chat_way(place: ChatPlace, at_once: bool, bytes: u64) -> ChatWay {
     match place.road {
         .Relay => if at_once { .Relay } else { .Paste }
         .App => if place.chat.is_empty() && bytes <= CHAT_LINK_APP { .Fill } else { .Paste }
-        .Terminal => if at_once { .Start } else if place.tool is .Claude && place.chat.is_empty() && bytes <= CHAT_LINK_TERMINAL { .Fill } else { .Paste }
+        .Terminal => if at_once { .Start } else if place.tool is .Claude && place.host.is_empty() && place.chat.is_empty() && bytes <= CHAT_LINK_TERMINAL { .Fill } else { .Paste }
     }
 }
 
@@ -57,7 +58,7 @@ pub fn chat_explained(place: ChatPlace, way: ChatWay) -> str {
     let tool = chat_tool_name(place.tool)
     match way {
         .Relay => "A small helper Claude passes your message on, then shows the answer here."
-        .Start => if place.tool is .Own { "Your command runs in a terminal with the message." } else if place.state is .Maybe { "Codex may have this chat open already. It opens a second time, in a new terminal." } else { "Sent at once, in a new terminal window." }
+        .Start => if place.tool is .Own { "Your command runs in a terminal with the message." } else if place.state is .Maybe { "Codex may have this chat open already. It opens a second time, in a new terminal." } else { "Sent at once, in a new terminal window${if place.computer.is_empty() { "" } else { " that is connected to ${place.computer}" }}." }
         .Fill => if place.road is .App { "The $tool app opens with your message filled in. Press Enter there to send it." } else { "A terminal opens with your message filled in. Press Enter there to send it." }
         .Paste => if place.road is .Relay { "Your message is copied. Paste it into the open chat." } else { "Your message is copied and the chat opens. Paste it there." }
     }
@@ -96,6 +97,7 @@ pub fn chat_detail(place: ChatPlace, home: str, wall_s: i64) -> str {
             let state = chat_state(place, wall_s)
             if !state.is_empty() { parts.push(state) }
         }
+        if !place.computer.is_empty() { parts.push("on ${place.computer}") }
         if !place.folder.is_empty() { parts.push(shown_folder(place.folder, home)) }
         if !place.chat.is_empty() { parts.push(if app { "${chat_tool_name(place.tool)} app" } else { chat_tool_name(place.tool) }) }
     }
@@ -106,6 +108,7 @@ pub fn chat_facts(place: ChatPlace, wall_s: i64) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     if place.tool is .Own || place.chat.is_empty() { return out }
     out.push(("Status", if place.state is .Saved { "Saved, not known to be open" } else { chat_state(place, wall_s) }))
+    if !place.computer.is_empty() { out.push(("Computer", place.computer.clone())) }
     out.push(("ID", place.chat.clone()))
     if place.pid > 0 { out.push(("Process", "${place.pid}")) }
     if place.began > 0 { out.push(("Started", chat_ago(place.began, wall_s))) }
@@ -128,18 +131,42 @@ pub fn chat_own_places(own: [OwnChat]) -> Vec<ChatPlace> {
     [ChatPlace { id: "own ${one.name}", tool: .Own, road: .Terminal, name: one.name.clone(), folder: "", chat: one.command.clone() } for one in own]
 }
 
-priv fn chat_group(place: ChatPlace, first: str) -> i64 {
+priv fn chat_nearest(places: [ChatPlace]) -> Vec<str> {
+    let best: Vec<ChatPlace> = []
+    for place in places {
+        if place.tool is .Own || !place.chat.is_empty() { continue }
+        let known = false
+        for i in 0..best.len() {
+            if best[i].tool != place.tool || best[i].road != place.road || best[i].host != place.host { continue }
+            known = true
+            if place.at > best[i].at { best[i] = place.clone() }
+        }
+        if !known { best.push(place.clone()) }
+    }
+    [one.id.clone() for one in best]
+}
+
+priv fn chat_kind_turn(place: ChatPlace) -> i64 {
+    let far: i64 = if place.host.is_empty() { 0 } else { 4 }
+    let codex: i64 = if place.tool is .Codex { 2 } else { 0 }
+    far + codex + (if place.road is .App { 1 } else { 0 })
+}
+
+priv fn chat_group(place: ChatPlace, first: str, near: Vec<str>) -> i64 {
     if place.id == first { return 0 }
     if chat_is_open(place) { return 1 }
-    if place.tool is .Own { return 2 }
-    if place.chat.is_empty() { 4 } else { 3 }
+    if near.contains(place.id) { return 2 }
+    if place.tool is .Own { return 3 }
+    if place.chat.is_empty() { 6 } else { 5 }
 }
 
 priv fn chat_group_name(group: i64, picked: bool) -> str {
     if group == 0 { return if picked { "Chosen" } else { "Last used" } }
     if group == 1 { return "Open agents" }
-    if group == 2 { return "Your own places" }
-    if group == 3 { "Recent chats" } else { "New chat" }
+    if group == 2 { return "New chat" }
+    if group == 3 { return "Your own places" }
+    if group == 4 { return "More open agents" }
+    if group == 5 { "Recent chats" } else { "New chat in another folder" }
 }
 
 priv fn chat_turn(recent: [str], id: str) -> i64 {
@@ -181,14 +208,25 @@ pub fn chat_rows(places: [ChatPlace], pick: str, recent: [str], filter: str, hom
             }
         }
     }
+    let near = chat_nearest(places)
     let ranked: Vec<(i64, i64, i64, Entry)> = []
     for place in places {
         let detail = chat_detail(place, home, wall_s)
         if !chat_matches(words.view_of(), place, detail) { continue }
         let verb = if picks { Verb.Pick } else { chat_verb(chat_way(place, at_once, bytes)) }
-        ranked.push((chat_group(place, first), chat_turn(recent, place.id), 0 - place.at, chat_entry(place, chat_label(places, place), verb, detail)))
+        let group = chat_group(place, first, near)
+        ranked.push((group, if group == 2 { chat_kind_turn(place) } else { chat_turn(recent, place.id) }, 0 - place.at, chat_entry(place, chat_label(places, place), verb, detail)))
     }
     ranked.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)).then(a.3.name.cmp(b.3.name)) }
+    if words.is_empty() {
+        let shown: u64 = 0
+        for i in 0..ranked.len() {
+            if ranked[i].0 != 1 { continue }
+            shown += 1
+            if shown > CHAT_OPEN_FIRST { ranked[i] = (4, ranked[i].1, ranked[i].2, ranked[i].3.clone()) }
+        }
+        ranked.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)).then(a.3.name.cmp(b.3.name)) }
+    }
     ranked.truncate(CHAT_ROWS_MAX)
     [ChatRow { title: chat_group_name(one.0, !pick.is_empty()), hit: Hit { entry: one.3.clone(), score: 0, marks: [] } } for one in ranked]
 }

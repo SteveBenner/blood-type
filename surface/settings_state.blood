@@ -1,7 +1,7 @@
 namespace blood_type
 
 @derive(std.Eq, Copy, std.Show)
-pub enum SettingsPage { Appearance, Search, Prompts, Platelets, Index, Shortcut, Updates, Report, About }
+pub enum SettingsPage { Appearance, Search, Prompts, Commands, Platelets, Index, Shortcut, Updates, Report, About }
 
 @derive(std.Eq, Copy, std.Show)
 pub enum SettingsSeg { Theme, EditTheme, Shape }
@@ -58,13 +58,23 @@ pub enum Act {
     PromptInput
     PromptSave
     PromptStop
+    ClickOpens
+    History
+    Computer { ix: u64 }
     PromptsFolder
     PromptEdit { ix: u64 }
     PromptOpen { ix: u64 }
     PromptRemove { ix: u64 }
-    LinkInput
-    LinkAdd
-    LinkRemove { ix: u64 }
+    CommandInput
+    CommandSave
+    CommandStop
+    CommandsFolder
+    CommandEdit { ix: u64 }
+    CommandOpen { ix: u64 }
+    CommandRemove { ix: u64 }
+    SearchSwitch { ix: u64 }
+    SearchGroupSwitch { ix: u64 }
+    WelcomeDone
     DriveSwitch { ix: u64 }
     GroupOpen { group: u64 }
     GroupSwitch { group: u64 }
@@ -194,7 +204,10 @@ pub struct SettingsState {
     open_groups: Vec<u64> = []
     own_field: ui.TextField = ui.TextField {}
     chat_field: ui.TextField = ui.TextField {}
-    link_field: ui.TextField = ui.TextField {}
+    command_field: ui.TextField = ui.TextField {}
+    command_was: str = ""
+    command_note: str = ""
+    welcome: bool = false
     prompt_field: ui.TextField = ui.TextField {}
     prompt_was: str = ""
     prompt_note: str = ""

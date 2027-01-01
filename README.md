@@ -21,6 +21,7 @@ The command is `blood-type`. BloodType is written in [Blood](https://github.com/
 | `blood-type settings` | Open the settings |
 | `blood-type status` | Print the state as JSON |
 | `blood-type quit` | Stop BloodType |
+| `blood-type do WORD TEXT` | Run one of your commands or searches, for example `blood-type do yt cats` |
 | `blood-type platelet` | Check, list, and try platelets |
 
 | Key | What it does |
@@ -31,12 +32,14 @@ The command is `blood-type`. BloodType is written in [Blood](https://github.com/
 | Ctrl+Enter | Show the file in its folder, or open the folder in the file manager |
 | Alt+Enter | Copy the path |
 | Tab, Shift+Tab | Into the selected folder, or complete the name. One folder up |
+| Click, double-click | Select a result, open it. The Search page of the settings can make one click open it |
 | Right click, or Shift+F10 | The menu of a result: open with another app, open in the terminal, copy the path or name, hide, move to the Trash |
 | `:` | Search emoji. Tab changes the skin tone |
 | `/` or `~` | List a folder |
 | `>` | Write to Claude Code or Codex |
 | `@` | Open agents, those that wait for you first |
 | `#` | Your saved prompts |
+| `!`, Ctrl+H, or the clock | What you typed before |
 | Ctrl+S | Save the typed message as a prompt |
 | Ctrl+comma | Open the settings |
 | Escape | Clear the field, then close |
@@ -68,7 +71,41 @@ Functions are `sqrt`, `cbrt`, `abs`, `round`, `floor`, `ceil`, `exp`, `ln`, `log
 | `uuid`, `password 24` | A random UUID or password. BloodType keeps neither |
 | `when parser is idle, tell docs to update the guide` | A tripwire: BloodType waits for that agent, then sends the message. With `tell me`, it shows a notification |
 | `what happened at 2pm`, `history` | What your agents did, and what you told them |
-| `gh blood` | A quick link of your own, set on the Platelets page of the settings |
+| `commands` | Your commands and the searches that are on |
+
+### Search websites
+
+Type a word and what you look for: `yt cats` searches YouTube, `gh blood` searches GitHub, and `npm vite` searches npm. BloodType has 84 of these searches, and all are off until you pick yours: at the first start, or later on the Commands page of the settings.
+
+### Make your own commands
+
+Write a command in one line on the Commands page: its word, a name if you like, `=`, and what it does.
+
+```text
+docs Our docs = https://docs.example.com/search?q={text}
+work,w Start work = app Firefox then https://mail.example.com then ~/Projects
+up = run git -C ~/notes pull then say {previous}
+sum = type > summarize {clipboard}
+```
+
+| Step | What it does |
+|---|---|
+| An address, `~/folder`, or `/path` | Opens it |
+| `app NAME` | Opens an app |
+| `run PROGRAM ...` | Runs a program and waits for it, at most two minutes |
+| `start PROGRAM ...` | Starts a program and goes on |
+| `terminal PROGRAM ...` | Runs it in a terminal window |
+| `platelet ID COMMAND ...` | Uses one of your platelets |
+| `copy TEXT`, `say TEXT` | Copies the text, or shows it as a notification |
+| `type TEXT` | Puts the text into the bar. It must be the last step |
+
+`{text}` is the rest of your line, `{1}` to `{9}` are its single words, `{clipboard}` is what you copied last, `{date}` and `{time}` are now, and `{previous}` is what the last program printed. A command stops at the first step that fails and says which one.
+
+Each command is also a text file in `~/.local/share/blood-type/commands`, named after its word, with one step in each line. `name:` and `also:` lines at its top set the name and more words, and `#` starts a comment.
+
+`run`, `start`, and `terminal` use no shell, so text you type is never run as code. They have the same rights as you, without a sandbox. A command with one of these steps or a platelet therefore shows its exact steps and waits for a second Enter the first time, and again whenever its file changes. Saving it on the Commands page counts as that permission.
+
+To give a command a key of its own, add a custom shortcut in your desktop's keyboard settings that runs `blood-type do WORD`.
 
 ### Write a platelet
 
@@ -122,7 +159,7 @@ Your line goes to that agent, and so do the files of the platelet that you chang
 
 ### Send a message to Claude Code or Codex
 
-Type `>` and your message, and press Enter. The bar names the agent that gets it. The list shows open agents first, with what each is doing, then recent chats and new chats in your projects, on the command line or in the desktop app. The preview shows the folder, ID, process, and times of a chat. Press Tab to find another one by typing. In a normal search, the last row sends what you typed.
+Type `>` and your message, and press Enter. The bar names the agent that gets it. The list shows open agents first, with what each is doing, then a new chat for each tool, on the command line and in its desktop app, then recent chats and your other projects. The preview shows the folder, ID, process, and times of a chat. Press Tab to find another one by typing. In a normal search, the last row sends what you typed.
 
 - An open Claude Code chat gets the message through a small helper Claude that uses your own account, and its answer shows in BloodType. The chat sees it as a message from another session, so it may ask you before it does something.
 - The desktop apps open with the message filled in, and you press Enter there. An existing Codex app chat opens with the message copied, for you to paste.
@@ -131,6 +168,16 @@ Type `>` and your message, and press Enter. The bar names the agent that gets it
 - A place of your own is a name and a command, such as `Notes = codex -C ~/Notes {message}`.
 
 This needs Claude Code or Codex on Linux or macOS. It has not been run on a real Mac yet.
+
+### Use agents on your other computers
+
+The Search page of the settings lists the computers from your ssh setup, under Other computers. All are off at first. When you switch one on, its open agents, recent chats, and projects show beside the ones here, with its name on each row. Messages, tripwires, and the agent history work with them too, and a new chat opens in a terminal window that is connected to that computer.
+
+BloodType uses your ssh keys and never asks for a password, so a computer has to answer `ssh NAME` without one. Claude Code or Codex must be installed there.
+
+### Find what you typed
+
+Click the clock in the lower left corner, press Ctrl+H, or type `!`. Enter puts a text back into the bar without running it, Ctrl+Enter copies it, and Alt+Enter removes it. BloodType keeps the last 200 texts that opened or sent something, on this computer only. Remember what you type, on the Search page of the settings, turns that off.
 
 ### Save prompts
 
@@ -200,7 +247,7 @@ The app is signed for local use only. A copy that a browser downloaded is stoppe
 
 ## Privacy
 
-BloodType connects to GitHub and nowhere else, to look for its own new releases and to download one when you press Install. It sends its own version and nothing about you; as with every website, GitHub sees the address of your connection. The switch is in Settings, Updates, and `BLOOD_TYPE_NO_UPDATES=1` turns it off for good. A message to Claude Code or Codex leaves only when you send it, and then through that program. What you write after `make:` goes the same way. A platelet of your own reaches the network only when it says so and you allowed it. An issue report leaves your computer only when you send it in your browser. It writes its settings, the results you chose, a cache of previews, and the history of your agents with your messages under your home folder. You can switch the learning and the history off or clear them. The log never holds a search text, a message, a file name, or clipboard text.
+BloodType connects to GitHub and nowhere else, to look for its own new releases and to download one when you press Install. It sends its own version and nothing about you; as with every website, GitHub sees the address of your connection. The switch is in Settings, Updates, and `BLOOD_TYPE_NO_UPDATES=1` turns it off for good. A message to Claude Code or Codex leaves only when you send it, and then through that program. What you write after `make:` goes the same way. A platelet of your own reaches the network only when it says so and you allowed it. A website search opens in your browser, so that website sees what you typed. A program that one of your commands starts can do what you can. An issue report leaves your computer only when you send it in your browser. It writes its settings, the results you chose, a cache of previews, and the history of your agents with your messages under your home folder. You can switch the learning and the history off or clear them. The log never holds a search text, a message, a file name, or clipboard text.
 
 ## More
 

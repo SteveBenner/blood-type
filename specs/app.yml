@@ -1,7 +1,7 @@
 schema: bstack.app/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.11
+version: 0.2.14
 repository_environment: public
 launcher: blood-type
 language: "Blood 0.0.26. No C, Objective-C, or C++ source of its own; the ui package brings its native shell"
@@ -23,7 +23,7 @@ principles:
   P3: "Every store is bounded: entries, bytes, and time. No unbounded queue, cache, or walk."
   P4: "BloodType runs alone and needs no other program of its author. A clipboard history comes only through a port that BloodType owns, with an empty default."
   P5: "A system setting changes only after the user presses the button that says so, and the earlier value is saved first so it can be restored."
-  P6: "Files, searches, choices, and previews never leave the computer. No telemetry. BloodType itself connects only to GitHub, only to look for and fetch its own releases, through curl or wget. A switch and BLOOD_TYPE_NO_UPDATES stop that. A report leaves only when the person sends it in the browser. A message to Claude Code or Codex leaves only when the user sends it to a place they chose; that tool then handles it under its own terms, and BloodType opens no connection for it. The same holds for a wish after make:, which goes to Claude Code or Codex with the files of the platelet that it changes. A script of the user's own platelet reaches the network only when its definition says so with a reason and the user allowed it. A quick link opens in the browser. The manifest declares .Net only because Blood counts local Unix sockets under it: D-Bus, X11, and BloodType's own socket. The code may use std.sys.Unix, and of std.sys.Net only send, recv_upto, set_nonblocking, and close_quiet on those sockets. Never std.sys.Net.connect or listen, std.sys.Dns, TLS, or a tcp: address, not even when DISPLAY or DBUS_SESSION_BUS_ADDRESS names one."
+  P6: "Files, searches, choices, and previews never leave the computer. No telemetry. BloodType itself connects only to GitHub, only to look for and fetch its own releases, through curl or wget, and through ssh to the computers that the user switched on in the settings. A switch and BLOOD_TYPE_NO_UPDATES stop the first, and no computer is on until the user does it. A report leaves only when the person sends it in the browser. A message to Claude Code or Codex leaves only when the user sends it to a place they chose; that tool then handles it under its own terms, and BloodType opens no connection for it. The same holds for a wish after make:, which goes to Claude Code or Codex with the files of the platelet that it changes. A script of the user's own platelet reaches the network only when its definition says so with a reason and the user allowed it. A website of a command or a search opens in the browser. A program that a command starts has the rights of the user, and the user allowed its exact steps first. The manifest declares .Net only because Blood counts local Unix sockets under it: D-Bus, X11, and BloodType's own socket. The code may use std.sys.Unix, and of std.sys.Net only send, recv_upto, set_nonblocking, and close_quiet on those sockets. Never std.sys.Net.connect or listen, std.sys.Dns, TLS, or a tcp: address, not even when DISPLAY or DBUS_SESSION_BUS_ADDRESS names one."
   P7: "State what happened. A failed read, a missing index, or a cut list is shown in plain words, never as an empty result."
 
 commands:
@@ -53,12 +53,12 @@ requirements:
     R-S3: "BloodType remembers which result was opened for which query, on this computer only, for the last 2,000 choices. A switch turns it off, and a button clears it."
     R-S4: "The list scrolls without end: pages of 60 rows load as the list nears its end, until the source has no more. Only visible rows are drawn. The limits are the best 5,000 names, 20,000 entries of one folder, and 1,200 content matches in a row that the user's rules hide. The list says when it stops at one."
     R-S5: "An empty field shows only the bar. The results open with the first letter and close when the field is empty again. Down on an empty field lists running and recently opened apps and files. A failed opening and a problem with the settings show at once."
-    R-S6: "':' starts emoji mode. '/' or '~' starts a path and lists that folder. A clipboard mode exists only while a clipboard source is present. '>' starts a message, only while Claude Code or Codex is installed."
+    R-S6: "':' starts emoji mode. '/' or '~' starts a path and lists that folder. A clipboard mode exists only while a clipboard source is present. '>' starts a message, only while Claude Code or Codex is installed. '!' shows what was typed before."
     R-S8: "A calculation typed in a normal search is answered by the first row, without a prefix: plus, minus, times, divide, powers, parentheses, percent, mod, pi, e, and functions, where a percent after plus or minus is a part of what stands before it. 'A UNIT in UNIT' converts between units of one kind; currencies are left out, because rates need the network. Dates, year ranges, phone numbers, plain numbers, and words are no calculation, unless the text starts with '='."
     R-S9: "BloodType calculates in its own code with 64-bit numbers and shows up to 14 digits, and 6 for a conversion. An answer that does not exist is said in words, such as Cannot divide by zero, and cannot be copied. Calculations are not remembered."
     R-S7: "A system program's window is never read. BloodType matches file names and, through the system index, words inside documents."
   messages:
-    R-M1: "A message goes to Claude Code or Codex: an open chat, a recent chat, or a new chat in a project folder, on the command line or in the desktop app, or a place of the user's own. The places are read from the tools themselves. Open agents come first under their own heading, the last used one on top, then places of the user's own, recent chats, and new chats. Tab finds another by typing."
+    R-M1: "A message goes to Claude Code or Codex: an open chat, a recent chat, or a new chat in a project folder, on the command line or in the desktop app, or a place of the user's own. The places are read from the tools themselves. The chosen or last used place comes first, then up to four open agents, then one new chat for each tool, on the command line and in each installed app, then places of the user's own, more open agents, recent chats, and new chats in other folders. Tab finds another by typing."
     R-M2: "Every normal search ends with a row that sends the typed text. It leads to the places and sends nothing by itself."
     R-M3: "An open Claude chat is reached through a helper: a second Claude without a window that may only pass messages, with a small model and no saved chat. BloodType compares the text that was passed on with the typed one and says when they differ. Answers show in the panel. At most four helpers run, each ends after 15 minutes of rest, and none outlives BloodType."
     R-M4: "Send at once is a switch, on by default. Off, a message is only filled in, or copied where the tool cannot be filled in. The desktop apps always need a last Enter from the user, because they offer nothing else. A place of the user's own always runs its command."
@@ -78,14 +78,26 @@ requirements:
     R-T8: "Port finder names the program that listens on a port, with its folder and command, and stops only a program of the same user, after a second Enter and when the process is still the one that was shown."
     R-T9: "Dates and times are counted in BloodType: days until, a date plus or minus a span, and the time in another zone, with the zone data of the system. A time that the clocks skip is said to be skipped."
     R-T10: "Up to 20 timers ring by a notification with sound, also after a restart. One that ended while BloodType did not run is said to be late."
-    R-T11: "Up to 50 quick links, each a word and an https or http address. The rest of the line is encoded into {text}."
+    R-T11: "Up to 100 commands of the user, each a word and up to 8 steps in one text file: open, app, run, start, terminal, platelet, copy, say, type. The steps run in order and stop at the first that fails, which is named."
+    R-T13: "A command never uses a shell. Placeholders are filled once, after the line was split into arguments, and encoded inside an address. They may stand only after the name of the website."
+    R-T14: "A command that starts a program or a platelet runs only when the digest of its word and file was allowed: by a second Enter in the bar with all steps in view, or by saving it on the Commands page. Any changed byte asks again. blood-type do never grants."
+    R-T15: "The ready-made searches are off until the user switches them on. The first start, and only that one, opens the page where the user picks them."
+    R-T16: "Word order: own command, platelet, ready-made search. A word with text after it puts that row first. A ready-made word alone stays below an app with that word in its name."
     R-T12: "uuid and password N come from the system's random source. They are never stored, learned, or logged."
+  typed:
+    R-Y1: "The clock beside the settings button, '!', and the main modifier with H show what the user typed, newest first. A text is kept when it opened or sent something, not while typing."
+    R-Y2: "Enter puts a text back into the field and runs nothing. It can be copied or removed, and the rest of the line filters. Clearing everything asks for a second Enter."
+    R-Y3: "At most 200 texts, on this computer only. A switch stops it. A generated password and a search in the history itself are never kept."
   prompts:
     R-PR1: "# lists the saved prompts, and typing filters them by name and text. Enter shows the places a message can go, and the next Enter sends the prompt to that one place, never to several. Tab puts a prompt of one line behind > to change it first."
     R-PR2: "A prompt is one Markdown file that the user may edit with any program. Its file name is its name. At most 200 prompts, 32,000 bytes each, and names of at most 60 characters."
     R-PR3: "Each send counts as one run. The number shows small at the right of the row, and the preview adds the last time. Copying does not count."
     R-PR4: "A prompt is saved with # NAME = TEXT, with the main modifier and S on a typed message, or on the Prompts page, where it is also renamed, changed, opened, and removed. Removing moves the file to the system's trash."
   agents:
+    R-F1: "The settings list the computers in the user's ssh setup, all off. On a computer that the user switched on, BloodType lists the open agents, recent chats, and project folders, and each row names the computer."
+    R-F2: "ssh runs with the user's own keys and never asks for a password there. It forwards nothing, runs no local command from the ssh setup, and gives up after 5 seconds. A computer that cannot be reached is named in the panel, and the rest of the list stays."
+    R-F3: "An open agent there is reached by the helper of R-M3, which runs on that computer. A new or continued chat opens in a terminal window here that is connected to it. Names, folders, and messages are passed as quoted arguments, never as shell text."
+    R-F4: "While no list shows, another computer is asked only when the agent history is on or a tripwire watches an agent there, at most every 30 seconds."
     R-G1: "@ lists the open agents: first those that wait for an answer or a permission, longest known wait first, then working, idle, and others."
     R-G2: "Two agents that are in the middle of work in the same folder carry a warning, because each can overwrite what the other changes."
     R-G3: "Enter goes to the agent: its tmux pane, then its window where the system allows that, then its app. An agent in the background opens in a terminal. When none of this works, the panel says so and names the folder."
@@ -112,7 +124,7 @@ requirements:
     R-Q5: "Platelet commands with for_agents are tools, named ID_COMMAND: the built-in ones, and the user's own after they were allowed. One that reads runs at once. One that changes or ends something waits until the user allows that one call in the bar."
     R-Q6: "The skills of an allowed platelet are offered as file paths. BloodType installs nothing into the settings of an agent."
   open:
-    R-O1: "Enter opens. The action word on the selected row says what will happen: Open, Browse, Switch, Insert, Copy, or Run, and for messages Choose, Send, Fill in, or Copy. On a folder the word is Browse: Enter and a click go inside, and its content becomes the results."
+    R-O1: "Enter opens. The action word on the selected row says what will happen: Open, Browse, Switch, Insert, Copy, or Run, and for messages Choose, Send, Fill in, or Copy. On a folder the word is Browse: Enter and a double-click go inside, and its content becomes the results. A click selects a result and a double-click does what Enter does. A switch makes one click do it."
     R-O2: "A running app is brought to the front where the system allows it. On GNOME Wayland that holds for apps with D-Bus activation and for X11 apps. Others get the word Open."
     R-O3: "Ctrl+Enter (Cmd+Enter on macOS) shows the file in its folder, and opens a folder in the file manager. Alt+Enter copies its path."
     R-O8: "On an answer, Enter copies it without thousands separators, Alt+Enter copies question and answer, and Tab puts the answer in the field. Its menu also copies the number without its unit."
@@ -180,6 +192,7 @@ native_use:
     - {what: "xdg-terminal-exec", why: "opens the user's own terminal in a folder, and Claude Code or Codex in it"}
     - {what: "bwrap and prlimit", why: "hold the scripts of a platelet inside what the user allowed"}
     - {what: "ss", why: "names the program that listens on a port"}
+    - {what: "ssh", why: "reaches the computers that the user switched on, with the user's own keys and setup"}
     - {what: "notify-send", why: "rings a timer"}
     - {what: "claude and codex", why: "only for messages: they list their own chats and take the message. An open Claude chat takes messages only from another Claude"}
     - {what: "/proc on Linux and lsof on macOS", why: "only for messages: they show which chat files a Codex program holds open, because Codex does not say it"}
@@ -207,8 +220,10 @@ stores:
   platelets: "$XDG_DATA_HOME/blood-type/platelets, one folder for each platelet of the user. BloodType never writes into it"
   platelet_grants: "$XDG_DATA_HOME/blood-type/platelet-grants.json, mode 0600, the digest of each allowed platelet"
   platelet_data: "$XDG_DATA_HOME/blood-type/platelet-data/ID, the only folder that the scripts of ID may write without asking"
+  commands: "$XDG_DATA_HOME/blood-type/commands, one text file for each command, named after its word, and command-grants.json beside the folder with the digests that the user allowed, mode 0600"
   prompts: "$XDG_DATA_HOME/blood-type/prompts, one Markdown file for each prompt, and prompts.json beside it with the run counts, mode 0600"
   tripwires: "$XDG_DATA_HOME/blood-type/tripwires.json, mode 0600, at most 20, each with the message it will send"
+  typed: "$XDG_DATA_HOME/blood-type/typed.json, mode 0600, at most 200 texts that opened or sent something"
   timers: "$XDG_DATA_HOME/blood-type/timers.json, mode 0600, at most 20"
   system_backup: "$XDG_DATA_HOME/blood-type/index-before.json, the index settings before the first Apply"
   key_backup: "$XDG_DATA_HOME/blood-type/key-before.json, the GNOME shortcut that used the same keys, before Use it for BloodType"

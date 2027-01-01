@@ -2,10 +2,11 @@ namespace blood_type
 
 priv const ROWS_FRESH_MS: u64 = 1_500
 
-pub fn rows_own(s: blood_type.State) -> bool { s.panel.mode is .Prompts || s.panel.mode is .Agents || s.panel.mode is .Ring || s.panel.mode is .Make }
+pub fn rows_own(s: blood_type.State) -> bool { s.panel.mode is .Prompts || s.panel.mode is .Agents || s.panel.mode is .Ring || s.panel.mode is .Make || s.panel.mode is .Past }
 
 priv fn rows_groups(s: blood_type.State) -> Vec<RowGroup> {
     if s.panel.mode is .Prompts { return [RowGroup { title: "", rows: prompt_rows(s.shared.prompts.view_of(), panel_typed(s), s.shared.chats, s.wall_s) }] }
+    if s.panel.mode is .Past { return [RowGroup { title: "", rows: typed_rows(s.shared.typed.view_of(), panel_typed(s), s.wall_s, s.shared.settings.history) }] }
     if s.panel.mode is .Ring && ring_open(s) is .Some(ring) { return [ring_writing(ring, s.panel.field.value)] }
     if s.panel.mode is .Make { return [RowGroup { title: "", rows: forge_rows(panel_typed(s), s.shared.forge, [one.platelet.clone() for one in s.shared.platelets_own if one.faults.is_empty()], s.shared.chats) }] }
     let out: Vec<RowGroup> = []
@@ -20,7 +21,7 @@ priv fn rows_place_own(mut s: blood_type.State, held: str) {
     let leads: Vec<Row> = []
     let headings: Vec<PanelHeading> = []
     let tops: Vec<f32> = []
-    let y: f32 = if s.panel.mode is .Prompts || s.panel.mode is .Make { 6.0 } else { 0.0 }
+    let y: f32 = if s.panel.mode is .Prompts || s.panel.mode is .Make || s.panel.mode is .Past { 6.0 } else { 0.0 }
     for group in rows_groups(s) {
         if !group.title.is_empty() {
             headings.push(PanelHeading { y, title: group.title.clone() })
@@ -37,7 +38,7 @@ priv fn rows_place_own(mut s: blood_type.State, held: str) {
     s.panel.lead_serial = s.panel.query_serial
     s.panel.lead_bare = false
     let loads = s.panel.mode is .Agents && s.panel.send.loading
-    s.panel.verdict = if hits.is_empty() && !loads { .NoAgents } else { .Quiet }
+    s.panel.verdict = if !hits.is_empty() || loads { .Quiet } else if s.panel.mode is .Past { .NoPast } else { .NoAgents }
     s.panel.chosen = 0u64
     for i in 0..hits.len() { if hits[i].entry.id == held { s.panel.chosen = i } }
     send_lay(mut s, hits, headings, tops, loads)
@@ -51,6 +52,11 @@ pub fn rows_find_own(mut s: blood_type.State) {
         send_ask(mut s, now)
     } else if s.panel.mode is .Ring || s.panel.mode is .Make {
         s.panel.holding = false
+    } else if s.panel.mode is .Past {
+        if s.panel.typed_at == 0u64 || !panel_within(now, s.panel.typed_at, ROWS_FRESH_MS) {
+            s.panel.typed_at = now
+            s.shared.ask(Ask.FindTyped)
+        }
     } else if s.panel.prompts_at == 0u64 || !panel_within(now, s.panel.prompts_at, ROWS_FRESH_MS) {
         s.panel.prompts_at = now
         s.shared.ask(Ask.FindPrompts)
@@ -149,4 +155,23 @@ pub fn agent_visit(mut s: blood_type.State, id: str) {
 pub fn agent_message(mut s: blood_type.State, id: str) {
     s.panel.send.pick = id.clone()
     row_fill(mut s, "> ")
+}
+
+pub fn past_turn(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>) { panel_type(mut s, mut cmds, if s.panel.mode is .Past { "" } else { "! " }) }
+
+pub fn past_keep(mut s: blood_type.State, text: str) {
+    let line = std.text.trim(text)
+    if !s.shared.settings.history || line.is_empty() || line.len() > TYPED_BYTES || s.panel.mode is .Past || s.panel.mode is .Ring || !s.panel.ring_write.is_empty() { return }
+    s.shared.ask(Ask.KeepTyped { text: line })
+}
+
+pub fn past_seen(mut s: blood_type.State, lines: Vec<TypedLine>) {
+    s.shared.typed = lines.clone()
+    if !(s.panel.mode is .Past) { return }
+    let at = s.panel.chosen
+    let held = rows_held(s)
+    rows_renew(mut s)
+    if !s.panel.shown || s.panel.hits.is_empty() || held.is_empty() || rows_held(s) == held { return }
+    s.panel.chosen = std.num.min(at, s.panel.hits.len() - 1u64)
+    panel_reveal_chosen(mut s)
 }

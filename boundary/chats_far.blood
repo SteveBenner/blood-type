@@ -1,0 +1,149 @@
+namespace blood_type
+
+const FAR_MS: u64 = 10_000
+const FAR_MARK: str = "--blood-type--"
+const FAR_CONFIG_BYTES: u64 = 262_144
+const FAR_HEAD: str = "PATH=\"$$HOME/.local/bin:$$HOME/.claude/local:$$BT_MORE:$$PATH\"; export PATH; unset BT_MORE CLAUDECODE; "
+const FAR_LOOK: str = "m() { printf '\\n%s\\n' \"$$BT_MARK\"; }; printf '%s\\n' \"$$HOME\"; command -v claude || echo; command -v codex || echo; m; if command -v claude >/dev/null; then claude agents --json 2>/dev/null || echo failed; else echo '[]'; fi; m; for f in \"$$HOME\"/.claude/sessions/*.json; do [ -f \"$$f\" ] && tr '\\n' ' ' < \"$$f\" && echo; done; [ \"$$1\" = all ] || exit 0; m; tail -c 262144 \"$$HOME/.claude/history.jsonl\" 2>/dev/null; m; if [ -d /proc/self/fd ]; then for p in $$(pgrep codex 2>/dev/null); do for f in /proc/$$p/fd/*; do l=$$(readlink \"$$f\"); case \"$$l\" in */sessions/*) echo \"p$$p\"; echo \"n$$l\";; esac; done; done; else lsof -w -c codex -Fpn 2>/dev/null; fi; exit 0"
+const FAR_THERE: str = "for d in \"$$@\"; do [ -d \"$$d\" ] && printf '%s\\n' \"$$d\"; done; exit 0"
+const FAR_GO: str = "cd \"$$1\" || { echo \"This folder is gone: $$1\"; sleep 6; exit 1; }; shift; exec \"$$@\""
+
+struct FarLook {
+    home: str
+    claude: bool
+    codex: bool
+    opened: Vec<ChatPlace>
+    sockets: Vec<(str, str)>
+    past: Vec<ChatPlace>
+    held: Vec<(str, i64)>
+}
+
+fn far_argv(host: ChatsHost, ssh: str, typed: bool, script: str, more: [str]) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let program = chats_find(host, "ssh")
+    if program.is_empty() { fail .Missing { what: "ssh" } }
+    if !computer_is_safe(ssh) { fail .Refused { why: "$ssh is not a name that ssh can take" } }
+    let out: Vec<str> = [program, if typed { "-t" } else { "-T" }, "-a", "-x", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none"]
+    if !typed { for one in ["-o", "BatchMode=yes"] { out.push(one.clone()) } }
+    if !host.mac && !host.runtime.is_empty() { for one in ["-o", "ControlMaster=auto", "-o", "ControlPersist=60", "-o", "ControlPath=${host.runtime}/ssh-%C"] { out.push(one.clone()) } }
+    out.push("--")
+    out.push(ssh.clone())
+    let folders: Vec<str> = ["/opt/homebrew/bin", "/usr/local/bin", "/home/$CHATS_BREW"]
+    let words: Vec<str> = ["exec", "env", "BT_MARK=$FAR_MARK", "BT_MORE=${std.text.join(folders, ":")}", "sh", "-c", chats_shell_word("$FAR_HEAD$script"), "blood-type"]
+    for one in more { words.push(chats_shell_word(one)) }
+    out.push(std.text.join(words, " "))
+    out
+}
+
+fn far_run(host: ChatsHost, one: Computer, script: str, more: [str]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let argv = far_argv(host, one.ssh, false, script, more)?
+    let ran: Result<Output, Trouble> = try run_in(argv.view_of(), host.env.view_of(), CHATS_LIST_BYTES, FAR_MS, { => false })
+    match move ran {
+        .Ok(answer) => {
+            if !answer.ok() { fail .Broken { why: "the computer ${one.name} cannot be reached through ssh" } }
+            answer.text()
+        }
+        .Err(why) => {
+            if why is .TimedOut { .. } { fail .TimedOut { what: "the computer ${one.name}" } }
+            fail why
+        }
+    }
+}
+
+fn far_part(parts: [str], at: u64) -> str { if at < parts.len { parts[at].clone() } else { "" } }
+
+fn far_look(host: ChatsHost, one: Computer, all: bool) -> FarLook needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let text = far_run(host, one, FAR_LOOK, [if all { "all" } else { "open" }])?
+    let parts = std.text.split(text, "\n$FAR_MARK\n")
+    let head = std.text.split(far_part(parts, 0), "\n")
+    if parts.len() < 3 || head.len() < 3 || !head[0].starts_with("/") { fail .Broken { why: "the computer ${one.name} gave an answer that BloodType does not know" } }
+    let opened = chats_opened(far_part(parts, 1))?
+    let sockets: Vec<(str, str)> = []
+    for line in std.text.split_views(far_part(parts, 2), "\n") {
+        let held = chats_held(line.to_owned())
+        if held.session.is_empty() { continue }
+        if held.socket.starts_with("/") { sockets.push((held.session.clone(), held.socket.clone())) }
+        for i in 0..opened.len() { chats_clock(mut opened[i], held) }
+    }
+    for i in 0..opened.len() {
+        opened[i].host = one.ssh.clone()
+        opened[i].computer = one.name.clone()
+    }
+    FarLook { home: head[0].clone(), claude: !head[1].is_empty(), codex: !head[2].is_empty(), opened, sockets, past: chats_past(far_part(parts, 3)), held: chats_held_files(far_part(parts, 4)) }
+}
+
+fn far_there(host: ChatsHost, one: Computer, folders: [str]) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if folders.len == 0 { return [] }
+    let out: Vec<str> = []
+    for line in std.text.split_views(far_run(host, one, FAR_THERE, folders)?, "\n") { if line.len() > 0 { out.push(line.to_owned()) } }
+    out
+}
+
+fn far_listed(host: ChatsHost, one: Computer) -> ChatList needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let look = far_look(host, one, true)?
+    let trouble: Option<Trouble> = .None
+    let rows: Vec<ChatPlace> = []
+    if look.codex {
+        let listed: Result<Vec<str>, Trouble> = try far_argv(host, one.ssh, false, "exec codex app-server", [])
+        let line: Result<str, Trouble> = match move listed {
+            .Ok(argv) => try chats_codex_list(host, argv.view_of(), FAR_MS)
+            .Err(why) => .Err(why)
+        }
+        match move line {
+            .Ok(found) => rows = chats_codex_rows(found, look.held.view_of(), false)
+            .Err(why) => trouble = .Some(why)
+        }
+    }
+    let there = far_there(host, one, chats_folders_of([look.opened.clone(), look.past.clone(), rows.clone()]).view_of())?
+    let out = look.opened.clone()
+    if look.claude { for place in chats_gathered(look.opened.view_of(), look.past.view_of(), there, look.home, .Claude, true, false) { out.push(place.clone()) } }
+    if look.codex { for place in chats_gathered([], rows.view_of(), there, look.home, .Codex, true, false) { out.push(place.clone()) } }
+    for i in 0..out.len() {
+        if out[i].chat.is_empty() { out[i].id = "${out[i].id} on ${one.ssh}" }
+        out[i].host = one.ssh.clone()
+        out[i].computer = one.name.clone()
+    }
+    ChatList { places: out, trouble }
+}
+
+fn far_begin(host: ChatsHost, place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let claude = place.tool is .Claude
+    let words: Vec<str> = [place.folder.clone(), if claude { "claude" } else { "codex" }]
+    if !place.chat.is_empty() {
+        words.push(if claude { "--resume" } else { "resume" })
+        words.push(place.chat.clone())
+    }
+    if way is .Start {
+        words.push("--")
+        words.push(text.clone())
+    }
+    chats_terminal(host, host.home, far_argv(host, place.host, true, FAR_GO, words.view_of())?.view_of(), startup)?
+}
+
+fn far_address(host: ChatsHost, place: ChatPlace) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let look = far_look(host, Computer { ssh: place.host.clone(), name: place.computer.clone() }, false)?
+    let open = false
+    let same: u64 = 0
+    for one in look.opened {
+        if one.name == place.name { same += 1 }
+        if one.chat == place.chat { open = true }
+    }
+    if !open { fail .Missing { what: "this chat. It was closed" } }
+    for pair in look.sockets { if pair.0 == place.chat { return "uds:${pair.1}" } }
+    if same > 1 { fail .Broken { why: "Two open chats have this name, and Claude Code gave no address for this one" } }
+    place.name.clone()
+}
+
+fn far_computers(host: ChatsHost) -> Vec<Computer> needs { std.sys.Fs } {
+    let folder = "${host.home}/.ssh"
+    let held = try std.sys.Fs.read_regular_bounded("$folder/config", FAR_CONFIG_BYTES)
+    let .Ok(bytes) = move held else { return [] }
+    let text = std.text.from_utf8_lossy(bytes.view_of())
+    for name in computers_included(text) {
+        let path = if name.starts_with("~/") { "${host.home}${name[1..name.len()]}" } else if name.starts_with("/") { name.clone() } else { "$folder/$name" }
+        let more = try std.sys.Fs.read_regular_bounded(path, FAR_CONFIG_BYTES)
+        if more is .Ok(found) { text = "$text\n${std.text.from_utf8_lossy(found.view_of())}" }
+    }
+    let own: Option<str> = try std.sys.Fs.read_text("/etc/hostname")
+    let mine = std.text.lower(std.text.trim(own ?? ""))
+    [one.clone() for one in computers_of(text) if std.text.lower(one.name) != mine]
+}

@@ -497,7 +497,7 @@ priv fn preview_fact_line(s: blood_type.State, entry: Entry) -> PreviewFactLine 
     let parts: Vec<str> = []
     if entry.kind is .Emoji { return PreviewFactLine { kind: "Emoji", parts: parts } }
     if entry.kind is .Row { return PreviewFactLine { kind: if row_of(s, entry) is .Some(row) && !row.note.is_empty() { row.note.clone() } else { preview_source(s, entry) }, parts: parts } }
-    if entry.kind is .Action { return PreviewFactLine { kind: "Type", parts: parts } }
+    if entry.kind is .Action { return PreviewFactLine { kind: "BloodType", parts: parts } }
     if entry.kind is .Chat {
         if send_place(s, entry.id) is .Some(place) { return PreviewFactLine { kind: chat_tool_name(place.tool), parts: if chat_is_open(place) { [chat_road_name(place), chat_state(place, s.wall_s), chat_short(place)] } else { [chat_road_name(place)] } } }
         return PreviewFactLine { kind: "Claude Code and Codex", parts: parts }

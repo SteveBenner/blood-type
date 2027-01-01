@@ -4,7 +4,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | | |
 |---|---|
-| Registry for | 0.2.11 |
+| Registry for | 0.2.14 |
 | Last audited | 2027-01-01 |
 | Coverage | Complete |
 | Checked on | Ubuntu 26.04, GNOME Shell on Wayland, in a separate desktop session without a screen, drawn in software. 0.1.5 is also installed and running on one Ubuntu 26.04 laptop, where the shortcut and the index are active |
@@ -13,13 +13,13 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | Build | Deploy | Count | Share |
 |---|---|---:|---:|
-| ✅ Shipped | 🟢 Live | 32 | 53% |
+| ✅ Shipped | 🟢 Live | 32 | 48% |
 | 🟡 Partial | ⚫ No runtime path | 2 | 3% |
 | ⚪ Planned | ⚫ No runtime path | 2 | 3% |
 | 🟡 Partial | 🟢 Live | 1 | 2% |
-| 🟡 Partial | 🔵 Built, not in use yet | 4 | 7% |
-| ✅ Shipped | 🔵 Built, not in use yet | 19 | 32% |
-| All | | 60 | 100% |
+| 🟡 Partial | 🔵 Built, not in use yet | 4 | 6% |
+| ✅ Shipped | 🔵 Built, not in use yet | 25 | 38% |
+| All | | 66 | 100% |
 
 ## 1. Search
 
@@ -39,7 +39,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 **✅ Shipped · 🟢 Live · —** `:` lists emoji by name and keyword, with 30 recents and five skin tones. The pictures come from the installed font. On Linux, Enter copies the emoji: no system interface lets an app type into another one there.
 
 ### 1.6 · Folders
-**✅ Shipped · 🟢 Live · —** `/` and `~` list a folder. Enter, a click, and Tab go into the selected one, and Shift+Tab goes up. The word on the row says Browse, and Ctrl+Enter opens the folder in the file manager instead.
+**✅ Shipped · 🟢 Live · —** `/` and `~` list a folder. Enter, a double-click, and Tab go into the selected one, and Shift+Tab goes up. The word on the row says Browse, and Ctrl+Enter opens the folder in the file manager instead.
 
 ### 1.7 · Words inside documents
 **✅ Shipped · 🟢 Live · —** From three letters on, the system index is asked for files that contain the words. It is asked last, so that names stay fast.
@@ -187,8 +187,8 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 ### 8.6 · Timers
 **✅ Shipped · 🔵 Built, not in use yet · —** Up to 20, kept in a file, so they ring after a restart. One that ended while BloodType was not running rings at the next start and says when it was over.
 
-### 8.7 · Quick links
-**✅ Shipped · 🔵 Built, not in use yet · —** Up to 50 words, each with an address. The rest of the line goes into `{text}` with spaces, `&`, and letters such as é encoded.
+### 8.7 · Your own commands
+**✅ Shipped · 🔵 Built, not in use yet · —** A word runs up to eight steps in order: open a page, path, or app, run a program, start one, use a terminal or a platelet, copy, notify, or type into the bar. Up to 100, one text file each. Programs start without a shell, so `;` and `$HOME` in the typed text stay text. They have the user's full rights, which is why a command that starts one asks for a second Enter until its exact file is allowed. Quick links of earlier versions move here by themselves. Each kind of step was tried in the app on Linux, the terminal with a stand-in. On a Mac none was tried yet.
 
 ### 8.8 · Generators
 **✅ Shipped · 🔵 Built, not in use yet · —** `uuid`, and `password` with 8 to 128 characters, from the system's random source. After a run, the password was found in no file of BloodType.
@@ -198,6 +198,15 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 ### 8.10 · Make a platelet by asking
 **✅ Shipped · 🔵 Built, not in use yet · —** `make: WISH` has Claude Code, or otherwise Codex, write a platelet in a folder for drafts, the one place where it may write. BloodType checks the contract, clashes of words, missing programs, and the syntax of each script, and sends faults back for at most three rounds. A draft with faults is never added, and a finished one waits for the user's permission. The prompt asks for scripts wherever a script can do the work, because a script does the same thing each time and costs nothing. With the same prompt and options, the real Claude Code and Codex each wrote a working platelet outside the app; the steps in the app were tried with a stand-in.
+
+### 8.11 · Ready-made searches
+**✅ Shipped · 🔵 Built, not in use yet · —** 84 websites in nine groups, each with a short word and a switch, all off at first. Most addresses were opened once with a sample search. About 20 sites, such as Stack Overflow, npm, and LinkedIn, showed a robot check or a login page then, so their addresses follow a public list.
+
+### 8.12 · Welcome page
+**✅ Shipped · 🔵 Built, not in use yet · —** The very first start opens the settings with the searches to pick from. It shows once, and only when there is no settings file, so an update does not bring it up.
+
+### 8.13 · Commands from scripts and keys
+**✅ Shipped · 🔵 Built, not in use yet · —** `blood-type do WORD TEXT` starts BloodType when needed and runs the command. It refuses one that the user has not allowed in the bar.
 
 ## 9. Agents
 
@@ -218,3 +227,14 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 ### 9.6 · Agent history
 **✅ Shipped · 🔵 Built, not in use yet · —** `what happened at 2pm` shows the state of every Claude Code agent at that moment and the events around it, and a new chat can start from there with the story as its first message. BloodType looks every 15 seconds, or every 60 while no agent is open, because one look costs about 70 ms of processor time. The history holds states, messages, and questions in one file for each day, readable only by the user, for 14 days. Times without BloodType stay empty and are never guessed. Codex reports no states. Checked with stand-in agents.
+
+### 9.7 · Agents on other computers
+**✅ Shipped · 🔵 Built, not in use yet · —** The settings list the computers in the user's ssh setup, all off. One that is switched on shows its open agents, recent chats, and projects beside the local ones, labeled with its name. BloodType runs ssh with the user's keys, never asks for a password, gives up after 5 seconds, and names a computer that it cannot reach. A helper Claude on that computer passes a message on, and a new chat opens in a local terminal that is connected to it. BloodType cannot raise a window on another computer, so it offers no "Go to it" there. The listing was run between two real computers, where it took 0.6 seconds for 19 agents; messages, new chats, and tripwires were checked with a stand-in for the second computer.
+
+## 10. What you typed
+
+### 10.1 · History of typed texts
+**✅ Shipped · 🔵 Built, not in use yet · —** A clock beside the settings button, Ctrl+H, and `!` list the last 200 texts that opened or sent something. Enter puts one back into the bar and runs nothing, so an old message is never sent by accident. Copying a result does not add its text. The list stays on this computer, each text can be removed, and clearing everything takes a second Enter.
+
+### 10.2 · Click to select, double-click to open
+**✅ Shipped · 🔵 Built, not in use yet · —** The second press has to hit the row that the first one selected, so two quick clicks on different rows open nothing. A switch brings back opening with one click.

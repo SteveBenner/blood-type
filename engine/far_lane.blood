@@ -1,0 +1,129 @@
+namespace blood_type
+
+const FAR_LOOK_NS: u64 = 30_000_000_000
+const FAR_LOST_NS: u64 = 120_000_000_000
+const FAR_AGAIN_NS: u64 = 15_000_000_000
+
+struct FarHeld {
+    computer: Computer
+    opened: Vec<ChatPlace> = []
+    saved: Vec<ChatPlace> = []
+    saved_at: u64 = 0
+    looked_at: u64 = 0
+    reached: bool = false
+    trouble: str = ""
+}
+
+struct FarDesk {
+    held: Vec<FarHeld> = []
+    watch: bool = false
+}
+
+fn far_see(mut one: FarHeld, at: Places, full: bool, rest: u64) needs { Chats, std.sys.Clock, std.sys.Fs } {
+    let now = std.sys.Clock.now()
+    if one.looked_at > 0 && !one.reached && now < one.looked_at + rest { return }
+    let all = full && (one.saved_at == 0 || now >= one.saved_at + FAR_LOOK_NS)
+    let list = if all { Chats.far_places(one.computer) } else { Chats.far_open(one.computer) }
+    one.looked_at = std.sys.Clock.now()
+    one.trouble = chat_trouble("", list)
+    if list.cut_off {
+        if one.reached && list.trouble is .Some(why) { note(at, "computer_lost", [("why", trouble_name(why))]) }
+        one.reached = false
+        return
+    }
+    one.reached = true
+    if !all {
+        one.opened = list.places.clone()
+        return
+    }
+    one.saved_at = one.looked_at
+    one.opened = [place.clone() for place in list.places if place.road is .Relay]
+    one.saved = [place.clone() for place in list.places if !(place.road is .Relay)]
+}
+
+fn far_tell(mail: Mail, d: FarDesk) {
+    let seen = [FarSeen { ssh: one.computer.ssh.clone(), places: one.opened.clone(), reached: one.reached } for one in d.held]
+    let _ = mail.ask(Ask.KnowFar { seen: seen.clone() })
+    let _ = mail.ask(Ask.NameFar { seen })
+}
+
+fn far_answer(mail: Mail, one: FarHeld) needs { std.sys.Net } {
+    let places: Vec<ChatPlace> = []
+    if one.reached {
+        places = one.opened.clone()
+        for place in one.saved {
+            let open = false
+            for other in one.opened { if other.id == place.id { open = true } }
+            if !open { places.push(place.clone()) }
+        }
+    }
+    mail.answer(.FarFound { ssh: one.computer.ssh.clone(), places, reached: one.reached, trouble: one.trouble.clone() })
+}
+
+fn far_round(mail: Mail, mut d: FarDesk, at: Places) needs { Chats, std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    for reached in [true, false] {
+        for i in 0..d.held.len() {
+            if d.held[i].reached != reached { continue }
+            if mail.is_closing() { return }
+            far_see(mut d.held[i], at, true, FAR_AGAIN_NS)
+            far_answer(mail, d.held[i])
+        }
+    }
+    far_tell(mail, d)
+}
+
+fn far_tune(mail: Mail, mut d: FarDesk, at: Places, on: [Computer], watch: bool) needs { Chats, std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    d.watch = watch
+    let same = d.held.len() == on.len
+    let kept: Vec<FarHeld> = []
+    for computer in on {
+        let held = FarHeld { computer: computer.clone() }
+        let known = false
+        for one in d.held {
+            if one.computer.ssh == computer.ssh {
+                held = one.clone()
+                known = true
+            }
+        }
+        if !known { same = false }
+        kept.push(held)
+    }
+    if same { return }
+    d.held = kept
+    for i in 0..d.held.len() {
+        if d.held[i].looked_at > 0 { continue }
+        far_see(mut d.held[i], at, true, FAR_AGAIN_NS)
+        far_answer(mail, d.held[i])
+    }
+    far_tell(mail, d)
+}
+
+fn far_obey(mail: Mail, mut d: FarDesk, at: Places, ask: Ask) needs { Chats, std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    match ask {
+        .TuneFar { on, watch } => far_tune(mail, mut d, at, on.view_of(), watch)
+        .FindFar => far_round(mail, mut d, at)
+        .FindComputers => mail.answer(.ComputersSeen { found: Chats.computers() })
+        _ => {}
+    }
+}
+
+pub fn far_lane(mail: Mail, at: Places) needs { Chats, std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    let d = FarDesk {}
+    loop {
+        if d.held.is_empty() || !d.watch {
+            let came: Result<Ask, std.sync.ChannelClosed> = try mail.far.recv()
+            let .Ok(ask) = move came else { return }
+            far_obey(mail, mut d, at, ask)
+            continue
+        }
+        let came = mail.far.recv_timeout(FAR_LOOK_NS)
+        match move came {
+            .Ok(ask) => far_obey(mail, mut d, at, ask)
+            .Err(.Timeout) => {
+                for i in 0..d.held.len() { if !mail.is_closing() { far_see(mut d.held[i], at, false, FAR_LOST_NS) } }
+                far_tell(mail, d)
+            }
+            .Err(.Closed) => return
+        }
+    }
+}

@@ -16,6 +16,7 @@ pub enum RowDo {
     Fill { text: str }
     Again
     Settings
+    Commands
     Prompt { name: str }
     KeepPrompt { name: str, text: str }
     Visit { id: str }

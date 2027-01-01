@@ -10,13 +10,14 @@ pub fn search_tone_picture(emoji: str) -> str { "emoji:settings:$emoji" }
 pub fn search_pointer_shown(s: State) -> bool { !(s.shared.platform is .Linux) }
 
 pub fn search_stops(s: State) -> Vec<Act> {
-    let out: Vec<Act> = [.Preview, .Learn]
+    let out: Vec<Act> = [.Preview, .ClickOpens, .Learn]
     if s.settings.confirm == .Some(.Forget) {
         out.push(.ConfirmYes)
         out.push(.ConfirmNo)
     } else if s.shared.learned > 0 {
         out.push(.Forget)
     }
+    out.push(.History)
     if search_pointer_shown(s) { out.push(.Pointer) }
     for tone in 0..6u64 { out.push(Act.Tone { tone }) }
     if s.settings.confirm == .Some(.ClearRecents) {
@@ -31,6 +32,7 @@ pub fn search_stops(s: State) -> Vec<Act> {
         let text = s.settings.chat_field.value.trim().clone()
         if !text.is_empty() && chat_own_problem(text, s.shared.settings.own_chats.view_of()).is_empty() { out.push(.ChatAdd) }
         for ix in 0..s.shared.settings.own_chats.len() { out.push(Act.ChatRemove { ix }) }
+        for ix in 0..search_computers(s).len() { out.push(Act.Computer { ix }) }
     }
     out
 }
@@ -72,12 +74,46 @@ pub fn search_chats_tall(s: State) -> f32 { if s.shared.chats { 232.0 + s.shared
 
 pub fn search_span(s: State, act: Act) -> Option<(f32, f32)> {
     let end = settings_content_height(s) - 24.0
-    let top = end - search_chats_tall(s)
+    let far = end - search_computers_tall(s)
+    let top = far - search_chats_tall(s)
     match act {
         .SendNow => .Some((top, top + 96.0)),
         .ChatInput | .ChatAdd => .Some((top + 96.0, top + 200.0)),
         .ChatRemove { ix } => .Some((top + 200.0 + ix.to_f32() * 28.0, top + 228.0 + ix.to_f32() * 28.0)),
+        .Computer { ix } => .Some((far + 76.0 + ix.to_f32() * 52.0, far + 128.0 + ix.to_f32() * 52.0)),
+        .Tone { .. } | .ClearRecents => .Some((364.0, 556.0)),
         _ => .Some((0.0, 40.0)),
+    }
+}
+
+pub fn search_computers(s: State) -> Vec<Computer> { computers_all(s.shared.computers.view_of(), s.shared.settings.computers.view_of()) }
+
+pub fn search_computers_tall(s: State) -> f32 {
+    if !s.shared.chats { return 0.0 }
+    76.0 + std.f32.max(1.0, search_computers(s).len().to_f32()) * 52.0
+}
+
+priv fn search_computer_told(s: State, one: Computer) -> str {
+    if !computer_on(s.shared.settings.computers.view_of(), one.ssh) { return "ssh ${one.ssh}" }
+    for seen in s.panel.send.far {
+        if seen.ssh != one.ssh { continue }
+        if !seen.trouble.is_empty() { return seen.trouble.clone() }
+        let open: u64 = 0
+        for place in seen.places { if chat_is_open(place) { open += 1 } }
+        return if open == 1 { "1 open agent" } else { "${settings_number(open)} open agents" }
+    }
+    "Looking for its agents…"
+}
+
+priv fn search_others(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, y: f32) {
+    let g = settings_group(k, mut v, y, "Other computers")
+    settings_text(k, mut v, "Agents and chats on the computers you switch on show beside the ones here. BloodType uses your ssh keys.", .Meta, k.text_quiet, 0.0, g, 672.0, .Left)
+    let all = search_computers(s)
+    if all.is_empty() { settings_text(k, mut v, "No computer is set up in your ssh settings (~/.ssh/config).", .Meta, k.text_quiet, 0.0, g + 32.0, 672.0, .Left) }
+    for ix in 0..all.len() {
+        let at = g + 24.0 + ix.to_f32() * 52.0
+        let _ = settings_row(k, mut v, at, all[ix].name, search_computer_told(s, all[ix]), 600.0)
+        settings_switch(s, k, mut v, Act.Computer { ix }, computer_on(s.shared.settings.computers.view_of(), all[ix].ssh), 636.0, at + 16.0, false, k.canvas)
     }
 }
 
@@ -115,10 +151,16 @@ pub fn draw_search(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
     let y = settings_group(k, mut v, 52.0, "Results")
     let y1 = settings_row(k, mut v, y, "Show a preview", "A picture or the first lines of the selected file.", 560.0)
     settings_switch(s, k, mut v, .Preview, set.show_preview, 636.0, y + 16.0, false, k.canvas)
+    let y0 = y1
+    y1 = settings_row(k, mut v, y0, "Open with one click", "When off, a click selects a result and a double-click opens it.", 560.0)
+    settings_switch(s, k, mut v, .ClickOpens, set.click_opens, 636.0, y0 + 16.0, false, k.canvas)
     let y2 = settings_row(k, mut v, y1, "Learn from what you open", "Results you pick often move up. Stored on this computer only.", 560.0)
     settings_switch(s, k, mut v, .Learn, set.learn, 636.0, y1 + 16.0, false, k.canvas)
     let y3 = settings_row(k, mut v, y2, "Learned choices", search_remembered(s.shared.learned), 400.0)
     search_destructive(s, k, mut v, .Forget, "Forget all", "Forget", y2 + 12.0, s.shared.learned == 0)
+    let y4 = y3
+    y3 = settings_row(k, mut v, y4, "Remember what you type", "Type an exclamation mark to see it. Stored on this computer only.", 560.0)
+    settings_switch(s, k, mut v, .History, set.history, 636.0, y4 + 16.0, false, k.canvas)
     let after = y3
     if search_pointer_shown(s) {
         after = settings_row(k, mut v, y3, "Move the pointer to the opened window", "", 560.0)
@@ -134,5 +176,8 @@ pub fn draw_search(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
         let c = settings_group(k, mut v, e2, "Clipboard")
         e2 = settings_row(k, mut v, c, "Clipboard history", "Type a semicolon to search it.", 560.0)
     }
-    if s.shared.chats { search_chats(s, k, mut v, e2) }
+    if s.shared.chats {
+        search_chats(s, k, mut v, e2)
+        search_others(s, k, mut v, e2 + search_chats_tall(s))
+    }
 }

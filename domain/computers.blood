@@ -1,0 +1,94 @@
+namespace blood_type
+
+const COMPUTERS_MAX: u64 = 12
+
+pub struct FarSeen {
+    ssh: str
+    places: Vec<ChatPlace> = []
+    reached: bool = false
+}
+
+pub fn computer_is_safe(ssh: str) -> bool {
+    if ssh.is_empty() || ssh.len() > 200 || ssh.starts_with("-") { return false }
+    for code in std.bytes.of_str(ssh) {
+        let plain = (code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9') || code == '-' || code == '_' || code == '.' || code == '@'
+        if !plain { return false }
+    }
+    true
+}
+
+fn computer_name(alias: str, address: str) -> str {
+    let named = false
+    for code in std.bytes.of_str(address) { if (code >= 'g' && code <= 'z') || (code >= 'G' && code <= 'Z') || code == '-' { named = true } }
+    if !named || address.contains(":") || address.contains("%") { return alias.clone() }
+    address[0..address.find(".") ?? address.len()].clone()
+}
+
+fn computer_keep(mut out: Vec<Computer>, alias: str, address: str, user: str) {
+    if !computer_is_safe(alias) || user == "git" || out.len() >= COMPUTERS_MAX { return }
+    let low = std.text.lower("$alias $address")
+    for forge in ["github", "gitlab", "bitbucket", "codeberg"] { if low.contains(forge) { return } }
+    let name = computer_name(alias, address)
+    for one in out { if one.ssh == alias || one.name == name { return } }
+    out.push(Computer { ssh: alias.clone(), name })
+}
+
+pub fn computers_of(text: str) -> Vec<Computer> {
+    let out: Vec<Computer> = []
+    let alias = ""
+    let address = ""
+    let user = ""
+    for part in std.text.split_views(text, "\n") {
+        let words = std.text.split_whitespace(part.to_owned().replace("=", " "))
+        if words.len() < 2 || words[0].starts_with("#") { continue }
+        let key = std.text.lower(words[0])
+        if key == "hostname" && address.is_empty() { address = words[1].clone() }
+        if key == "user" && user.is_empty() { user = words[1].clone() }
+        if key != "host" && key != "match" { continue }
+        computer_keep(mut out, alias, address, user)
+        alias = ""
+        address = ""
+        user = ""
+        if key == "match" { continue }
+        for i in 1..words.len() { if alias.is_empty() && !words[i].contains("*") && !words[i].contains("?") && !words[i].starts_with("!") { alias = words[i].clone() } }
+    }
+    computer_keep(mut out, alias, address, user)
+    out
+}
+
+pub fn computers_included(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in std.text.split_views(text, "\n") {
+        let words = std.text.split_whitespace(part.to_owned())
+        if words.len() < 2 || std.text.lower(words[0]) != "include" { continue }
+        for i in 1..words.len() { if out.len() < COMPUTERS_MAX && !words[i].contains("*") { out.push(words[i].clone()) } }
+    }
+    out
+}
+
+pub fn computers_all(found: [Computer], on: [Computer]) -> Vec<Computer> {
+    let out = found.to_vec()
+    for one in on {
+        let known = false
+        for had in found { if had.ssh == one.ssh { known = true } }
+        if !known { out.push(one.clone()) }
+    }
+    out
+}
+
+pub fn computer_on(on: [Computer], ssh: str) -> bool {
+    for one in on { if one.ssh == ssh { return true } }
+    false
+}
+
+pub fn far_joined(here: [ChatPlace], far: [FarSeen]) -> Vec<ChatPlace> {
+    let out = here.to_vec()
+    for one in far { for place in one.places { out.push(place.clone()) } }
+    out
+}
+
+pub fn far_hidden(far: [FarSeen], host: str) -> bool {
+    if host.is_empty() { return false }
+    for one in far { if one.ssh == host { return !one.reached } }
+    true
+}

@@ -1,0 +1,80 @@
+namespace blood_type
+
+fn order_ready(h: PlateletHost, order: CommandOrder) -> Command needs { std.sys.Fs } fails { Trouble } {
+    if order.digest.is_empty() {
+        for group in searches_all() { for one in group.commands { if one.word == order.word { return one.clone() } } }
+        fail .Missing { what: "the command ${order.word}" }
+    }
+    for one in commands_list(h) {
+        if one.word != order.word { continue }
+        if !one.fault.is_empty() { fail .Refused { why: "${one.name} has a fault. ${one.fault}" } }
+        if one.digest != order.digest || !(one.granted || order.allow) { fail .Refused { why: "${one.name} was changed. Type ${one.word} in the bar to allow it" } }
+        return one.clone()
+    }
+    fail .Missing { what: "the command ${order.word}" }
+}
+
+fn order_moment() -> (str, str) needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let civil = try { std.time.local(now)? } catch { std.sys.IoError { .. } => std.time.utc(now) }
+    (std.time.format_civil(civil, "%Y-%m-%d"), std.time.format_civil(civil, "%H:%M"))
+}
+
+fn order_run(mail: Mail, h: PlateletHost, tools: ChatsHost, one: Command, order: CommandOrder) -> str needs { Desk, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } fails { Trouble } {
+    let (today, clock) = order_moment()
+    let fill = CommandFill { text: order.text.clone(), clip: order.clip.clone(), today, clock }
+    let startup = order.startup.clone()
+    let typed = ""
+    for i in 0..one.steps.len() {
+        let step = one.steps[i].clone()
+        if mail.is_closing() { fail .Refused { why: "BloodType stopped" } }
+        if step.verb == "copy" {
+            mail.answer(.OrderCopies { text: command_filled(step.rest, fill, false) })
+            continue
+        }
+        if step.verb == "type" {
+            typed = command_filled(step.rest, fill, false)
+            continue
+        }
+        let done: Result<str, Trouble> = try command_do(h, tools, one, step, fill, startup, { => mail.is_closing() })
+        match move done {
+            .Ok(said) => fill.previous = said
+            .Err(why) => {
+                if one.steps.len() == 1 { fail why }
+                fail .Broken { why: "step ${i + 1} (${step.verb}): ${trouble_sentence(why)}" }
+            }
+        }
+        if step.verb == "open" || step.verb == "app" || step.verb == "start" || step.verb == "terminal" { startup = .None }
+    }
+    typed
+}
+
+pub fn order_lane(mail: Mail, at: Places, h: PlateletHost, tools: ChatsHost) needs { Desk, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.order.recv()
+        let .Ok(ask) = move came else { return }
+        let .RunOrder { order } = ask else { continue }
+        let name = order.word.clone()
+        let ran: Result<str, Trouble> = try {
+            let one = order_ready(h, order)?
+            name = one.name.clone()
+            order_run(mail, h, tools, one, order)?
+        }
+        match move ran {
+            .Ok(typed) => mail.answer(.OrderDone { serial: order.serial, typed, trouble: "", stays: order.stays })
+            .Err(why) => {
+                note(at, "command_failed", [("why", trouble_name(why))])
+                mail.answer(.OrderDone { serial: order.serial, typed: "", trouble: trouble_sentence(why), stays: order.stays })
+                if !order.stays {
+                    let told: Result<(), Trouble> = try desk_tell(h.mac, "$name did not finish", trouble_sentence(why))
+                    if told is .Err(mute) { note(at, "command_silent", [("why", trouble_name(mute))]) }
+                }
+            }
+        }
+        if order.allow {
+            let kept: Result<(), Trouble> = try command_allow(h, order.digest)
+            if kept is .Err(why) { note(at, "command_grant_unsaved", [("why", trouble_name(why))]) }
+            let _ = mail.ask(.ScanCommands)
+        }
+    }
+}

@@ -1,0 +1,414 @@
+namespace blood_type
+
+pub const COMMANDS_ID: str = "commands"
+pub const COMMANDS_MAX: u64 = 100
+pub const COMMAND_BYTES: u64 = 16_384
+pub const COMMAND_STEPS: u64 = 8
+const COMMAND_VERBS: str = "open app run start terminal platelet copy say type"
+pub const COMMAND_WAIT: str = "wait"
+const COMMAND_JOIN: str = " then "
+
+@derive(std.Eq, std.Show)
+pub struct CommandStep {
+    verb: str
+    rest: str
+}
+
+@derive(std.Eq, std.Show)
+pub struct Command {
+    word: str
+    also: Vec<str> = []
+    name: str = ""
+    steps: Vec<CommandStep> = []
+    path: str = ""
+    digest: str = ""
+    granted: bool = true
+    fault: str = ""
+    own: bool = true
+    noted: bool = false
+}
+
+@derive(std.Eq, std.Show)
+pub struct CommandOrder {
+    word: str
+    digest: str = ""
+    allow: bool = false
+    text: str = ""
+    clip: str = ""
+    startup: Option<str> = .None
+    stays: bool = false
+    serial: u64 = 0
+}
+
+@derive(std.Eq, std.Show)
+pub struct CommandFill {
+    text: str = ""
+    clip: str = ""
+    previous: str = ""
+    today: str = ""
+    clock: str = ""
+    sample: bool = false
+}
+
+pub fn command_is_web(text: str) -> bool { text.starts_with("https://") || text.starts_with("http://") }
+
+fn command_is_place(text: str) -> bool { command_is_web(text) || text.starts_with("mailto:") || text.starts_with("~/") || text.starts_with("/") }
+
+fn command_verb(word: str) -> bool { platelet_among(std.text.split(COMMAND_VERBS, " "), word) }
+
+pub fn command_step(line: str) -> CommandStep {
+    let plain = std.text.trim(line)
+    if command_is_place(plain) { return CommandStep { verb: "open", rest: plain } }
+    let cut = plain.find(" ") ?? plain.len()
+    CommandStep { verb: std.text.lower(plain[0..cut]), rest: std.text.trim(plain[cut..plain.len()]) }
+}
+
+pub fn command_word_fault(word: str) -> str {
+    if word.is_empty() || std.text.char_count(word) > 24 { return "Give it a word of 1 to 24 letters." }
+    if word != std.text.lower(word) { return "Write the word in lower case." }
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        let fine = b >= 128 || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || (i > 0 && (b == '-' || b == '_' || b == '.'))
+        if !fine { return "A word holds letters, digits, and - _ or . after the first letter." }
+    }
+    ""
+}
+
+pub fn command_parts(text: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let held: Vec<u8> = []
+    let quote: u8 = 0
+    let begun = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if quote != 0 {
+            if b == quote { quote = 0 } else { held.push(b) }
+        } else if b == '"' || b == '\'' {
+            quote = b
+            begun = true
+        } else if b == ' ' || b == '\t' {
+            if begun { out.push(std.text.from_utf8_lossy(held.view_of())) }
+            held = []
+            begun = false
+        } else {
+            held.push(b)
+            begun = true
+        }
+    }
+    if quote != 0 { return .None }
+    if begun { out.push(std.text.from_utf8_lossy(held.view_of())) }
+    .Some(out)
+}
+
+fn command_host(address: str) -> str {
+    let parts = std.text.split(address, "/")
+    if parts.len() < 3 { return "" }
+    let host = parts[2].clone()
+    for end in ["?", "#"] { host = host[0..host.find(end) ?? host.len()].clone() }
+    host
+}
+
+fn command_step_fault(step: CommandStep, last: bool, answered: bool) -> str {
+    let verb = step.verb.clone()
+    if !command_verb(verb) { return if verb.is_empty() { "Write a step." } else { "“$verb” is no step. A step starts with open, app, run, start, terminal, platelet, copy, say, or type." } }
+    if step.rest.is_empty() { return "Write something after $verb." }
+    if step.rest.contains("{previous}") && !answered { return "{previous} needs a run or platelet step before it." }
+    match verb {
+        "open" => {
+            if command_is_web(step.rest) {
+                if std.text.split_whitespace(step.rest).len() != 1 { return "An address cannot hold spaces." }
+                let host = command_host(step.rest)
+                if host.is_empty() || host.contains("{") { return "Write the name of the website before {text}." }
+            } else if !command_is_place(step.rest) && !step.rest.starts_with("{") {
+                return "open needs an address with https://, or a path that starts with ~/ or /."
+            }
+        }
+        "run" | "start" | "terminal" => {
+            let .Some(parts) = command_parts(step.rest) else { return "A quote is not closed." }
+            if parts.is_empty() || parts[0].is_empty() || parts[0].contains("{") { return "Write the name of a program after $verb." }
+        }
+        "platelet" => if std.text.split_whitespace(step.rest).len() < 2 { return "Write the id of a platelet and its command." }
+        "type" => if !last { return "type must be the last step." }
+        _ => {}
+    }
+    ""
+}
+
+pub fn command_fault(one: Command) -> str {
+    for word in command_words(one) {
+        let fault = command_word_fault(word)
+        if !fault.is_empty() { return fault }
+    }
+    if one.steps.is_empty() { return "Write at least one step." }
+    if one.steps.len() > COMMAND_STEPS { return "A command has at most $COMMAND_STEPS steps." }
+    let answered = false
+    for i in 0..one.steps.len() {
+        let fault = command_step_fault(one.steps[i], i + 1 == one.steps.len(), answered)
+        if !fault.is_empty() { return if one.steps.len() > 1 { "Step ${i + 1}: $fault" } else { fault } }
+        if one.steps[i].verb == "run" || one.steps[i].verb == "platelet" { answered = true }
+    }
+    ""
+}
+
+pub fn command_words(one: Command) -> Vec<str> {
+    let out: Vec<str> = [one.word.clone()]
+    for word in one.also { out.push(word.clone()) }
+    out
+}
+
+fn command_auto_name(steps: [CommandStep]) -> str {
+    if steps.len() == 0 { return "" }
+    let first = steps[0].clone()
+    if steps.len() == 1 && first.verb == "open" && command_is_web(first.rest) { return std.text.replace(command_host(first.rest), "www.", "") }
+    platelet_cut("${first.verb} ${first.rest}", 40)
+}
+
+pub fn command_read(word: str, text: str) -> Command {
+    let out = Command { word: word.clone() }
+    for raw in std.text.split(text, "\n") {
+        let line = std.text.trim(raw)
+        if line.starts_with("#") { out.noted = true }
+        if line.is_empty() || line.starts_with("#") { continue }
+        if out.steps.is_empty() && std.text.lower(line).starts_with("name:") {
+            out.name = platelet_cut(line[5..line.len()].clone(), 60)
+        } else if out.steps.is_empty() && std.text.lower(line).starts_with("also:") {
+            let others = std.text.replace(line, ",", " ")
+            for more in std.text.split_whitespace(others) { if more != word && !std.text.lower(more).starts_with("also:") && !platelet_among(out.also, more) { out.also.push(more.clone()) } }
+        } else {
+            out.steps.push(command_step(line))
+        }
+    }
+    if out.name.is_empty() { out.name = command_auto_name(out.steps) }
+    out.fault = command_fault(out)
+    out
+}
+
+pub fn command_typed(typed: str) -> Option<Command> {
+    let at = typed.find("=") ?? 0
+    if at == 0 { return .None }
+    let head = std.text.split_whitespace(typed[0..at])
+    if head.is_empty() { return .None }
+    let words = std.text.split(head[0], ",")
+    let out = Command { word: words[0].clone() }
+    for i in 1..words.len() { if !words[i].is_empty() { out.also.push(words[i].clone()) } }
+    out.name = std.text.join([head[i].clone() for i in 1..head.len()], " ")
+    let lines: Vec<str> = []
+    let does = typed[at + 1..typed.len()].clone()
+    for part in std.text.split(does, COMMAND_JOIN) {
+        let verb = command_step(part).verb.clone()
+        let held = "$part"
+        if !lines.is_empty() && !command_verb(verb) {
+            let last = lines.len() - 1
+            lines[last] = "${lines[last]}$COMMAND_JOIN$held"
+        } else { lines.push(held) }
+    }
+    for line in lines { if !std.text.trim(line).is_empty() { out.steps.push(command_step(line)) } }
+    if out.name.is_empty() { out.name = command_auto_name(out.steps) }
+    out.fault = command_fault(out)
+    .Some(out)
+}
+
+fn command_step_line(step: CommandStep) -> str { if step.verb == "open" && command_is_place(step.rest) { step.rest.clone() } else { "${step.verb} ${step.rest}" } }
+
+pub fn command_line(one: Command) -> str {
+    let steps = [command_step_line(step) for step in one.steps]
+    let name = if one.name == command_auto_name(one.steps) { "" } else { " ${one.name}" }
+    "${std.text.join(command_words(one), ",")}$name = ${std.text.join(steps, COMMAND_JOIN)}"
+}
+
+pub fn command_text(one: Command) -> str {
+    let out = "name: ${one.name}\n"
+    if !one.also.is_empty() { out.push("also: ${std.text.join(one.also, " ")}\n") }
+    out.push("\n")
+    for step in one.steps { out.push("${command_step_line(step)}\n") }
+    out
+}
+
+pub fn command_find(all: [Command], word: str) -> Option<Command> {
+    for one in all { if one.fault.is_empty() && one.word == word { return .Some(one.clone()) } }
+    for one in all { if one.fault.is_empty() && platelet_among(one.also, word) { return .Some(one.clone()) } }
+    .None
+}
+
+pub fn command_faulty(own: [Command], word: str) -> Option<Command> {
+    for one in own { if one.word == word && !one.fault.is_empty() { return .Some(one.clone()) } }
+    .None
+}
+
+pub fn command_pick(own: [Command], on: [Command], word: str) -> Option<Command> {
+    if command_find(own, word) is .Some(one) { return .Some(one.clone()) }
+    command_find(on, word)
+}
+
+pub fn command_runs(one: Command) -> bool {
+    for step in one.steps { if step.verb == "run" || step.verb == "start" || step.verb == "terminal" || step.verb == "platelet" { return true } }
+    false
+}
+
+pub fn command_stays(one: Command) -> bool { !one.steps.is_empty() && one.steps[one.steps.len() - 1].verb == "type" }
+
+pub fn command_wants(one: Command) -> u64 {
+    let most: u64 = 0
+    for step in one.steps {
+        if step.rest.contains("{text}") { most = std.num.max(most, 1) }
+        for n in 1..10u64 { if step.rest.contains("{$n}") { most = std.num.max(most, n) } }
+    }
+    most
+}
+
+pub fn command_short(one: Command, text: str) -> bool { std.text.split_whitespace(text).len() < command_wants(one) }
+
+fn command_value(fill: CommandFill, key: str) -> Option<str> {
+    if fill.sample && (key == "clipboard" || key == "previous" || key == "date" || key == "time") { return .None }
+    match key {
+        "text" => .Some(fill.text.clone())
+        "clipboard" => .Some(fill.clip.clone())
+        "previous" => .Some(fill.previous.clone())
+        "date" => .Some(fill.today.clone())
+        "time" => .Some(fill.clock.clone())
+        _ => {
+            let n = if key.len() == 1 { std.num.parse_u64(key) ?? 0 } else { 0 }
+            if n == 0 { return .None }
+            let words = std.text.split_whitespace(fill.text)
+            .Some(if n <= words.len() { words[n - 1].clone() } else { "" })
+        }
+    }
+}
+
+pub fn command_filled(raw: str, fill: CommandFill, coded: bool) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < raw.len() {
+        let rest = raw[at..raw.len()].clone()
+        let open = rest.find("{") ?? rest.len()
+        out.push(rest[0..open])
+        if open == rest.len() { break }
+        let tail = rest[open..rest.len()].clone()
+        let close = tail.find("}") ?? 0
+        if close > 1 && command_value(fill, tail[1..close].clone()) is .Some(value) {
+            if coded { std.enc.push_percent(mut out, value, .Component) } else { out.push(value) }
+            at += open + close + 1
+        } else {
+            out.push("{")
+            at += open + 1
+        }
+    }
+    out
+}
+
+fn command_shown(step: CommandStep, text: str) -> str {
+    let filled = command_filled(step.rest, CommandFill { text: text.clone(), sample: true }, step.verb == "open" && command_is_web(step.rest))
+    match step.verb {
+        "open" => "Open $filled"
+        "app" => "Open the app $filled"
+        "run" => "Run $filled"
+        "start" => "Start $filled"
+        "terminal" => "Run in a terminal: $filled"
+        "platelet" => "Use the platelet $filled"
+        "copy" => "Copy $filled"
+        "say" => "Show “$filled”"
+        _ => "Type $filled into the bar"
+    }
+}
+
+fn command_icon(one: Command) -> str {
+    if !one.own { return "search" }
+    if one.steps.len() > 1 { return "list" }
+    match one.steps[0].verb {
+        "open" => "link"
+        "app" => "app"
+        "run" | "start" | "terminal" => "code"
+        "platelet" => "platelet"
+        _ => "text"
+    }
+}
+
+pub fn command_summary(one: Command) -> str {
+    let steps = [command_step_line(step) for step in one.steps]
+    std.text.join(steps, " → ")
+}
+
+pub fn command_hint(one: Command) -> Row {
+    let wants = command_wants(one)
+    let detail = if wants == 0 { command_summary(one) } else if wants == 1 { "Type what to look for after ${one.word}" } else { "Type $wants words after ${one.word}" }
+    Row { note: if one.own { "Command" } else { "Search" }, ..row_hint("command/${one.word}", one.name, detail, command_icon(one), if wants == 0 { one.word.clone() } else { "${one.word} " }) }
+}
+
+pub fn command_act(one: Command, text: str) -> RowDo {
+    RowDo.Run { platelet: COMMANDS_ID, step: if command_stays(one) { "stay" } else { "go" }, input: text.clone(), row: if one.granted { "${one.word} ${one.digest}" } else { "${one.word} ${one.digest} allow" }, ends: !one.granted }
+}
+
+pub fn command_row(one: Command, text: str) -> Row {
+    if command_short(one, text) { return command_hint(one) }
+    let name = if text.is_empty() || command_wants(one) == 0 { one.name.clone() } else { "${one.name}: $text" }
+    let first = command_shown(one.steps[0], text)
+    let web = one.steps.len() == 1 && one.steps[0].verb == "open" && command_is_web(one.steps[0].rest)
+    let acts: Vec<RowAct> = [RowAct { label: if !one.granted { "Allow and run" } else if web { "Open" } else { "Run" }, act: command_act(one, text) }]
+    let body = ""
+    if web {
+        acts.push(RowAct { label: "Copy address", act: RowDo.Copy { text: command_filled(one.steps[0].rest, CommandFill { text: text.clone(), sample: true }, true) } })
+    } else {
+        for i in 0..one.steps.len() { body.push("${i + 1}. ${command_shown(one.steps[i], text)}\n") }
+        if !one.granted { body.push("\nIt is new or was changed. Press Enter twice to allow exactly these steps.") }
+    }
+    if !one.path.is_empty() { acts.push(RowAct { label: "Change it", act: RowDo.Open { address: one.path.clone() } }) }
+    let detail = if web { first[5..first.len()].clone() } else if one.steps.len() == 1 { first.clone() } else { "${one.steps.len()} steps: $first, and more" }
+    Row { body, note: if one.own { "Command" } else { "Search" }, ..row_make("command/${one.word}", name, if one.granted { detail } else { "New or changed: $detail" }, command_icon(one), acts) }
+}
+
+pub fn command_guesses(all: [Command], lead: Lead, most: u64) -> Vec<Row> {
+    let out: Vec<Row> = []
+    if lead.word.len() < 3 || !lead.rest.is_empty() { return out }
+    for one in all {
+        if out.len() >= most { break }
+        if one.fault.is_empty() && (one.word.starts_with(lead.word) || std.text.lower(one.name).starts_with(lead.word)) { out.push(command_hint(one)) }
+    }
+    out
+}
+
+pub fn command_list(all: [Command], rest: str) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let want = std.text.lower(rest)
+    for one in all {
+        if !one.fault.is_empty() || !(want.is_empty() || std.text.lower("${one.word} ${one.name}").contains(want)) { continue }
+        let row = command_hint(one)
+        row.entry.detail = "${std.text.join(command_words(one), ", ")} · ${command_summary(one)}"
+        out.push(row)
+    }
+    if out.is_empty() { out.push(row_make("command/none", if all.is_empty() { "You have no commands yet" } else { "No command matches" }, "Add your own, or switch on ready-made searches", "list", [RowAct { label: "Set up", act: RowDo.Commands }])) }
+    out
+}
+
+pub fn command_fits_line(one: Command) -> bool {
+    if one.noted || !one.fault.is_empty() { return false }
+    let .Some(made) = command_typed(command_line(one)) else { return false }
+    made.word == one.word && made.also == one.also && made.name == one.name && made.steps == one.steps
+}
+
+pub fn command_opens(one: Command) -> bool {
+    for step in one.steps { if step.verb == "open" || step.verb == "app" || step.verb == "start" || step.verb == "terminal" { return true } }
+    false
+}
+
+pub fn command_reads_clip(one: Command) -> bool {
+    for step in one.steps { if step.rest.contains("{clipboard}") { return true } }
+    false
+}
+
+pub fn command_reply(seen: bool, own: [Command], on: [Command], text: str) -> str {
+    if !seen { return COMMAND_WAIT }
+    let lead = lead_of(text)
+    let .Some(one) = command_pick(own, on, lead.word) else { return "There is no command with the word ${lead.word}." }
+    if !one.granted { return "${one.name} is new or was changed. Type ${one.word} in the bar once to allow it." }
+    if command_short(one, lead.rest) { return "${one.name} needs more words after ${one.word}." }
+    "ok"
+}
+
+pub fn command_offer(own: [Command], on: [Command]) -> Option<Command> {
+    for word in ["g", "ddg"] {
+        for from in [own, on] {
+            if command_find(from, word) is .Some(found) { if command_wants(found) == 1 && found.granted { return .Some(found.clone()) } }
+        }
+    }
+    .None
+}

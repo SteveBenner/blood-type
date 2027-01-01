@@ -1,6 +1,6 @@
 namespace blood_type
 
-const LANES: u64 = 13
+const LANES: u64 = 15
 const LANES_END_NS: u64 = 5_000_000_000
 const LANES_LOOK_MS: i64 = 20
 
@@ -33,7 +33,7 @@ fn live_end(mail: Mail, at: Places) needs { std.sys.Fs, std.sys.Clock, std.sys.P
     }
 }
 
-pub fn live(at: Places, seat: Seat, host: PlateletHost) needs { std.sys.Random, ui.WindowHost, Bell, Desk, FileIndex, Drives, Thumbs, ClipSource, Chats, Setup, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
+pub fn live(at: Places, seat: Seat, host: PlateletHost, hands: ChatsHost) needs { std.sys.Random, ui.WindowHost, Bell, Desk, FileIndex, Drives, Thumbs, ClipSource, Chats, Setup, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
     let program = std.sys.Process.self_path() catch { std.sys.IoError { kind, .. } => fail .Broken { why: "BloodType cannot find its own program: ${kind.message()}" } }
     let loaded = load_settings(at)
     let mail = Mail.open()?
@@ -44,6 +44,8 @@ pub fn live(at: Places, seat: Seat, host: PlateletHost) needs { std.sys.Random, 
     }
     s.shared.clips = ClipSource.present()
     s.shared.chats = Chats.present()
+    s.shared.searches = searches_all()
+    s.welcome_due = loaded.fresh
     let tools = PreviewTools { home: at.home.clone(), program: program.clone() }
     note(at, "start", [("version", VERSION)])
     scope {
@@ -61,6 +63,8 @@ pub fn live(at: Places, seat: Seat, host: PlateletHost) needs { std.sys.Random, 
         let typing = fork { typing_lane(mail, at, host); mail.lane_ends() }
         let errand = fork { errand_lane(mail, at, host); mail.lane_ends() }
         let forge = fork { forge_lane(mail, at, host); mail.lane_ends() }
+        let far = fork { far_lane(mail, at); mail.lane_ends() }
+        let order = fork { order_lane(mail, at, host, hands); mail.lane_ends() }
         live_loop(mail, seat, at, mut s)
         mail.close_asks()
         live_end(mail, at)
@@ -77,6 +81,8 @@ pub fn live(at: Places, seat: Seat, host: PlateletHost) needs { std.sys.Random, 
         std.tasks.Task.join_ok(move typing)
         std.tasks.Task.join_ok(move errand)
         std.tasks.Task.join_ok(move forge)
+        std.tasks.Task.join_ok(move far)
+        std.tasks.Task.join_ok(move order)
     }
     mail.shut()
     note(at, "stop", [])

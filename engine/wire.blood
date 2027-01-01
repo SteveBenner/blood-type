@@ -45,11 +45,23 @@ pub enum Ask {
     FindRings
     AnswerRing { call: RingCall, reply: RingReply }
     FindChats
+    FindFar
+    FindComputers
+    TuneFar { on: Vec<Computer>, watch: bool }
+    KnowFar { seen: Vec<FarSeen> }
+    NameFar { seen: Vec<FarSeen> }
+    FindTyped
+    KeepTyped { text: str }
     SendChat { place: ChatPlace, text: str, way: ChatWay, startup: Option<str> }
     FindRows { text: str, serial: u64 }
     TypeRows { platelet: Platelet, step: str, input: str, serial: u64 }
     RunRow { platelet: str, step: str, input: str, row: str, serial: u64 }
-    TunePlatelets { off: Vec<str>, links: Vec<QuickLink> }
+    TunePlatelets { off: Vec<str>, searches: Vec<str> }
+    TakeLinks { links: Vec<QuickLink> }
+    ScanCommands
+    OpenCommands
+    KeepCommand { line: str, was: str }
+    RunOrder { order: CommandOrder }
     ScanPlatelets
     OpenPlatelets
     AllowPlatelet { id: str, digest: str }
@@ -99,6 +111,9 @@ pub enum Answer {
     ReportFailed { why: Trouble }
     PageFailed { why: Trouble }
     ChatsFound { places: Vec<ChatPlace>, codex: bool, done: bool, trouble: str }
+    FarFound { ssh: str, places: Vec<ChatPlace>, reached: bool, trouble: str }
+    ComputersSeen { found: Vec<Computer> }
+    TypedSeen { lines: Vec<TypedLine> }
     ChatSent { place: ChatPlace, way: ChatWay }
     ChatFailed { place: ChatPlace, text: str, why: Trouble }
     ChatHeard { news: ChatNews }
@@ -114,10 +129,16 @@ pub enum Answer {
     PromptFailed { why: Trouble }
     PlateletsSeen { built: Vec<Platelet>, own: Vec<PlateletFound> }
     PlateletFailed { why: Trouble }
+    LinksMoved
+    CommandsSeen { commands: Vec<Command> }
+    CommandKept { word: str, was: str }
+    CommandFailed { why: Trouble }
+    OrderCopies { text: str }
+    OrderDone { serial: u64, typed: str, trouble: str, stays: bool }
 }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum Lane { Search, Deep, Look, Icon, System, Index, Drive, Release, Chat, Platelet, Typing, Errand, Forge }
+pub enum Lane { Search, Deep, Look, Icon, System, Index, Drive, Release, Chat, Platelet, Typing, Errand, Forge, Far, Order }
 
 pub fn lane_of(ask: Ask) -> Lane {
     match ask {
@@ -129,10 +150,12 @@ pub fn lane_of(ask: Ask) -> Lane {
         .Load { .. } | .Report | .CountFiles { .. } | .ApplyIndex { .. } | .RestoreIndex => .Index
         .FindDrives { .. } => .Drive
         .CheckRelease | .GetRelease { .. } | .Describe | .SendReport { .. } | .OpenPage { .. } => .Release
-        .TuneFlight { .. } | .FindRings | .FindChats | .SendChat { .. } | .VisitChat { .. } | .RaiseChat { .. } => .Chat
-        .FindRows { .. } | .TunePlatelets { .. } | .ScanPlatelets | .OpenPlatelets | .AllowPlatelet { .. } | .FindPrompts | .KeepPrompt { .. } | .CountPrompt { .. } | .OpenPrompts | .AnswerRing { .. } => .Platelet
+        .TuneFlight { .. } | .KnowFar { .. } | .FindRings | .FindChats | .SendChat { .. } | .VisitChat { .. } | .RaiseChat { .. } => .Chat
+        .FindRows { .. } | .NameFar { .. } | .FindTyped | .KeepTyped { .. } | .TunePlatelets { .. } | .TakeLinks { .. } | .ScanCommands | .OpenCommands | .KeepCommand { .. } | .ScanPlatelets | .OpenPlatelets | .AllowPlatelet { .. } | .FindPrompts | .KeepPrompt { .. } | .CountPrompt { .. } | .OpenPrompts | .AnswerRing { .. } => .Platelet
         .TypeRows { .. } => .Typing
+        .FindFar | .FindComputers | .TuneFar { .. } => .Far
         .Forge { .. } | .StopForge => .Forge
-        .RunRow { platelet, .. } => if platelet == "timer" { .Platelet } else if platelet == "tripwires" || platelet == FLIGHT_ID { .Chat } else { .Errand }
+        .RunOrder { .. } => .Order
+        .RunRow { platelet, .. } => if platelet == "timer" || platelet == TYPED_ID { .Platelet } else if platelet == "tripwires" || platelet == FLIGHT_ID { .Chat } else { .Errand }
     }
 }

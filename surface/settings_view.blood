@@ -2,19 +2,20 @@ namespace blood_type
 
 pub const SETTINGS_VIEW_TALL: f32 = 680.0
 
-pub const SETTINGS_PAGES: u64 = 9
-priv const SETTINGS_NAV_NAMES: [str; 9] = ["Appearance", "Search", "Prompts", "Platelets", "Index", "Shortcut", "Updates", "Report an issue", "About"]
+pub const SETTINGS_PAGES: u64 = 10
+priv const SETTINGS_NAV_NAMES: [str; 10] = ["Appearance", "Search", "Prompts", "Commands", "Platelets", "Index", "Shortcut", "Updates", "Report an issue", "About"]
 
 pub fn settings_page_of(ix: u64) -> SettingsPage {
     match ix {
         0 => .Appearance,
         1 => .Search,
         2 => .Prompts,
-        3 => .Platelets,
-        4 => .Index,
-        5 => .Shortcut,
-        6 => .Updates,
-        7 => .Report,
+        3 => .Commands,
+        4 => .Platelets,
+        5 => .Index,
+        6 => .Shortcut,
+        7 => .Updates,
+        8 => .Report,
         _ => .About,
     }
 }
@@ -24,11 +25,12 @@ priv fn settings_nav_glyph(ix: u64) -> Glyph {
         0 => .Sliders,
         1 => .Search,
         2 => .Prompt,
-        3 => .Platelet,
-        4 => .Folder,
-        5 => .Enter,
-        6 => .Update,
-        7 => .Flag,
+        3 => .Link,
+        4 => .Platelet,
+        5 => .Folder,
+        6 => .Enter,
+        7 => .Update,
+        8 => .Flag,
         _ => .Text,
     }
 }
@@ -43,9 +45,10 @@ pub fn settings_content_height(s: State) -> f32 {
         .Search => {
             let pointer: f32 = if search_pointer_shown(s) { 36.0 } else { 0.0 }
             let clips: f32 = if s.shared.clips { 104.0 } else { 0.0 }
-            416.0 + pointer + clips + search_chats_tall(s) + 24.0
+            520.0 + pointer + clips + search_chats_tall(s) + search_computers_tall(s) + 24.0
         },
         .Prompts => prompts_height(s),
+        .Commands => commands_height(s),
         .Platelets => platelets_height(s),
         .Index => index_layout(s).height,
         .Shortcut => if shortcut_offers_take(s) { 524.0 } else { 512.0 },
@@ -64,6 +67,7 @@ pub fn settings_page_stops(s: State) -> Vec<Act> {
         .Appearance => appearance_stops(s),
         .Search => search_stops(s),
         .Prompts => prompts_stops(s),
+        .Commands => commands_stops(s),
         .Platelets => platelets_stops(s),
         .Index => index_stops(s),
         .Shortcut => shortcut_stops(s),
@@ -141,6 +145,7 @@ priv fn settings_scroll_area(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, c
                 .Appearance => draw_appearance(s, k, mut v),
                 .Search => draw_search(s, k, mut v),
                 .Prompts => draw_prompts(s, k, mut v),
+                .Commands => draw_commands(s, k, mut v),
                 .Platelets => draw_platelets(s, k, mut v),
                 .Index => draw_index(s, k, mut v, scroll, scroll + height),
                 .Shortcut => draw_shortcut(s, k, mut v),
@@ -190,7 +195,7 @@ pub fn settings_keys(s: State, mut v: ui.View<blood_type.Msg>) {
     v.key(ui.KeyIn.Char { ch: 122u32 }, main, settings_msg(.UndoKey))
     v.key(ui.KeyIn.Char { ch: 119u32 }, main, settings_msg(.CloseWindow))
     for ix in 0..SETTINGS_PAGES {
-        v.key(ui.KeyIn.Char { ch: 49u32 + ix.to_u32() }, main, settings_msg(.Go { page: settings_page_of(ix) }))
+        v.key(ui.KeyIn.Char { ch: if ix == 9 { 48u32 } else { 49u32 + ix.to_u32() } }, main, settings_msg(.Go { page: settings_page_of(ix) }))
     }
     let .Some(focus) = s.settings.focus else { return }
     if focus is .ColorButton { .. } && s.settings.popover is .None {

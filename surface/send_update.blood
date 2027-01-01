@@ -12,6 +12,7 @@ pub fn send_places(s: blood_type.State) -> Vec<ChatPlace> {
     let out = chat_own_places(s.shared.settings.own_chats.view_of())
     for place in s.panel.send.claude { out.push(place.clone()) }
     for place in s.panel.send.codex { out.push(place.clone()) }
+    for one in s.panel.send.far { if computer_on(s.shared.settings.computers.view_of(), one.ssh) { for place in one.places { out.push(place.clone()) } } }
     out
 }
 
@@ -159,6 +160,36 @@ pub fn send_found(mut s: blood_type.State, places: Vec<ChatPlace>, codex: bool, 
     send_rows(mut s, held)
 }
 
+pub fn send_far(mut s: blood_type.State, seen: SendFar) {
+    let kept: Vec<SendFar> = []
+    let known = false
+    for one in s.panel.send.far {
+        if one.ssh == seen.ssh { known = true } else { kept.push(one.clone()) }
+    }
+    kept.push(seen.clone())
+    s.panel.send.far = kept
+    if s.panel.mode is .Agents {
+        rows_renew(mut s)
+        return
+    }
+    if !(s.panel.mode is .Send) || !s.panel.shown { return }
+    let first = !known && s.panel.chosen == 0u64
+    send_rows(mut s, if !first && s.panel.chosen < s.panel.hits.len() { s.panel.hits[s.panel.chosen].entry.id.clone() } else { "" })
+}
+
+pub fn send_trouble(s: blood_type.State) -> str {
+    if !s.panel.send.trouble.is_empty() { return s.panel.send.trouble.clone() }
+    for one in s.panel.send.far { if !one.trouble.is_empty() && computer_on(s.shared.settings.computers.view_of(), one.ssh) { return one.trouble.clone() } }
+    ""
+}
+
+pub fn send_covers(s: blood_type.State) -> str {
+    let names: Vec<str> = []
+    for one in s.shared.settings.computers { names.push(one.name.clone()) }
+    if names.is_empty() { return "This covers this computer only. Add others in Settings, under Search." }
+    "This covers this computer and ${std.text.join(names, ", ")}."
+}
+
 pub fn send_tail(mut s: blood_type.State, page: Page) {
     if !s.shared.chats || !(s.panel.mode is .All) || page.trouble is .Some(_) || (s.panel.more && !s.panel.hits.is_empty()) { return }
     let text = panel_typed(s)
@@ -167,17 +198,23 @@ pub fn send_tail(mut s: blood_type.State, page: Page) {
         if !(s.panel.verdict is .NoResults) { return }
         s.panel.verdict = .Quiet
         if s.panel.page_note.is_empty() && !s.panel.more { s.panel.page_note = "No app, file, or emoji matches" }
-    } else if s.panel.hits[s.panel.hits.len() - 1u64].entry.id == SEND_ROW {
+    } else if send_tail_rows(s) > 0u64 {
         return
     }
+    let none = s.panel.hits.is_empty()
     s.panel.hits.push(Hit { entry: Entry { kind: .Chat, id: SEND_ROW, name: "Send “$text”", detail: "To Claude Code or Codex", path: "", icon: "", words: "", verb: .Pick }, score: 0, marks: [] })
+    if !none || !s.panel.leads.is_empty() { return }
+    let .Some(one) = command_offer(s.shared.commands, searches_on(s.shared.searches, s.shared.settings.searches_on)) else { return }
+    s.panel.hits.push(Hit { entry: Entry { kind: .Action, id: ACTION_WEB, name: "${one.name}: $text", detail: "Searches the web in your browser", path: "", icon: "", words: "", verb: .Run }, score: 0, marks: [] })
 }
 
-pub fn send_found_rows(s: blood_type.State) -> u64 {
-    let count = s.panel.hits.len()
-    let found = count - rows_count(s)
-    if count > 0u64 && s.panel.hits[count - 1u64].entry.id == SEND_ROW { found - 1u64 } else { found }
+priv fn send_tail_rows(s: blood_type.State) -> u64 {
+    let count: u64 = 0u64
+    for one in s.panel.hits { if one.entry.id == SEND_ROW || one.entry.id == ACTION_WEB { count += 1u64 } }
+    count
 }
+
+pub fn send_found_rows(s: blood_type.State) -> u64 { s.panel.hits.len() - rows_count(s) - send_tail_rows(s) }
 
 pub fn send_back(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>) {
     let message = if s.panel.send.prompt.is_empty() { s.panel.send.message.clone() } else if s.panel.send.fresh { "history " } else { "# " }
@@ -256,6 +293,7 @@ pub fn send_do(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, entry
     }
     let .Some(place) = send_place(s, entry.id) else { return }
     let way = chat_way(place, s.shared.settings.send_at_once, text.len())
+    if s.panel.send.prompt.is_empty() && !s.panel.send.fresh { past_keep(mut s, "> $text") }
     chat_used(mut s.shared.settings.recent_chats, place.id)
     s.shared.keep_settings()
     let prompt = if s.panel.send.prompt.is_empty() { s.panel.send.drafted.clone() } else { s.panel.send.prompt.clone() }

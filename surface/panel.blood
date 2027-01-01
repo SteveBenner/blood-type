@@ -91,6 +91,7 @@ pub fn row_glyph(name: str) -> Glyph {
         "list" => .List,
         "picture" => .Picture,
         "port" => .Port,
+        "search" => .Search,
         "prompt" => .Prompt,
         "tripwire" => .Tripwire,
         "text" => .Text,
@@ -106,7 +107,7 @@ pub fn panel_kind_glyph(entry: Entry) -> Glyph {
         .Folder => .Folder,
         .File => panel_file_glyph(entry.name),
         .Emoji => .Emoji,
-        .Action => .Action,
+        .Action => if entry.id == ACTION_WEB { .Search } else { .Action },
         .Clip => .Clipboard,
         .Chat => .Chat,
         .Math => .Math,
@@ -134,7 +135,7 @@ priv fn panel_second(entry: Entry) -> str {
     match entry.kind {
         .App => if entry.detail.is_empty() { "App" } else { entry.detail.clone() },
         .Emoji => "Emoji",
-        .Action => "BloodType",
+        .Action => if entry.id == ACTION_WEB { entry.detail.clone() } else { "BloodType" },
         .Folder | .File | .Clip | .Chat | .Math | .Row => entry.detail.clone(),
     }
 }
@@ -247,10 +248,10 @@ pub fn panel_listen_row(mut v: ui.View<blood_type.Msg>, index: u64) {
         match e.kind {
             .Move => panel_send(.Move { at: index, x: e.rect.x + e.x, y: e.rect.y + e.y }),
             .Leave | .Cancel => panel_send(.Leave { at: index }),
-            .Down { button, .. } => if button is .Right {
+            .Down { button, clicks } => if button is .Right {
                 panel_send(.Menu { at: index, x: e.rect.x + e.x, y: e.rect.y + e.y })
             } else if button is .Left {
-                panel_send(.Press { at: index })
+                panel_send(.Press { at: index, clicks: clicks })
             } else {
                 .Pass
             },
@@ -370,6 +371,7 @@ priv fn panel_message(verdict: PanelVerdict) -> PanelMessage {
         .NoFolder => panel_message_of(.Folder, "There is no such folder", "Check the path."),
         .Locked => panel_message_of(.Folder, "This folder cannot be read", "Your account has no access to it."),
         .NoAgents => panel_message_of(.Agents, "No open agent matches", "Agents show here while they are open in Claude Code or Codex."),
+        .NoPast => panel_message_of(.Past, "Nothing here yet", "What you type shows here after you open or send something."),
         .NoChats => panel_message_of(.Chat, "No chat or project matches", "Try another word, or press Escape to go back."),
         .ClipboardEmpty => panel_message_of(.Clipboard, "Nothing copied yet", "What you copy appears here."),
         .Unopened => PanelMessage { glyph: .Warn, title: "Nothing was opened", line: "", label: "", id: "", bad: true },
@@ -381,6 +383,14 @@ priv fn panel_block(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>)
     let message = panel_message(s.panel.verdict)
     if s.panel.verdict is .NoResults && !s.panel.page_note.is_empty() { message.line = s.panel.page_note.clone() }
     if s.panel.verdict is .Unopened { message.line = s.panel.failure.clone() }
+    if s.panel.verdict is .NoAgents && s.panel.mode is .Agents {
+        message.line = send_covers(s)
+        if panel_typed(s).is_empty() { message.title = "No agent is open" }
+    }
+    if s.panel.verdict is .NoPast {
+        if !panel_typed(s).is_empty() { message.title = "Nothing you typed matches" }
+        if !s.shared.settings.history { message.line = "The history is off. Switch it on in Settings, under Search." }
+    }
     let wide = s.shared.settings.show_preview
     let across = k.u(if wide { 800.0 } else { 640.0 })
     let area: f32 = if wide { 364.0 } else { 164.0 }
@@ -421,7 +431,10 @@ priv fn panel_note_of(text: str, move glyph: Option<Glyph>, bad: bool, fix: bool
 priv fn panel_note(s: blood_type.State) -> PanelNote {
     if !s.panel.failure.is_empty() && !(s.panel.verdict is .Unopened) { return panel_note_of(s.panel.failure, .Some(.Warn), true, false) }
     if s.panel.verdict is .Failed { why } && !s.panel.hits.is_empty() { return panel_note_of("The search failed. $why", .Some(.Warn), true, false) }
-    if s.panel.mode is .Send { return if s.panel.send.trouble.is_empty() { panel_note_of("", .None, false, false) } else { panel_note_of(s.panel.send.trouble, .Some(.Warn), false, false) } }
+    if s.panel.mode is .Send || s.panel.mode is .Agents {
+        let trouble = send_trouble(s)
+        return if trouble.is_empty() { panel_note_of("", .None, false, false) } else { panel_note_of(trouble, .Some(.Warn), false, false) }
+    }
     if !s.shared.settings_note.is_empty() && !s.panel.note_seen { return panel_note_of(s.shared.settings_note, .Some(.Warn), false, false) }
     let linux = s.shared.platform is .Linux
     let system = if s.shared.platform is .MacOs { "Spotlight" } else { "Windows Search" }
@@ -537,8 +550,16 @@ priv fn panel_footer(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
             k.glyph(mut v, "glyph", .Sliders, k.u(16.0), ink)
         }
     }
+    let past = s.panel.mode is .Past
+    let marked: Option<ui.Color> = if past { .Some(k.selected) } else { .None }
+    panel_button(k, s, mut v, "past", "past", ui.Rect.new(k.u(48.0), top + k.u(4.0), k.u(28.0), k.u(28.0)), marked) { mut v, over =>
+        let ink = if over || past { k.text } else { k.text_quiet }
+        k.place(mut v, "spot", ui.Rect.new(k.u(6.0), k.u(6.0), k.u(16.0), k.u(16.0)), ui.Style {}) { mut v =>
+            k.glyph(mut v, "glyph", .Past, k.u(16.0), ink)
+        }
+    }
     let note = panel_note(s)
-    let note_x: f32 = 54.0
+    let note_x: f32 = 86.0
     let note_wide: f32 = 0.0
     if !note.text.is_empty() {
         if note.glyph is .Some(glyph) {
@@ -548,7 +569,7 @@ priv fn panel_footer(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
             }
             note_x += 20.0
         }
-        let shown = k.fit(mut v, note.text, .Meta, k.u(412.0), .Right)
+        let shown = k.fit(mut v, note.text, .Meta, k.u(380.0), .Right)
         let text_wide = k.width(mut v, shown, .Meta)
         k.placed(mut v, "note", ui.Rect.new(k.u(note_x), top + k.u(10.0), text_wide + 2.0, k.u(16.0)), ui.Style {}, { mut v =>
             k.ink(mut v, shown, .Meta, k.text_quiet, ui.Rect.new(0.0, 0.0, text_wide + 2.0, k.u(16.0)), .Left, .Right)
@@ -570,7 +591,7 @@ priv fn panel_footer(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
     let hints = panel_hints(s)
     let widths: Vec<f32> = []
     for hint in hints { widths.push(panel_hint_width(k, mut v, hint)) }
-    let floor: f32 = if note_wide > 0.0 { note_wide + k.u(16.0) } else { k.u(54.0) }
+    let floor: f32 = if note_wide > 0.0 { note_wide + k.u(16.0) } else { k.u(86.0) }
     let first: u64 = 0u64
     let total: f32 = 0.0
     while first < hints.len() {
@@ -601,6 +622,7 @@ priv fn panel_mode_glyph(mode: Mode) -> Glyph {
         .Agents => .Agents,
         .Ring => .Chat,
         .Make => .Platelet,
+        .Past => .Past,
     }
 }
 
@@ -615,6 +637,7 @@ priv fn panel_placeholder(mode: Mode) -> str {
         .Agents => "Search the open agents",
         .Ring => "Pick an answer, or search as usual",
         .Make => "Say what you want",
+        .Past => "Search what you typed",
     }
 }
 
@@ -629,6 +652,7 @@ priv fn panel_mode_word(mode: Mode) -> str {
         .Agents => "Agents",
         .Ring => "",
         .Make => "New platelet",
+        .Past => "History",
     }
 }
 
@@ -694,6 +718,7 @@ priv fn panel_keys(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     v.on_key(.Escape, ui.Mods {}, Msg.Panel { msg: PanelMsg.Escape })
     v.on_key(ui.KeyIn.F { n: 10u8 }, ui.Mods { shift: true }, Msg.Panel { msg: PanelMsg.MenuKey })
     v.on_key(ui.KeyIn.Char { ch: 115u32 }, main, Msg.Panel { msg: PanelMsg.KeepMessage })
+    v.on_key(ui.KeyIn.Char { ch: if s.shared.platform is .MacOs { 121u32 } else { 104u32 } }, main, Msg.Panel { msg: PanelMsg.Past })
     v.on_key(ui.KeyIn.Char { ch: 44u32 }, main, Msg.Panel { msg: PanelMsg.Settings })
     if grid {
         v.on_key(.Left, ui.Mods {}, Msg.Panel { msg: PanelMsg.Side { by: -1 } })
@@ -857,9 +882,11 @@ priv fn panel_tips(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, 
     if panel_waited(now, s.panel.over_since, 500u64) {
         if s.panel.over == "bar" { panel_tip(k, mut v, "Drag to move. Double-click to center. Right-click for options.", left + k.u(6.0), k.u(bar + (if (s.shared.spot.up && !s.shared.spot.beside) || bar < 36.0 { 64.0 } else { -32.0 })), edge) }
         if s.panel.over == "clear" { panel_tip(k, mut v, "Clear", left + wide - k.u(42.0), k.u(bar + 50.0), edge) }
+        if s.panel.over == "settings" { panel_tip(k, mut v, "Settings", sheet + k.u(16.0), top + k.u(panel_drawn_height(s) - 58.0), edge) }
+        if s.panel.over == "past" { panel_tip(k, mut v, "What you typed (${if s.shared.platform is .MacOs { "Cmd+Y" } else { "Ctrl+H" }})", sheet + k.u(48.0), top + k.u(panel_drawn_height(s) - 58.0), edge) }
         if s.panel.over == "note" {
             let note = panel_note(s)
-            if k.width(mut v, note.text, .Meta) > k.u(300.0) { panel_tip(k, mut v, note.text, sheet + k.u(54.0), top + k.u(panel_drawn_height(s) - 58.0), edge) }
+            if k.width(mut v, note.text, .Meta) > k.u(300.0) { panel_tip(k, mut v, note.text, sheet + k.u(86.0), top + k.u(panel_drawn_height(s) - 58.0), edge) }
         }
     }
     if s.panel.hover is .Some(at) && !panel_grid(s) && panel_waited(now, s.panel.hover_since, 500u64) && at < s.panel.hits.len() {

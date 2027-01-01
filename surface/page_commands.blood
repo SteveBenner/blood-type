@@ -1,0 +1,204 @@
+namespace blood_type
+
+priv const COMMANDS_TOP: f32 = 76.0
+priv const COMMANDS_LIST: f32 = 232.0
+priv const COMMAND_ROW: f32 = 52.0
+priv const SEARCH_ROW: f32 = 36.0
+priv const SEARCH_HEAD: f32 = 52.0
+priv const SEARCH_WIDE: f32 = 320.0
+priv const SEARCH_RIGHT: f32 = 352.0
+
+priv fn searches_top(s: State) -> f32 { if s.settings.welcome { 124.0 } else { COMMANDS_LIST + std.num.max(s.shared.commands.len(), 1).to_f32() * COMMAND_ROW + 84.0 } }
+
+priv fn searches_rows(group: SearchGroup) -> f32 { ((group.commands.len() + 1) / 2).to_f32() * SEARCH_ROW }
+
+priv fn searches_group_top(s: State, ix: u64) -> f32 {
+    let y = searches_top(s)
+    for i in 0..ix { y += SEARCH_HEAD + searches_rows(s.shared.searches[i]) }
+    y
+}
+
+pub fn commands_height(s: State) -> f32 { searches_group_top(s, s.shared.searches.len()) + 24.0 }
+
+priv fn searches_at(s: State, ix: u64) -> Option<(u64, u64)> {
+    let left = ix
+    for group in 0..s.shared.searches.len() {
+        let count = s.shared.searches[group].commands.len()
+        if left < count { return .Some((group, left)) }
+        left -= count
+    }
+    .None
+}
+
+priv fn searches_all_on(s: State, group: SearchGroup) -> bool {
+    for one in group.commands { if !platelet_among(s.shared.settings.searches_on, one.word) { return false } }
+    true
+}
+
+pub fn command_field_fault(s: State) -> str {
+    let .Some(made) = command_typed(std.text.trim(s.settings.command_field.value)) else { return "Write a word, then =, then what it does." }
+    if !made.fault.is_empty() { return made.fault.clone() }
+    for one in s.shared.commands {
+        if one.word == s.settings.command_was { continue }
+        for word in command_words(made) { if platelet_among(command_words(one), word) { return "The word $word belongs to your command ${one.name}." } }
+    }
+    if s.settings.command_was.is_empty() && s.shared.commands.len() >= COMMANDS_MAX { return "There are $COMMANDS_MAX commands. Remove one first." }
+    ""
+}
+
+pub fn commands_stops(s: State) -> Vec<Act> {
+    let out: Vec<Act> = []
+    if s.settings.welcome { out.push(.WelcomeDone) } else {
+        out.push(.CommandInput)
+        if command_field_fault(s).is_empty() { out.push(.CommandSave) }
+        if !s.settings.command_was.is_empty() { out.push(.CommandStop) }
+        out.push(.CommandsFolder)
+        for ix in 0..s.shared.commands.len() {
+            out.push(Act.CommandEdit { ix })
+            out.push(Act.CommandOpen { ix })
+            out.push(Act.CommandRemove { ix })
+        }
+    }
+    let at: u64 = 0
+    for group in 0..s.shared.searches.len() {
+        out.push(Act.SearchGroupSwitch { ix: group })
+        for _ in s.shared.searches[group].commands {
+            out.push(Act.SearchSwitch { ix: at })
+            at += 1
+        }
+    }
+    out
+}
+
+pub fn commands_span(s: State, act: Act) -> Option<(f32, f32)> {
+    match act {
+        .CommandEdit { ix } | .CommandOpen { ix } | .CommandRemove { ix } => .Some((COMMANDS_LIST + ix.to_f32() * COMMAND_ROW, COMMANDS_LIST + (ix + 1).to_f32() * COMMAND_ROW)),
+        .CommandsFolder => .Some((COMMANDS_LIST - 48.0, COMMANDS_LIST)),
+        .SearchGroupSwitch { ix } => .Some((searches_group_top(s, ix), searches_group_top(s, ix) + SEARCH_HEAD)),
+        .SearchSwitch { ix } => {
+            let .Some((group, at)) = searches_at(s, ix) else { return .None }
+            let y = searches_group_top(s, group) + SEARCH_HEAD + (at / 2).to_f32() * SEARCH_ROW
+            .Some((y, y + SEARCH_ROW))
+        },
+        _ => .Some((0.0, COMMANDS_LIST - 48.0)),
+    }
+}
+
+priv fn command_button(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Act, glyph: Glyph, tip: str, x: f32, y: f32) {
+    settings_ring(s, k, mut v, act, x, y, 28.0, 28.0, 6.0)
+    settings_place(k, mut v, "$act", x, y, 28.0, 28.0, ui.Style {}) { mut v =>
+        if settings_hit(mut v, act) { settings_fill(k, mut v, 0.0, 0.0, 28.0, 28.0, settings_hovered_ground(k, k.canvas), 6.0) }
+        settings_icon(k, mut v, "glyph", glyph, 6.0, 6.0, 16.0, k.text_quiet)
+        settings_tooltip(k, mut v, tip, 28.0, 28.0, act)
+    }
+}
+
+priv fn commands_own_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    settings_text(k, mut v, "Commands", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    settings_text(k, mut v, "Type a word in the bar and press Enter. A command opens a page or an app, runs a program, or does several things in order.", .Meta, k.text_quiet, 0.0, 60.0, 672.0, .Left)
+    let was = s.settings.command_was.clone()
+    let _ = settings_group(k, mut v, COMMANDS_TOP, if was.is_empty() { "New command" } else { "Change “$was”" })
+    let fault = command_field_fault(s)
+    let empty = std.text.trim(s.settings.command_field.value).is_empty()
+    settings_input(s, k, mut v, .CommandInput, s.settings.command_field, "docs My docs = https://example.com/search?q={text} then app Files", 0.0, COMMANDS_TOP + 48.0, if was.is_empty() { 584.0 } else { 496.0 }, .Code, false, "command")
+    if !was.is_empty() { settings_button(s, k, mut v, .CommandStop, "Cancel", 504.0, COMMANDS_TOP + 48.0, 80.0, .Quiet, false, k.canvas, "") }
+    settings_button(s, k, mut v, .CommandSave, "Save", 592.0, COMMANDS_TOP + 48.0, 80.0, .Primary, !fault.is_empty(), k.canvas, "")
+    let told = if !s.settings.command_note.is_empty() { s.settings.command_note.clone() } else if empty || fault.is_empty() { "Steps: an address, app, run, start, terminal, platelet, copy, say, or type. Join them with “then”." } else { fault }
+    settings_text(k, mut v, told, .Meta, if s.settings.command_note.is_empty() { k.text_quiet } else { k.danger }, 0.0, COMMANDS_TOP + 84.0, 672.0, .Left)
+    let _ = settings_group(k, mut v, COMMANDS_LIST - 48.0, "Your commands")
+    let _ = settings_quiet_right(s, k, mut v, .CommandsFolder, "Open the folder", 672.0, COMMANDS_LIST - 30.0, .Quiet, false, k.canvas, "")
+    if s.shared.commands.is_empty() { settings_text(k, mut v, "None yet.", .Meta, k.text_quiet, 0.0, COMMANDS_LIST + 4.0, 672.0, .Left) }
+    for ix in 0..s.shared.commands.len() {
+        let one = s.shared.commands[ix].clone()
+        let y = COMMANDS_LIST + ix.to_f32() * COMMAND_ROW
+        settings_text(k, mut v, std.text.join(command_words(one), ", "), .Code, k.text, 0.0, y + 4.0, 160.0, .Left)
+        settings_text(k, mut v, one.name, .Name, k.text, 172.0, y + 4.0, 392.0, .Left)
+        let under = if !one.fault.is_empty() { one.fault.clone() } else if !one.granted { "New or changed. Type ${one.word} in the bar to look at it and allow it." } else { command_summary(one) }
+        settings_text(k, mut v, under, .Meta, if one.fault.is_empty() && one.granted { k.text_quiet } else { k.warn }, 0.0, y + 26.0, 564.0, .Left)
+        command_button(s, k, mut v, Act.CommandEdit { ix }, .Pencil, "Change", 576.0, y + 8.0)
+        command_button(s, k, mut v, Act.CommandOpen { ix }, .File, "Open its file", 608.0, y + 8.0)
+        command_button(s, k, mut v, Act.CommandRemove { ix }, .Close, "Move to the trash", 640.0, y + 8.0)
+    }
+    let top = searches_top(s) - 72.0
+    let _ = settings_group(k, mut v, top, "Ready-made searches")
+    settings_text(k, mut v, "Switch on the ones you want. Then type the word and what you look for, such as yt cats.", .Meta, k.text_quiet, 0.0, top + 50.0, 672.0, .Left)
+}
+
+priv fn commands_welcome_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    settings_text(k, mut v, "Welcome to BloodType", .Title, k.text, 0.0, 24.0, 480.0, .Left)
+    settings_button(s, k, mut v, .WelcomeDone, "Done", 592.0, 24.0, 80.0, .Primary, false, k.canvas, "")
+    settings_text(k, mut v, "Which websites do you want to search from the bar? Type the word and what you look for, such as yt cats.", .Meta, k.text_quiet, 0.0, 64.0, 672.0, .Left)
+    settings_text(k, mut v, "${shortcut_text(s.shared.settings.shortcut)} opens the bar. You can change your choice later in the settings, under Commands.", .Meta, k.text_quiet, 0.0, 84.0, 672.0, .Left)
+}
+
+pub fn draw_commands(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    if s.settings.welcome { commands_welcome_draw(s, k, mut v) } else { commands_own_draw(s, k, mut v) }
+    let at: u64 = 0
+    let y = searches_top(s)
+    for ix in 0..s.shared.searches.len() {
+        let group = s.shared.searches[ix].clone()
+        let _ = settings_group(k, mut v, y, group.title)
+        let _ = settings_quiet_right(s, k, mut v, Act.SearchGroupSwitch { ix }, if searches_all_on(s, group) { "Switch off all" } else { "Switch on all" }, 672.0, y + 18.0, .Quiet, false, k.canvas, "")
+        for i in 0..group.commands.len() {
+            let one = group.commands[i].clone()
+            let x: f32 = if i % 2 == 0 { 0.0 } else { SEARCH_RIGHT }
+            let line = y + SEARCH_HEAD + (i / 2).to_f32() * SEARCH_ROW
+            settings_text(k, mut v, one.word, .Code, k.text, x, line + 8.0, 84.0, .Left)
+            settings_text(k, mut v, one.name, .Body, k.text, x + 88.0, line + 8.0, 184.0, .Left)
+            settings_switch(s, k, mut v, Act.SearchSwitch { ix: at }, platelet_among(s.shared.settings.searches_on, one.word), x + SEARCH_WIDE - 36.0, line + 8.0, false, k.canvas)
+            at += 1
+        }
+        y += SEARCH_HEAD + searches_rows(group)
+    }
+}
+
+priv fn searches_set(mut s: State, words: [str], on: bool) {
+    let kept: Vec<str> = []
+    for one in s.shared.settings.searches_on { if !platelet_among(words, one) { kept.push(one.clone()) } }
+    if on { for word in words { kept.push(word.clone()) } }
+    s.shared.settings.searches_on = kept
+    s.shared.keep_settings()
+}
+
+pub fn commands_act(mut s: State, act: Act) {
+    s.settings.command_note = ""
+    match act {
+        .CommandsFolder => s.shared.ask(.OpenCommands),
+        .CommandSave => if command_field_fault(s).is_empty() { s.shared.ask(Ask.KeepCommand { line: std.text.trim(s.settings.command_field.value), was: s.settings.command_was.clone() }) },
+        .CommandStop => {
+            s.settings.command_was = ""
+            s.settings.command_field.set("")
+            s.settings.focus = .Some(.CommandInput)
+        },
+        .CommandEdit { ix } => if ix < s.shared.commands.len() {
+            let one = s.shared.commands[ix].clone()
+            if !command_fits_line(one) {
+                s.shared.ask(Ask.OpenPage { address: one.path.clone() })
+                return
+            }
+            s.settings.command_was = one.word.clone()
+            s.settings.command_field.set(command_line(one))
+            s.settings.focus = .Some(.CommandInput)
+        },
+        .CommandOpen { ix } => if ix < s.shared.commands.len() { s.shared.ask(Ask.OpenPage { address: s.shared.commands[ix].path.clone() }) },
+        .CommandRemove { ix } => if ix < s.shared.commands.len() {
+            let one = s.shared.commands[ix].clone()
+            s.shared.ask(Ask.Alternate { entry: Entry { kind: .File, id: one.path.clone(), name: one.name.clone(), detail: "", path: one.path.clone(), icon: "", words: "" }, act: .Trash })
+        },
+        .SearchSwitch { ix } => if searches_at(s, ix) is .Some((group, at)) {
+            let word = s.shared.searches[group].commands[at].word.clone()
+            searches_set(mut s, [word.clone()], !platelet_among(s.shared.settings.searches_on, word))
+        },
+        .SearchGroupSwitch { ix } => if ix < s.shared.searches.len() {
+            let group = s.shared.searches[ix].clone()
+            searches_set(mut s, [one.word.clone() for one in group.commands], !searches_all_on(s, group))
+        },
+        _ => {},
+    }
+}
+
+pub fn commands_hear_kept(mut s: State, was: str) {
+    if was != s.settings.command_was { return }
+    s.settings.command_was = ""
+    s.settings.command_field.set("")
+}

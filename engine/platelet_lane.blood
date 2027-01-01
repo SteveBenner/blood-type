@@ -1,6 +1,7 @@
 namespace blood_type
 
 const PLATELET_WAIT_NS: u64 = 5_000_000_000
+const COMMANDS_OLD_NS: u64 = 3_000_000_000
 const PLATELET_SETTLE_MS: i64 = 120
 const PLATELET_ZONES: str = "/usr/share/zoneinfo/"
 const PASSWORD_LEAST: u64 = 8
@@ -13,13 +14,17 @@ const PASSWORD_SIGNS: str = "-_!@#%+=?*"
 struct PlateletDesk {
     host: PlateletHost
     off: Vec<str> = []
-    links: Vec<QuickLink> = []
+    catalog: Vec<SearchGroup> = []
+    searches: Vec<Command> = []
+    commands: Vec<Command> = []
+    commands_at: u64 = 0
     built: Vec<Platelet>
     own: Vec<PlateletFound> = []
     timers: Vec<Timer> = []
     zones: Vec<str> = []
     here: time.TimeZone
     mine: u64
+    far: Vec<FarSeen> = []
 }
 
 pub fn platelet_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
@@ -190,11 +195,22 @@ fn platelet_find(mail: Mail, d: PlateletDesk, text: str, serial: u64) needs { Ch
     for one in platelet_own(d) { all.push(one.clone()) }
     let bare = lead.rest.is_empty()
     let rows: Vec<Row> = []
-    if lead_hit(all, d.off, lead) is .Some(hit) {
+    if command_find(d.commands, lead.word) is .Some(one) {
+        rows = [command_row(one, lead.rest)]
+        bare = false
+    } else if command_faulty(d.commands, lead.word) is .Some(one) {
+        rows = [Row { note: "Command", ..row_make("command/${one.word}", "Your command ${one.word} has a fault", one.fault, "warn", [RowAct { label: "Change it", act: RowDo.Open { address: one.path.clone() } }]) }]
+        bare = false
+    } else if lead.word == COMMANDS_ID {
+        let known = d.commands.clone()
+        for one in d.searches { known.push(one.clone()) }
+        rows = command_list(known, lead.rest)
+        bare = false
+    } else if lead_hit(all, d.off, lead) is .Some(hit) {
         match hit.command.by.built_in {
             "ports" => rows = platelet_ports(mail, d, lead.rest, serial)
             "timer" => rows = timer_rows(d, lead.rest)
-            "tripwires" => if Chats.present() { rows = tripwire_rows(lead.rest, Chats.claude_open().places, tripwires_load(d.host), platelet_now()) }
+            "tripwires" => if Chats.present() { rows = tripwire_rows(lead.rest, far_joined(Chats.claude_open().places, d.far).view_of(), tripwires_load(d.host), platelet_now()) }
             "history" => rows = platelet_history(d, lead)
             "uuid" => if bare { rows = platelet_uuid() ?? [row_plain("generators/none", "The system gave no random numbers", "Try again", "warn")] }
             "password" => if bare || platelet_number(lead.rest) > 0 { rows = platelet_password(lead.rest) ?? [row_plain("generators/none", "The system gave no random numbers", "Try again", "warn")] }
@@ -203,11 +219,12 @@ fn platelet_find(mail: Mail, d: PlateletDesk, text: str, serial: u64) needs { Ch
                 bare = false
             }
         }
-    } else if !platelet_among(d.off, "quick-links") && lead_link(d.links, lead) is .Some(link) {
-        rows = [link_row(link, lead.rest)]
-        bare = false
+    } else if command_find(d.searches, lead.word) is .Some(one) {
+        rows = [command_row(one, lead.rest)]
     } else {
-        rows = lead_guesses(all, d.off, d.links, lead)
+        rows = lead_guesses(all, d.off, lead)
+        for one in command_guesses(d.commands, lead, 3) { rows.push(one.clone()) }
+        for one in command_guesses(d.searches, lead, 2) { rows.push(one.clone()) }
     }
     if rows.is_empty() && !platelet_among(d.off, "dates") && platelet_moment(lead.typed, d.zones, d.here) is .Some(found) {
         bare = false
@@ -261,9 +278,19 @@ fn platelet_allowed(mail: Mail, mut d: PlateletDesk, at: Places, id: str, digest
     platelet_scan(mail, mut d)
 }
 
+fn platelet_commands(mail: Mail, mut d: PlateletDesk) needs { std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let found = commands_list(d.host)
+    let first = d.commands_at == 0
+    d.commands_at = std.num.max(std.sys.Clock.now(), 1)
+    if !first && found == d.commands { return }
+    d.commands = found.clone()
+    mail.answer(.CommandsSeen { commands: found })
+}
+
 pub fn platelet_lane(mail: Mail, at: Places, host: PlateletHost) needs { Chats, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Net } {
-    let d = PlateletDesk { host: host.clone(), built: platelets_built(), here: platelet_here(), zones: platelet_zones(), timers: timers_load(host), mine: std.sys.Process.pid().to_u64() }
+    let d = PlateletDesk { host: host.clone(), built: platelets_built(), catalog: searches_all(), here: platelet_here(), zones: platelet_zones(), timers: timers_load(host), mine: std.sys.Process.pid().to_u64() }
     platelet_scan(mail, mut d)
+    platelet_commands(mail, mut d)
     loop {
         timers_ring(mut d, at)
         if platelet_wait(d) is .Some(wait) {
@@ -283,10 +310,32 @@ pub fn platelet_lane(mail: Mail, at: Places, host: PlateletHost) needs { Chats, 
 
 fn platelet_obey(mail: Mail, mut d: PlateletDesk, at: Places, ask: Ask) needs { Chats, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Net } {
         match ask {
-            .FindRows { text, serial } => platelet_find(mail, d, text, serial)
-            .TunePlatelets { off, links } => {
+            .FindRows { text, serial } => {
+                if std.sys.Clock.now() > d.commands_at + COMMANDS_OLD_NS { platelet_commands(mail, mut d) }
+                platelet_find(mail, d, text, serial)
+            }
+            .TunePlatelets { off, searches } => {
                 d.off = off.clone()
-                d.links = links.clone()
+                d.searches = searches_on(d.catalog, searches)
+            }
+            .TakeLinks { links } => {
+                let moved: Result<(), Trouble> = try commands_take_links(d.host, links)
+                if moved is .Err(why) { note(at, "links_not_moved", [("why", trouble_name(why))]) } else { mail.answer(.LinksMoved) }
+                platelet_commands(mail, mut d)
+            }
+            .ScanCommands => platelet_commands(mail, mut d)
+            .OpenCommands => {
+                let _: Option<()> = try std.sys.Fs.make_dir_all(commands_folder(d.host))
+                let back = mail.ask(.OpenPage { address: commands_folder(d.host) })
+                if back is .Some(_) { mail.answer(.CommandFailed { why: .TimedOut { what: "opening the folder" } }) }
+            }
+            .KeepCommand { line, was } => {
+                let kept: Result<str, Trouble> = try command_keep(d.host, line, was)
+                match move kept {
+                    .Ok(word) => mail.answer(.CommandKept { word, was: was.clone() })
+                    .Err(why) => mail.answer(.CommandFailed { why })
+                }
+                platelet_commands(mail, mut d)
             }
             .ScanPlatelets => platelet_scan(mail, mut d)
             .OpenPlatelets => {
@@ -296,6 +345,12 @@ fn platelet_obey(mail: Mail, mut d: PlateletDesk, at: Places, ask: Ask) needs { 
             }
             .AllowPlatelet { id, digest } => platelet_allowed(mail, mut d, at, id, digest)
             .AnswerRing { call, reply } => ring_answer(mail, mut d, at, call, reply)
+            .NameFar { seen } => d.far = [FarSeen { ssh: one.ssh.clone(), places: one.places.clone(), reached: one.reached } for one in seen]
+            .FindTyped => mail.answer(.TypedSeen { lines: typed_list(d.host) })
+            .KeepTyped { text } => {
+                let kept: Result<(), Trouble> = try typed_keep(d.host, text, platelet_now())
+                if kept is .Err(why) { note(at, "typed_unsaved", [("why", trouble_name(why))]) }
+            }
             .FindPrompts => mail.answer(.PromptsSeen { prompts: prompts_list(d.host) })
             .OpenPrompts => {
                 let _: Option<()> = try std.sys.Fs.make_dir_all(prompts_folder(d.host))
@@ -315,7 +370,10 @@ fn platelet_obey(mail: Mail, mut d: PlateletDesk, at: Places, ask: Ask) needs { 
                 if kept is .Err(why) { note(at, "prompt_uncounted", [("why", trouble_name(why))]) }
                 mail.answer(.PromptsSeen { prompts: prompts_list(d.host) })
             }
-            .RunRow { step, input, row, serial, .. } => if step == "stop" {
+            .RunRow { platelet, step, input, row, serial } => if platelet == TYPED_ID {
+                platelet_answer_ran(mail, serial, if step == "clear" { try typed_clear(d.host) } else { try typed_drop(d.host, row) }, "")
+                mail.answer(.TypedSeen { lines: typed_list(d.host) })
+            } else if step == "stop" {
                 platelet_answer_ran(mail, serial, try timer_stop(mut d, row), "")
             } else {
                 platelet_answer_ran(mail, serial, try timer_start(mut d.timers, d.host, input), "timers")

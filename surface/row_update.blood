@@ -27,12 +27,14 @@ pub fn rows_ask(mut s: blood_type.State, query: Query) {
     s.shared.ask(Ask.FindRows { text: query.text.clone(), serial: query.serial })
 }
 
+priv fn row_names(name: str, word: str) -> bool { " ${std.text.lower(name)}".contains(" $word") }
+
 pub fn rows_place(mut s: blood_type.State) {
     let plain: Vec<Hit> = []
-    for one in s.panel.hits { if !(one.entry.kind is .Row) { plain.push(one.clone()) } }
+    for one in s.panel.hits { if !(one.entry.kind is .Row) && (s.panel.leads.is_empty() || one.entry.id != ACTION_WEB) { plain.push(one.clone()) } }
     let at: u64 = 0u64
     let word = lead_of(panel_typed(s)).word
-    if s.panel.lead_bare { while at < plain.len() && plain[at].entry.kind is .App && std.text.lower(plain[at].entry.name).contains(word) { at += 1u64 } }
+    if s.panel.lead_bare { while at < plain.len() && plain[at].entry.kind is .App && row_names(plain[at].entry.name, word) { at += 1u64 } }
     let out: Vec<Hit> = []
     for i in 0..plain.len() + 1u64 {
         if i == at { for row in s.panel.leads { out.push(Hit { entry: row.entry.clone(), score: 0, marks: [] }) } }
@@ -72,6 +74,7 @@ pub fn row_enter(mut s: blood_type.State, entry: Entry, at: u64) {
         }
     }
     s.panel.sure = ""
+    if !(act is .Fill { .. } || act is .Copy { .. } || act is .Again || act is .Nothing) { past_keep(mut s, s.panel.field.value.clone()) }
     row_do(mut s, entry, act)
 }
 
@@ -91,6 +94,11 @@ pub fn row_do(mut s: blood_type.State, entry: Entry, act: RowDo) {
         },
         .Settings => {
             let action = Entry { kind: .Action, id: ACTION_PLATELETS, name: "", detail: "", path: "", icon: "", words: "" }
+            s.shared.wish(Wish.Open { entry: action, verb: .Run, query: "" })
+            panel_close(mut s)
+        },
+        .Commands => {
+            let action = Entry { kind: .Action, id: ACTION_COMMANDS, name: "", detail: "", path: "", icon: "", words: "" }
             s.shared.wish(Wish.Open { entry: action, verb: .Run, query: "" })
             panel_close(mut s)
         },
@@ -115,6 +123,7 @@ pub fn row_do(mut s: blood_type.State, entry: Entry, act: RowDo) {
             s.panel.said_at = 0u64
             s.panel.run_serial = s.panel.query_serial
             s.shared.ask(Ask.RunRow { platelet: platelet.clone(), step: step.clone(), input: input.clone(), row: row.clone(), serial: s.panel.query_serial })
+            if platelet == COMMANDS_ID && step == "go" { panel_close(mut s) }
         },
     }
 }
@@ -183,11 +192,19 @@ pub fn rows_seen(mut s: blood_type.State, built: Vec<Platelet>, own: Vec<Platele
     rows_words(mut s)
 }
 
+pub fn rows_commands(mut s: blood_type.State, commands: Vec<Command>) {
+    s.shared.commands = commands.clone()
+    s.shared.commands_seen = true
+    rows_words(mut s)
+}
+
 pub fn rows_words(mut s: blood_type.State) {
     let words: Vec<str> = []
     for one in s.shared.platelets_built { for command in one.commands { for word in command.words { words.push(word.clone()) } } }
     for one in s.shared.platelets_own { for command in one.platelet.commands { for word in command.words { words.push(word.clone()) } } }
-    for one in s.shared.settings.quick_links { words.push(one.word.clone()) }
+    for one in s.shared.commands { for word in command_words(one) { words.push(word.clone()) } }
+    for word in s.shared.settings.searches_on { words.push(word.clone()) }
+    words.push("$COMMANDS_ID")
     s.shared.lead_words = words
 }
 

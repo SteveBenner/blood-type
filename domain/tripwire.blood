@@ -13,6 +13,7 @@ pub struct Tripwire {
     watch: str
     watch_name: str
     watch_pid: i64 = 0
+    watch_host: str = ""
     when: TripwireWhen
     tell: str = ""
     tell_name: str = ""
@@ -48,14 +49,14 @@ priv fn tripwire_holds(when: TripwireWhen, state: ChatState) -> bool {
     }
 }
 
-pub fn tripwire_place(places: [ChatPlace], chat: str, pid: i64) -> Option<ChatPlace> {
+pub fn tripwire_place(places: [ChatPlace], chat: str, pid: i64, host: str) -> Option<ChatPlace> {
     for one in places { if one.chat == chat && chat_is_open(one) { return .Some(one.clone()) } }
-    if pid > 0 { for one in places { if one.pid == pid && chat_is_open(one) { return .Some(one.clone()) } } }
+    if pid > 0 { for one in places { if one.pid == pid && one.host == host && chat_is_open(one) { return .Some(one.clone()) } } }
     .None
 }
 
 pub fn tripwire_look(mut one: Tripwire, places: [ChatPlace]) -> TripwireStep {
-    let .Some(place) = tripwire_place(places, one.watch, one.watch_pid) else {
+    let .Some(place) = tripwire_place(places, one.watch, one.watch_pid, one.watch_host) else {
         one.missed += 1
         one.seen = 0
         if one.missed < 2 { return .Waits }
@@ -162,7 +163,7 @@ pub fn tripwire_rows(typed: str, places: [ChatPlace], held: [Tripwire], wall_s: 
     let plain = std.text.trim(typed)
     if plain.is_empty() {
         let out: Vec<Row> = []
-        for one in held { out.push(tripwire_row(one, if tripwire_place(places, one.watch, one.watch_pid) is .Some(place) { chat_state(place, wall_s) } else { "" })) }
+        for one in held { out.push(tripwire_row(one, if tripwire_place(places, one.watch, one.watch_pid, one.watch_host) is .Some(place) { chat_state(place, wall_s) } else { "" })) }
         out.push(row_plain("tripwires/how", "Set a tripwire", "Type: when NAME is idle, tell NAME to do something. Or: tell me", "tripwire"))
         return out
     }
@@ -189,7 +190,7 @@ pub fn tripwire_rows(typed: str, places: [ChatPlace], held: [Tripwire], wall_s: 
     for place in watched {
         let now = "${chat_label(places, place)}: ${chat_state(place, wall_s)}"
         let soon = if tripwire_holds(when, place.state) { ". This is so already, so it happens at once" } else { "" }
-        let base = Tripwire { watch: place.chat.clone(), watch_name: chat_label(places, place), watch_pid: place.pid, when, text: tell.text.clone() }
+        let base = Tripwire { watch: place.chat.clone(), watch_name: chat_label(places, place), watch_pid: place.pid, watch_host: place.host.clone(), when, text: tell.text.clone() }
         if tell.me {
             if out.len() < TRIPWIRE_CHOICES { out.push(row_make("tripwires/set ${out.len()}", tripwire_title(base), "$now$soon", "tripwire", [tripwire_set_act("Set", base)])) }
             continue

@@ -28,11 +28,6 @@ pub fn lead_hit(all: [Platelet], off: [str], lead: Lead) -> Option<LeadHit> {
     .None
 }
 
-pub fn lead_link(links: [QuickLink], lead: Lead) -> Option<QuickLink> {
-    for one in links { if one.word == lead.word { return .Some(one.clone()) } }
-    .None
-}
-
 fn lead_example(command: PlateletCommand) -> str {
     let word = command.words[0].clone()
     if command.takes is .Some(takes) { "$word ${takes.example}" } else { word }
@@ -44,7 +39,7 @@ pub fn lead_wants(hit: LeadHit) -> Row {
     row_hint("${hit.platelet.id}/${command.id}", command.title, detail, hit.platelet.icon, "${command.words[0]} ")
 }
 
-pub fn lead_guesses(all: [Platelet], off: [str], links: [QuickLink], lead: Lead) -> Vec<Row> {
+pub fn lead_guesses(all: [Platelet], off: [str], lead: Lead) -> Vec<Row> {
     let out: Vec<Row> = []
     if lead.word.len() < LEAD_LEAST || !lead.rest.is_empty() { return out }
     for one in all {
@@ -58,8 +53,6 @@ pub fn lead_guesses(all: [Platelet], off: [str], links: [QuickLink], lead: Lead)
             }
         }
     }
-    if platelet_among(off, "quick-links") { return out }
-    for one in links { if out.len() < LEAD_HINTS && one.word != lead.word && one.word.starts_with(lead.word) { out.push(row_hint("link/${one.word}", one.name, one.address, "link", "${one.word} ")) } }
     out
 }
 

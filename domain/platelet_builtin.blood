@@ -55,22 +55,6 @@ actions:
   - {id: stop, title: Stop the timer, effect: ends, by: {built_in: timer}}
 "#
 
-const BUILT_LINKS: str = r#"platelet: 1
-id: quick-links
-name: Quick links
-version: 1.0.0
-icon: link
-about: Opens a web address from a word that you choose, with the rest of the line in it
-commands:
-  - id: open
-    words: []
-    title: Open a quick link
-    takes: {name: what to look for, kind: text, needed: no, example: gh blood language}
-    runs: enter
-    effect: changes
-    by: {built_in: links}
-"#
-
 const BUILT_GENERATORS: str = r#"platelet: 1
 id: generators
 name: Generators
@@ -129,6 +113,6 @@ actions:
 
 pub fn platelets_built() -> Vec<Platelet> {
     let out: Vec<Platelet> = []
-    for text in [BUILT_PORTS, BUILT_DATES, BUILT_TIMER, BUILT_LINKS, BUILT_GENERATORS, BUILT_TRIPWIRES, BUILT_HISTORY] { out.push(platelet_read(text, true).platelet.clone()) }
+    for text in [BUILT_PORTS, BUILT_DATES, BUILT_TIMER, BUILT_GENERATORS, BUILT_TRIPWIRES, BUILT_HISTORY] { out.push(platelet_read(text, true).platelet.clone()) }
     out
 }

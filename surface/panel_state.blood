@@ -14,10 +14,11 @@ pub enum PanelMsg {
     Escape
     Settings
     KeepMessage
+    Past
     Rest { serial: u64 }
     Move { at: u64, x: f32, y: f32 }
     Leave { at: u64 }
-    Press { at: u64 }
+    Press { at: u64, clicks: u32 }
     Release { at: u64, inside: bool }
     Over { id: str }
     Out { id: str }
@@ -106,6 +107,7 @@ pub enum PanelVerdict {
     ClipboardEmpty
     NoChats
     NoAgents
+    NoPast
     Unopened
     Failed { why: str }
 }
@@ -151,7 +153,15 @@ pub struct SendTalk {
     said: Vec<SendSaid> = []
 }
 
+pub struct SendFar {
+    ssh: str
+    places: Vec<ChatPlace> = []
+    reached: bool = false
+    trouble: str = ""
+}
+
 pub struct SendState {
+    far: Vec<SendFar> = []
     claude: Vec<ChatPlace> = []
     codex: Vec<ChatPlace> = []
     asked_at: u64 = 0
@@ -232,6 +242,8 @@ pub struct PanelState {
     note_seen: bool = false
     send: SendState = SendState {}
     prompts_at: u64 = 0
+    typed_at: u64 = 0
+    clicks: u32 = 0
     leads: Vec<Row> = []
     lead_serial: u64 = 0
     lead_bare: bool = false
