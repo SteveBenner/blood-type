@@ -77,27 +77,27 @@ priv fn preview_emoji(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg
         let shown = k.fit(mut v, entry.name, .Strong, k.u(340.0), .Middle)
         let wide = k.width(mut v, shown, .Strong)
         let left = k.u(12.0) + (k.u(340.0) - wide) / 2.0
-        panel_rules(k, mut v, entry.name, shown, marks, left, wide, .Strong, k.u(186.5))
+        panel_rules(k, mut v, entry.name, shown, marks, left, wide, .Strong, k.u(168.0 + k.step(18.5)))
     }
-    preview_line(k, mut v, entry.words, .Meta, k.text_quiet, 12.0, 192.0, 340.0, .Center, .Right)
+    preview_line(k, mut v, entry.words, .Meta, k.text_quiet, 12.0, 168.0 + k.step(24.0), 340.0, .Center, .Right)
 }
 
 priv fn preview_action(k: Kit, mut v: ui.View<blood_type.Msg>, entry: Entry) {
     preview_centered(k, mut v, "big", .Action, 32.0, 88.0, k.text_quiet)
     preview_line(k, mut v, entry.name, .Strong, k.text, 12.0, 136.0, 340.0, .Center, .Middle)
-    preview_line(k, mut v, entry.detail, .Meta, k.text_quiet, 12.0, 160.0, 340.0, .Center, .Right)
+    preview_line(k, mut v, entry.detail, .Meta, k.text_quiet, 12.0, 136.0 + k.step(24.0), 340.0, .Center, .Right)
 }
 
 priv fn preview_math(k: Kit, mut v: ui.View<blood_type.Msg>, entry: Entry) {
     preview_centered(k, mut v, "big", .Math, 32.0, 56.0, k.text_quiet)
     preview_line(k, mut v, entry.detail, .Meta, k.text_quiet, 12.0, 108.0, 340.0, .Center, .Middle)
     let answer = k.fit(mut v, entry.name, .Title, k.u(340.0), .Middle)
-    preview_line(k, mut v, answer, .Title, k.text, 12.0, 130.0, 340.0, .Center, .Right)
+    preview_line(k, mut v, answer, .Title, k.text, 12.0, 108.0 + k.step(22.0), 340.0, .Center, .Right)
     let note = if math_answer(entry.detail) is .Some(found) { found.note.clone() } else { "" }
-    let y: f32 = 176.0
+    let y: f32 = 108.0 + k.step(68.0)
     for line in preview_wrapped(k, mut v, note, .Meta, k.u(300.0), 2u64) {
         preview_line(k, mut v, line, .Meta, k.text_quiet, 12.0, y, 340.0, .Center, .Right)
-        y += 18.0
+        y += k.step(18.0)
     }
 }
 
@@ -118,13 +118,25 @@ priv fn preview_row(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
     for line in preview_wrapped(k, mut v, entry.name, .Strong, k.u(PREVIEW_WIDE - 32.0), 3u64) {
         let shown = k.fit(mut v, line, .Strong, k.u(PREVIEW_WIDE - 32.0), .Right).clone()
         preview_line(k, mut v, shown, .Strong, k.text, 16.0, y, PREVIEW_WIDE - 32.0, align, .Right)
-        y += 22.0
+        y += k.step(22.0)
     }
     y += 4.0
     if plain { for line in preview_wrapped(k, mut v, entry.detail, .Meta, k.u(PREVIEW_WIDE - 48.0), 4u64) {
         preview_line(k, mut v, line, .Meta, k.text_quiet, 16.0, y, PREVIEW_WIDE - 32.0, align, .Right)
-        y += 18.0
+        y += k.step(18.0)
     } }
+    let facts = preview_agent(s, entry)
+    if !facts.is_empty() {
+        if body.contains("\n\n") {
+            for line in preview_wrapped(k, mut v, body[0u64..body.find("\n\n") ?? 0u64].clone(), .Body, k.u(PREVIEW_WIDE - 32.0), 5u64) {
+                preview_line(k, mut v, line, .Body, k.warn, 16.0, y, PREVIEW_WIDE - 32.0, .Left, .Right)
+                y += k.step(20.0)
+            }
+            y += 8.0
+        }
+        preview_known(k, mut v, facts, s.panel.preview_scroll, y)
+        return
+    }
     let most = s.panel.preview_scroll + 24u64
     let out: Vec<PreviewSaid> = []
     preview_said(k, mut v, mut out, body, most)
@@ -132,11 +144,11 @@ priv fn preview_row(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
         if y >= PREVIEW_TALL { break }
         let line = out[i].text.clone()
         if line.is_empty() {
-            y += 10.0
+            y += k.step(10.0)
             continue
         }
         if entry.id.starts_with("prompt/") { settings_braced(k, mut v, line, .Body, k.text, 16.0, y, PREVIEW_WIDE - 32.0) } else { preview_line(k, mut v, line, .Body, k.text, 16.0, y, PREVIEW_WIDE - 32.0, .Left, .Right) }
-        y += 20.0
+        y += k.step(20.0)
     }
 }
 
@@ -172,10 +184,10 @@ priv fn preview_app(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
     preview_line(k, mut v, entry.name, .Strong, k.text, 12.0, 136.0, 340.0, .Center, .Middle)
     let summary = preview_fact(made.facts, "Summary")
     let lines = preview_wrapped(k, mut v, summary, .Meta, k.u(316.0), 2u64)
-    let y: f32 = 160.0
+    let y: f32 = 136.0 + k.step(24.0)
     for line in lines {
         preview_line(k, mut v, line, .Meta, k.text_quiet, 24.0, y, 316.0, .Center, .Right)
-        y += 16.0
+        y += k.step(16.0)
     }
 }
 
@@ -208,7 +220,7 @@ priv fn preview_picture(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.M
 priv fn preview_code(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, made: PanelPreview) {
     let font = k.font(.Code)
     let first = std.num.min(s.panel.preview_scroll, made.lines.len())
-    let last = std.num.min(made.lines.len(), first + 14u64)
+    let last = std.num.min(made.lines.len(), first + (PREVIEW_TALL / k.step(20.0)).to_u64() + 1u64)
     let y: f32 = 12.0
     for at in first..last {
         let line = made.lines[at].clone()
@@ -232,7 +244,7 @@ priv fn preview_code(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
             k.paint(mut v, text, ui.Rect.new(x, k.u(y), wide + 2.0, k.line(.Code)), k.code_ink(piece.shade), font)
             x += wide
         }
-        y += 20.0
+        y += k.step(20.0)
     }
 }
 
@@ -244,7 +256,7 @@ priv fn preview_markdown(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.
         if y >= PREVIEW_TALL { break }
         let line = made.lines[at].clone()
         if line.text.is_empty() {
-            y += 8.0
+            y += k.step(8.0)
             continue
         }
         let face: Face = match line.heading {
@@ -275,7 +287,7 @@ priv fn preview_markdown(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.
             }
         }
         k.paint(mut v, text, ui.Rect.new(k.u(x), k.u(y), k.u(width + 16.0 - x + 16.0), k.line(used)), k.text, font)
-        y += if used is .Title { 28.0 } else { 20.0 }
+        y += k.step(if used is .Title { 28.0 } else { 20.0 })
     }
 }
 
@@ -313,17 +325,17 @@ priv fn preview_talk(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
         }
         out.push(PreviewSaid { text: "", face: .Body })
     }
-    let y: f32 = 44.0
+    let y: f32 = 20.0 + k.step(24.0)
     for i in std.num.min(s.panel.preview_scroll, out.len())..out.len() {
         if y >= PREVIEW_TALL { break }
         let line = out[i].clone()
         if line.text.is_empty() {
-            y += 10.0
+            y += k.step(10.0)
             continue
         }
         let ink = if line.bad { k.danger } else if line.quiet { k.text_quiet } else { k.text }
         preview_line(k, mut v, line.text, line.face, ink, 16.0, y, PREVIEW_WIDE - 32.0, .Left, .Right)
-        y += 20.0
+        y += k.step(20.0)
     }
 }
 
@@ -338,35 +350,61 @@ priv fn preview_chat(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
     let y: f32 = if plain { 120.0 } else { 16.0 }
     let name = k.fit(mut v, entry.name, .Strong, k.u(PREVIEW_WIDE - 32.0), .Middle)
     preview_line(k, mut v, name, .Strong, k.text, 16.0, y, PREVIEW_WIDE - 32.0, if plain { .Center } else { .Left }, .Right)
-    y += 26.0
+    y += k.step(26.0)
     for line in preview_wrapped(k, mut v, send_explained(s, entry), .Meta, k.u(PREVIEW_WIDE - 48.0), 3u64) {
         preview_line(k, mut v, line, .Meta, k.text_quiet, 16.0, y, PREVIEW_WIDE - 32.0, if plain { .Center } else { .Left }, .Right)
-        y += 18.0
+        y += k.step(18.0)
     }
     y += 10.0
-    for fact in facts {
-        let (label, value) = fact
-        preview_line(k, mut v, label, .Meta, k.text_quiet, 16.0, y, 88.0, .Left, .Right)
-        let shown = k.fit(mut v, value, .Meta, k.u(PREVIEW_WIDE - 124.0), .Middle)
-        preview_line(k, mut v, shown, .Meta, k.text, 108.0, y, PREVIEW_WIDE - 124.0, .Left, .Right)
-        y += 22.0
+    preview_known(k, mut v, facts, 0u64, y)
+}
+
+priv fn preview_known(k: Kit, mut v: ui.View<blood_type.Msg>, facts: Vec<(str, str)>, from: u64, top: f32) {
+    let y = top
+    let wide: f32 = k.grown(50.0)
+    for (label, _) in facts { wide = std.f32.max(wide, k.width(mut v, label, .Body) / k.scale) }
+    let x = 16.0 + wide + 16.0
+    for i in from..facts.len() {
+        if y >= PREVIEW_TALL { break }
+        let (label, value) = facts[i].clone()
+        let tone = if chat_hue(label, value) is .Some(hue) { k.hue(hue) } else { k.soft }
+        preview_line(k, mut v, label, .Body, k.soft, 16.0, y, wide + 1.0, .Left, .Right)
+        let shown = k.fit(mut v, value, .Name, k.u(PREVIEW_WIDE - 16.0 - x), .Middle)
+        preview_line(k, mut v, shown, .Name, tone, x, y, PREVIEW_WIDE - 16.0 - x, .Left, .Right)
+        y += k.step(22.0)
     }
+}
+
+priv fn preview_agent(s: blood_type.State, entry: Entry) -> Vec<(str, str)> {
+    let lead: str = "agent/"
+    if !entry.id.starts_with(lead) { return [] }
+    let .Some(place) = send_place(s, entry.id[lead.len()..entry.id.len()].clone()) else { return [] }
+    let out = chat_facts(place, s.wall_s)
+    if !place.folder.is_empty() { out.push(("Folder", shown_folder(place.folder, s.shared.places.home))) }
+    out
+}
+
+pub fn preview_facts_over(s: blood_type.State, entry: Entry) -> u64 {
+    let count = preview_agent(s, entry).len()
+    let warned = row_of(s, entry) is .Some(row) && row.body.contains("\n\n")
+    let lines = count.to_f32() * 22.0 + (if warned { 90.0 } else { 22.0 })
+    if 28.0 + lines * s.shared.settings.look.text_scale.to_f32() > PREVIEW_TALL { count } else { 0u64 }
 }
 
 priv fn preview_folder(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, made: PanelPreview) {
     let first = std.num.min(s.panel.preview_scroll, made.lines.len())
-    let last = std.num.min(made.lines.len(), first + 10u64)
+    let last = std.num.min(made.lines.len(), first + (252.0 / k.grown(24.0)).to_u64())
     let y: f32 = 8.0
     for at in first..last {
         let name = made.lines[at].text.clone()
         let folder = name.ends_with("/")
         if folder { name = name[0u64..name.len() - 1u64].clone() }
         let glyph: Glyph = if folder { .Folder } else { panel_file_glyph(name) }
-        k.place(mut v, "item$at", ui.Rect.new(k.u(12.0), k.u(y + 4.0), k.u(16.0), k.u(16.0)), ui.Style {}) { mut v =>
+        k.place(mut v, "item$at", ui.Rect.new(k.u(12.0), k.u(y + (k.grown(24.0) - 16.0) / 2.0), k.u(16.0), k.u(16.0)), ui.Style {}) { mut v =>
             k.glyph(mut v, "glyph", glyph, k.u(16.0), k.text_quiet)
         }
-        preview_line(k, mut v, name, .Body, k.text, 40.0, y + 2.0, 312.0, .Left, .Middle)
-        y += 24.0
+        preview_line(k, mut v, name, .Body, k.text, 40.0, y + (k.grown(24.0) - k.step(20.0)) / 2.0, 312.0, .Left, .Middle)
+        y += k.grown(24.0)
     }
     let counted = preview_fact(made.facts, "Items").replace(",", "")
     let total = preview_number(counted) ?? made.lines.len()
@@ -381,18 +419,19 @@ priv fn preview_facts(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg
     let y: f32 = 68.0
     for line in lines {
         preview_line(k, mut v, line, .Body, k.text, 24.0, y, 316.0, .Center, .Right)
-        y += 20.0
+        y += k.step(20.0)
     }
     let .Some(found) = made else { return }
-    let row: f32 = 108.0
+    let row: f32 = std.f32.max(108.0, y + 8.0)
+    let fact_step = std.f32.max(24.0, k.step(16.0) + 3.0)
     let shown: u64 = 0u64
     for fact in found.facts {
-        if shown == 6u64 { break }
+        if shown == 6u64 || row + fact_step > PREVIEW_TALL { break }
         if fact.label == "About" { continue }
         preview_line(k, mut v, fact.label, .Meta, k.text_quiet, 12.0, row + 4.0, 162.0, .Right, .Right)
         let value: str = if fact.label == "Changed" { preview_day(s, fact.value, true) } else { fact.value.clone() }
         preview_line(k, mut v, value, .Meta, k.text, 190.0, row + 4.0, 162.0, .Left, .Middle)
-        row += 24.0
+        row += fact_step
         shown += 1u64
     }
 }

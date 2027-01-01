@@ -159,7 +159,11 @@ Your line goes to that agent, and so do the files of the platelet that you chang
 
 ### Send a message to an agent or an AI app
 
-Type `>` and your message, and press Enter. The bar names the agent that gets it. The list shows open agents first, with what each is doing, then everything on your computer that can start a new one, then recent chats and your other projects. The preview shows the folder, ID, process, and times of a chat. Press Tab to find another one by typing. In a normal search, the last row sends what you typed.
+Type `>` and your message, and press Enter to start a new agent with it. The list shows everything on your computer that can start one, and the bar names the one that gets the message. In a normal search, the last row sends what you typed.
+
+Start with a name to pick the place: `> grok explain this` shows only Grok and sends "explain this". The names are `claude`, `codex`, `chatgpt`, `grok`, `gemini`, `antigravity`, your own places, and your other computers. Any other first word is part of the message. Tab searches the whole list instead, and then your message stays as it is.
+
+To write to an agent that is already open, type `@`, select it, and choose Message it with Ctrl+Enter. A saved prompt can go to open agents and recent chats too.
 
 - An open Claude Code chat gets the message through a small helper Claude that uses your own account, and its answer shows in BloodType. The chat sees it as a message from another session, so it may ask you before it does something.
 - A new agent can start in Claude Code or Codex on the command line, in the Claude or ChatGPT desktop app, in Antigravity, in a Grok app, or on the web pages of Claude Code, Codex, Grok, and Gemini. Only those that your computer can start are listed.
@@ -216,7 +220,11 @@ The agent also gets the small functions as tools: ports, dates, timers, UUIDs, a
 
 ### Change the look
 
-The Appearance page of the settings changes the theme, size, opacity, corners, and colors. A gradient has 2 to 8 colors, at any angle or in a circle: press its bar to add a color, and drag a color to move it. BloodType keeps text readable. The Contrast switch turns that off, and your colors are then used exactly as picked.
+The Appearance page of the settings changes the theme, size, opacity, corners, and colors. Interface size changes everything, and Text size changes only the text, from 50 to 150 percent. A gradient has 2 to 8 colors, at any angle or in a circle: press its bar to add a color, and drag a color to move it. BloodType keeps text readable. The Contrast switch turns that off, and your colors are then used exactly as picked.
+
+### Choose the buttons in the bar
+
+The empty bar shows a few buttons at its right end. The Starter actions page of the settings turns each one on or off: Emoji, Clipboard, Message, Agents, Prompts, History, and Folders. The page shows your bar as it will look. When you choose more than fit, a strip turns from green to amber and names those that are left out. Smaller text makes room for more.
 
 ### The first start on GNOME
 

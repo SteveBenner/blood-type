@@ -24,6 +24,7 @@ priv fn editor_bar_blend(blend: Blend) -> Blend {
 }
 
 pub fn appearance_prepare(mut s: State) {
+    if s.settings.page == .Starters { starters_prepare(mut s) }
     if s.settings.page != .Appearance { return }
     let checked = s.shared.settings.look.contrast_check
     let shown = appearance_paint(s)

@@ -19,7 +19,7 @@ pub fn report_facts(s: State) -> Vec<Fact> {
     }
     out.push(Fact { label: "Search index", value: index })
     out.push(Fact { label: "Shortcut", value: status_word("${s.shared.shortcut}") })
-    out.push(Fact { label: "Theme", value: "${status_word("${s.shared.settings.look.theme}")}, size ${(s.shared.settings.look.scale * 100.0).to_u64()}%" })
+    out.push(Fact { label: "Theme", value: "${status_word("${s.shared.settings.look.theme}")}, size ${std.f64.round(s.shared.settings.look.scale * 100.0).to_u64()}%, text ${std.f64.round(s.shared.settings.look.text_scale * 100.0).to_u64()}%" })
     out
 }
 

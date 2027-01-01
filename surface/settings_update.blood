@@ -79,7 +79,7 @@ priv fn update_enter(mut s: State, page: SettingsPage) {
             s.shared.ask(Ask.KeyRival { want })
         },
         .Updates | .Report => s.shared.ask(.Describe),
-        .Appearance | .About => {},
+        .Appearance | .Starters | .About => {},
     }
 }
 
@@ -528,6 +528,7 @@ priv fn update_slider_drag(mut s: State, which: SettingsSlider, rx: f64, phase: 
                 s.settings.size_drag = .None
             }
         },
+        .Text => s.shared.settings.look.text_scale = std.f64.round(theme_text_from(rx) * 20.0) / 20.0,
         .Opacity => {
             s.shared.settings.look.opacity = std.f64.round(theme_opacity_from(rx) * 100.0) / 100.0
             s.shared.repaint()
@@ -548,6 +549,11 @@ priv fn update_slider_step(mut s: State, which: SettingsSlider, steps: i64, big:
             let step: f64 = if big { 0.1 } else { 0.05 }
             let next = std.f64.clamp(s.shared.settings.look.scale + by * step, THEME_SCALE_MIN, THEME_SCALE_MAX)
             s.shared.settings.look.scale = std.f64.round(next * 100.0) / 100.0
+        },
+        .Text => {
+            let step: f64 = if big { 0.1 } else { 0.05 }
+            let next = std.f64.clamp(s.shared.settings.look.text_scale + by * step, THEME_TEXT_MIN, THEME_TEXT_MAX)
+            s.shared.settings.look.text_scale = std.f64.round(next * 100.0) / 100.0
         },
         .Opacity => {
             let step: f64 = if big { 0.05 } else { 0.01 }
@@ -938,6 +944,14 @@ priv fn update_act(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
             update_animate(mut s, .History)
             s.shared.keep_settings()
         },
+        .StarterSwitch { ix } => {
+            let all = starters_shared(s)
+            if ix < all.len() {
+                s.shared.settings.starters = starters_turned(s.shared.settings.starters.view_of(), all[ix].id)
+                update_animate(mut s, act)
+                s.shared.keep_settings()
+            }
+        },
         .Computer { ix } => {
             let all = search_computers(s)
             if ix < all.len() {
@@ -1094,6 +1108,7 @@ priv fn update_reveal_focus(mut s: State, act: Act) {
         .Appearance => appearance_span(s, act),
         .Index => index_span(s, act),
         .Search => search_span(s, act),
+        .Starters => starters_span(act),
         .Prompts => prompts_span(act),
         .Commands => commands_span(s, act),
         .Platelets => platelets_span(s, act),

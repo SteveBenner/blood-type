@@ -1,0 +1,57 @@
+namespace blood_type
+
+@derive(std.Eq, std.Show)
+pub struct Starter {
+    id: str
+    mark: str
+    word: str
+    told: str
+    hue: Hue
+}
+
+pub fn starters_all() -> Vec<Starter> {
+    [
+        Starter { id: "emoji", mark: ":", word: "Emoji", told: "Finds an emoji by its name.", hue: .Pink },
+        Starter { id: "clipboard", mark: ";", word: "Clipboard", told: "Searches what you copied.", hue: .Teal },
+        Starter { id: "message", mark: ">", word: "Message", told: "Starts a new agent with your message.", hue: .Blue },
+        Starter { id: "agents", mark: "@", word: "Agents", told: "Lists the open agents, those that wait for you first.", hue: .Green },
+        Starter { id: "prompts", mark: "#", word: "Prompts", told: "Lists your saved prompts.", hue: .Violet },
+        Starter { id: "history", mark: "!", word: "History", told: "Lists what you typed before.", hue: .Coral },
+        Starter { id: "folders", mark: "/", word: "Folders", told: "Goes through your folders.", hue: .Lime },
+    ]
+}
+
+pub fn starters_offered(clips: bool, chats: bool) -> Vec<Starter> {
+    let out: Vec<Starter> = []
+    for one in starters_all() {
+        if one.id == "clipboard" && !clips { continue }
+        if (one.id == "message" || one.id == "agents") && !chats { continue }
+        out.push(one.clone())
+    }
+    out
+}
+
+pub fn starter_on(chosen: [str], id: str) -> bool {
+    for one in chosen { if one == id { return true } }
+    false
+}
+
+pub fn starters_chosen(chosen: [str], clips: bool, chats: bool) -> Vec<Starter> {
+    [one.clone() for one in starters_offered(clips, chats) if starter_on(chosen, one.id)]
+}
+
+pub fn starters_kept(chosen: [str]) -> Vec<str> { [one.id.clone() for one in starters_all() if starter_on(chosen, one.id)] }
+
+pub fn starters_turned(chosen: [str], id: str) -> Vec<str> {
+    let on = starter_on(chosen, id)
+    [one.id.clone() for one in starters_all() if (if one.id == id { !on } else { starter_on(chosen, one.id) })]
+}
+
+pub fn starters_listed(names: [str]) -> str {
+    let out = ""
+    for i in 0..names.len {
+        if i > 0 { out.push(if i + 1 < names.len { ", " } else if names.len == 2 { " and " } else { ", and " }) }
+        out.push(names[i])
+    }
+    out
+}

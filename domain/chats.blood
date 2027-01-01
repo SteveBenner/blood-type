@@ -18,6 +18,81 @@ pub fn chat_text(value: str) -> str {
     if typed.starts_with(">") { std.text.trim(typed[1..typed.len()]) } else { typed }
 }
 
+priv fn chat_keys(place: ChatPlace) -> Vec<str> {
+    if place.tool is .Own { return std.text.split_whitespace(std.text.lower(place.name)) }
+    let out: Vec<str> = [match place.tool {
+        .Claude => "claude"
+        .Codex => "codex"
+        .Grok => "grok"
+        .Gemini => "gemini"
+        .Antigravity => "antigravity"
+        .Own => ""
+    }]
+    if place.tool is .Codex { out.push("chatgpt") }
+    if !place.computer.is_empty() { out.push(std.text.lower(place.computer)) }
+    out
+}
+
+pub fn chat_starts(place: ChatPlace) -> bool { place.chat.is_empty() || place.tool is .Own }
+
+pub fn chat_aimed(place: ChatPlace, word: str, whole: bool) -> bool {
+    for key in chat_keys(place) { if key == word || (!whole && key.starts_with(word)) { return true } }
+    false
+}
+
+pub fn chat_aim(places: [ChatPlace], text: str) -> (str, str, bool) {
+    let end: u64 = 0
+    while end < text.len() && !(text.byte(end) == ' ' || text.byte(end) == '\n' || text.byte(end) == '\t') { end += 1 }
+    if end == 0 { return ("", text.clone(), false) }
+    let word = std.text.lower(text[0..end])
+    let whole = end < text.len()
+    for place in places { if chat_starts(place) && chat_aimed(place, word, whole) { return (word, std.text.trim(text[end..text.len()]), whole) } }
+    ("", text.clone(), false)
+}
+
+pub fn chat_marks(name: str, words: [str]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let low = std.text.lower(name)
+    if low.len() != name.len() { return out }
+    let hit: Vec<bool> = [false for _ in 0..low.len()]
+    for word in words {
+        if word.is_empty() || !low.contains(word) { continue }
+        let at = low.find(word) ?? 0
+        for i in at..at + word.len() { hit[i] = true }
+    }
+    for i in 0..hit.len() { if hit[i] { out.push(i.to_u32()) } }
+    out
+}
+
+pub fn chat_head(detail: str) -> str {
+    if !detail.contains(" · ") { return detail.clone() }
+    detail[0..detail.find(" · ") ?? 0].clone()
+}
+
+pub fn chat_hue(label: str, value: str) -> Option<Hue> {
+    match label {
+        "Computer" => return .Some(.Violet)
+        "ID" => return .Some(.Pink)
+        "Process" => return .Some(.Orange)
+        "Started" => return .Some(.Teal)
+        "Last message" | "Last used" => return .Some(.Lime)
+        "Model" => return .Some(.Sky)
+        "Branch" => return .Some(.Coral)
+        "Folder" => return .Some(.Gold)
+        _ => ()
+    }
+    if value.starts_with("Waiting") { return .Some(.Amber) }
+    match value {
+        "Working" => .Some(.Blue)
+        "Idle" | "Open" => .Some(.Green)
+        "In the background" | "Probably open" => .Some(.Teal)
+        "Command line" => .Some(.Teal)
+        "Claude desktop app" | "ChatGPT desktop app" | "Desktop app" => .Some(.Violet)
+        "claude.ai" | "chatgpt.com" | "grok.com" | "gemini.google.com" => .Some(.Sky)
+        _ => .None
+    }
+}
+
 pub fn chat_way(place: ChatPlace, at_once: bool, bytes: u64) -> ChatWay {
     if place.tool is .Own { return .Start }
     match place.road {

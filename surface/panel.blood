@@ -195,46 +195,57 @@ pub fn panel_rules(k: Kit, mut v: ui.View<blood_type.Msg>, name: str, shown: str
 priv fn panel_row_picture(k: Kit, mut v: ui.View<blood_type.Msg>, entry: Entry, look: PanelRow) {
     let ink = if look.chosen { k.text } else { k.text_quiet }
     let glyph = panel_kind_glyph(entry)
+    let top = (k.row_tall() - 44.0) / 2.0
     if look.image is .Some(image) {
         let size = k.u(24.0)
-        k.place(mut v, "icon", ui.Rect.new(k.u(12.0), k.u(10.0), size, size), ui.Style {}) { mut v =>
+        k.place(mut v, "icon", ui.Rect.new(k.u(12.0), k.u(top + 10.0), size, size), ui.Style {}) { mut v =>
             v.image("picture", ui.Size { w: size, h: size }, image)
         }
     } else {
         let size = k.u(20.0)
-        k.place(mut v, "icon", ui.Rect.new(k.u(14.0), k.u(12.0), size, size), ui.Style {}) { mut v =>
+        k.place(mut v, "icon", ui.Rect.new(k.u(14.0), k.u(top + 12.0), size, size), ui.Style {}) { mut v =>
             k.glyph(mut v, "glyph", glyph, size, ink)
         }
     }
 }
+
+priv fn panel_told(entry: Entry) -> bool { entry.kind is .Chat || entry.id.starts_with("agent/") }
 
 pub fn panel_row(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, hit: Hit, at: ui.Rect, look: PanelRow) {
     let ground: Option<ui.Color> = if look.pressed { .Some(k.row_pressed) } else if look.hover && !look.chosen { .Some(k.row_hover) } else { .None }
     k.placed(mut v, key, at, ui.Style { bg: ground, radius: k.row_radius() }, { mut v =>
         let entry = hit.entry.clone()
         let text_x = k.u(48.0)
-        let room = k.u(if look.wide { 248.0 } else { 488.0 })
+        let room = k.u((if look.wide { 248.0 } else { 488.0 }) - (k.grown(40.0) - 40.0))
         let shown = k.fit(mut v, entry.name, .Name, room, .Middle)
+        let top = (k.row_tall() - 44.0) / 2.0
         let second = if look.sure.is_empty() { panel_second(entry) } else { "Press Enter again: ${look.sure}" }
-        let name_y: f32 = if second.is_empty() { 12.0 } else { 4.0 }
-        k.ink(mut v, shown, .Name, k.text, ui.Rect.new(text_x, k.u(name_y), room, k.u(20.0)), .Left, .Right)
-        let quiet = if !look.sure.is_empty() { k.danger } else if look.pressed { k.text } else { k.text_quiet }
+        let name_y = (k.row_tall() - k.step(if second.is_empty() { 20.0 } else { 36.0 })) / 2.0
+        k.ink(mut v, shown, .Name, k.text, ui.Rect.new(text_x, k.u(name_y), room, k.line(.Name)), .Left, .Right)
+        let quiet = if !look.sure.is_empty() { k.danger } else if look.pressed { k.text } else { k.soft }
         let cut: ui.tokens.Cut = if entry.kind is .App || entry.kind is .Chat || entry.kind is .Row { .Right } else { .Left }
-        k.ink(mut v, second, .Meta, quiet, ui.Rect.new(text_x, k.u(24.0), room, k.u(16.0)), .Left, cut)
-        panel_rules(k, mut v, entry.name, shown, hit.marks, text_x, room, .Name, k.u(name_y + 18.5))
+        let second_y = k.u(name_y + k.step(20.0))
+        let head = if look.sure.is_empty() && !look.pressed && panel_told(entry) { chat_head(second) } else { "" }
+        let used: f32 = 0.0
+        if chat_hue("", head) is .Some(hue) {
+            used = std.f32.min(room, k.width(mut v, head, .Meta))
+            k.ink(mut v, head, .Meta, k.hue(hue), ui.Rect.new(text_x, second_y, used, k.line(.Meta)), .Left, .Right)
+        }
+        k.ink(mut v, if used > 0.0 { second[head.len()..second.len()].clone() } else { second }, .Meta, quiet, ui.Rect.new(text_x + used, second_y, room - used, k.line(.Meta)), .Left, cut)
+        panel_rules(k, mut v, entry.name, shown, hit.marks, text_x, room, .Name, k.u(name_y + k.step(18.5)))
         let right = k.u(if look.wide { 376.0 } else { 616.0 })
         if look.chosen && !(entry.kind is .Math && entry.words.is_empty()) && !(entry.kind is .Row && look.word.is_empty()) {
             let word = if entry.kind is .Row { look.word.clone() } else { panel_word(entry) }
             let wide = k.width(mut v, word, .MetaStrong)
-            k.ink(mut v, word, .MetaStrong, k.text, ui.Rect.new(right - k.u(28.0) - wide, k.u(14.0), wide, k.u(16.0)), .Right, .Right)
-            k.place(mut v, "cap", ui.Rect.new(right - k.u(20.0), k.u(12.0), k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
+            k.ink(mut v, word, .MetaStrong, k.text, ui.Rect.new(right - k.u(28.0) - wide, k.u(top + 14.0), wide, k.u(16.0)), .Right, .Right)
+            k.place(mut v, "cap", ui.Rect.new(right - k.u(20.0), k.u(top + 12.0), k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
                 k.cap(mut v, "enter", "enter", true)
             }
-            if look.count > 0u64 { k.ink(mut v, "${look.count}", .Meta, k.text_quiet, ui.Rect.new(right - k.u(40.0) - wide - k.u(44.0), k.u(14.0), k.u(44.0), k.u(16.0)), .Right, .Right) }
+            if look.count > 0u64 { k.ink(mut v, "${look.count}", .Meta, k.text_quiet, ui.Rect.new(right - k.u(40.0) - wide - k.u(44.0), k.u(top + 14.0), k.u(44.0), k.u(16.0)), .Right, .Right) }
         } else if look.count > 0u64 {
-            k.ink(mut v, "${look.count}", .Meta, k.text_quiet, ui.Rect.new(right - k.u(44.0), k.u(14.0), k.u(44.0), k.u(16.0)), .Right, .Right)
+            k.ink(mut v, "${look.count}", .Meta, k.text_quiet, ui.Rect.new(right - k.u(44.0), k.u(top + 14.0), k.u(44.0), k.u(16.0)), .Right, .Right)
         } else if entry.running {
-            k.ink(mut v, "Running", .Meta, k.text_quiet, ui.Rect.new(right - k.u(72.0), k.u(14.0), k.u(72.0), k.u(16.0)), .Right, .Right)
+            k.ink(mut v, "Running", .Meta, k.text_quiet, ui.Rect.new(right - k.u(k.grown(72.0)), k.u(top + 14.0), k.u(k.grown(72.0)), k.u(16.0)), .Right, .Right)
         }
         panel_row_picture(k, mut v, entry, look)
     }, { mut v =>
@@ -301,14 +312,14 @@ priv fn panel_list(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) 
         if count > 0u64 {
             let target = panel_row_top(s, s.panel.chosen).0
             let top: f32 = if progress >= 1.0 { target } else { s.panel.mark_from + (target - s.panel.mark_from) * progress }
-            k.fill(mut v, ui.Rect.new(k.u(6.0), k.u(top), across, k.u(PANEL_ROW)), k.selected, k.row_radius())
+            k.fill(mut v, ui.Rect.new(k.u(6.0), k.u(top), across, k.u(s.shared.row_tall())), k.selected, k.row_radius())
         }
         let first: u64 = 0u64
-        while first + 1u64 < count && panel_row_top(s, first).0 + PANEL_ROW <= shift { first += 1u64 }
+        while first + 1u64 < count && panel_row_top(s, first).0 + s.shared.row_tall() <= shift { first += 1u64 }
         let last = std.num.min(count, first + 10u64)
         for heading in s.panel.headings {
-            if heading.y + PANEL_HEADING <= shift || heading.y >= shift + view { continue }
-            k.ink(mut v, heading.title, .MetaStrong, k.text_quiet, ui.Rect.new(k.u(20.0), k.u(heading.y + 8.0), across - k.u(28.0), k.u(16.0)), .Left, .Right)
+            if heading.y + s.shared.heading_tall() <= shift || heading.y >= shift + view { continue }
+            k.ink(mut v, heading.title, .MetaStrong, k.text_quiet, ui.Rect.new(k.u(20.0), k.u(heading.y + 8.0), across - k.u(28.0), k.u(s.shared.heading_tall() - 12.0)), .Left, .Right)
         }
         for i in std.num.min(first, count)..last {
             let hit = s.panel.hits[i].clone()
@@ -323,7 +334,7 @@ priv fn panel_list(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) 
                 sure: row_sure(s, hit.entry)
                 count: if row_of(s, hit.entry) is .Some(counted) { counted.count } else { 0u64 }
             }
-            panel_row(k, mut v, "row$i", hit, ui.Rect.new(k.u(6.0), k.u(panel_row_top(s, i).0), across, k.u(PANEL_ROW)), row)
+            panel_row(k, mut v, "row$i", hit, ui.Rect.new(k.u(6.0), k.u(panel_row_top(s, i).0), across, k.u(s.shared.row_tall())), row)
         }
         if panel_note_shown(s) {
             k.ink(mut v, s.panel.page_note, .Meta, k.text_quiet, ui.Rect.new(k.u(54.0), k.u(14.0 + panel_row_top(s, count).0), across - k.u(60.0), k.u(16.0)), .Left, .Right)
@@ -394,16 +405,17 @@ priv fn panel_block(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>)
     let wide = s.shared.settings.show_preview
     let across = k.u(if wide { 800.0 } else { 640.0 })
     let area: f32 = if wide { 364.0 } else { 164.0 }
-    let tall: f32 = if message.label.is_empty() { 76.0 } else { 116.0 }
+    let more = k.grown(1.0) - 1.0
+    let tall: f32 = (if message.label.is_empty() { 76.0 } else { 116.0 }) + more * 32.0
     let top = (area - tall) / 2.0
     let ink = if message.bad { k.warn } else { k.text_quiet }
     let glyph = message.glyph
     k.place(mut v, "blockglyph", ui.Rect.new(across / 2.0 - k.u(12.0), k.u(top), k.u(24.0), k.u(24.0)), ui.Style {}) { mut v =>
         k.glyph(mut v, "glyph", glyph, k.u(24.0), ink)
     }
-    k.ink(mut v, message.title, .Strong, k.text, ui.Rect.new(k.u(40.0), k.u(top + 36.0), across - k.u(80.0), k.u(20.0)), .Center, .Right)
-    k.ink(mut v, message.line, .Meta, k.text_quiet, ui.Rect.new(k.u(40.0), k.u(top + 60.0), across - k.u(80.0), k.u(16.0)), .Center, .Right)
-    if !message.label.is_empty() { panel_quiet_button(k, s, mut v, "blockbutton", message.id, message.label, across / 2.0, k.u(top + 88.0)) }
+    k.ink(mut v, message.title, .Strong, k.text, ui.Rect.new(k.u(40.0), k.u(top + 36.0 + more * 10.0), across - k.u(80.0), k.u(20.0)), .Center, .Right)
+    k.ink(mut v, message.line, .Meta, k.text_quiet, ui.Rect.new(k.u(40.0), k.u(top + 60.0 + more * 28.0), across - k.u(80.0), k.u(16.0)), .Center, .Right)
+    if !message.label.is_empty() { panel_quiet_button(k, s, mut v, "blockbutton", message.id, message.label, across / 2.0, k.u(top + 88.0 + more * 36.0)) }
 }
 
 pub fn panel_thousands(n: u64) -> str {
@@ -513,15 +525,16 @@ priv fn panel_hint_width(k: Kit, mut v: ui.View<blood_type.Msg>, hint: PanelHint
 }
 
 priv fn panel_hint_draw(k: Kit, mut v: ui.View<blood_type.Msg>, hint: PanelHint, width: f32) {
+    let tall = k.cap_tall()
     if hint.done {
-        k.place(mut v, "done", ui.Rect.new(0.0, k.u(4.0), k.u(12.0), k.u(12.0)), ui.Style {}) { mut v =>
+        k.place(mut v, "done", ui.Rect.new(0.0, (tall - k.u(12.0)) / 2.0, k.u(12.0), k.u(12.0)), ui.Style {}) { mut v =>
             k.glyph(mut v, "glyph", .Check, k.u(12.0), k.ok)
         }
-        k.ink(mut v, hint.word, .Meta, k.text_quiet, ui.Rect.new(k.u(20.0), k.u(2.0), width - k.u(20.0), k.u(16.0)), .Left, .Right)
+        k.ink(mut v, hint.word, .Meta, k.text_quiet, ui.Rect.new(k.u(20.0), (tall - k.u(16.0)) / 2.0, width - k.u(20.0), k.u(16.0)), .Left, .Right)
     } else if hint.verb {
         let words = width - k.u(28.0) - 1.0
-        k.ink(mut v, hint.word, .MetaStrong, k.text, ui.Rect.new(0.0, k.u(2.0), words, k.u(16.0)), .Left, .Right)
-        k.place(mut v, "cap", ui.Rect.new(words + k.u(8.0), 0.0, k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
+        k.ink(mut v, hint.word, .MetaStrong, k.text, ui.Rect.new(0.0, (tall - k.u(16.0)) / 2.0, words, k.u(16.0)), .Left, .Right)
+        k.place(mut v, "cap", ui.Rect.new(words + k.u(8.0), (tall - k.u(20.0)) / 2.0, k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
             k.cap(mut v, "enter", "enter", true)
         }
     } else {
@@ -529,13 +542,13 @@ priv fn panel_hint_draw(k: Kit, mut v: ui.View<blood_type.Msg>, hint: PanelHint,
         for c in 0..hint.caps.len() {
             let label = hint.caps[c].clone()
             let cap = k.cap_width(mut v, label)
-            k.place(mut v, "cap$c", ui.Rect.new(at, 0.0, cap, k.u(20.0)), ui.Style {}) { mut v =>
+            k.place(mut v, "cap$c", ui.Rect.new(at, 0.0, cap, tall), ui.Style {}) { mut v =>
                 k.cap(mut v, "key", label, false)
             }
             at += cap + k.u(4.0)
         }
         let words = k.width(mut v, hint.word, .Meta)
-        k.ink(mut v, hint.word, .Meta, k.text_quiet, ui.Rect.new(at + k.u(4.0), k.u(2.0), words, k.u(16.0)), .Left, .Right)
+        k.ink(mut v, hint.word, .Meta, k.text_quiet, ui.Rect.new(at + k.u(4.0), (tall - k.u(16.0)) / 2.0, words, k.u(16.0)), .Left, .Right)
     }
 }
 
@@ -604,7 +617,7 @@ priv fn panel_footer(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
     let x = k.u(right) - total
     for i in first..hints.len() {
         let width = widths[i]
-        k.place(mut v, "hint$i", ui.Rect.new(x, top + k.u(8.0), width, k.u(20.0)), ui.Style {}) { mut v =>
+        k.place(mut v, "hint$i", ui.Rect.new(x, top + (k.u(36.0) - k.cap_tall()) / 2.0, width, k.cap_tall()), ui.Style {}) { mut v =>
             panel_hint_draw(k, mut v, hints[i], width)
         }
         x += width + k.u(16.0)
@@ -632,7 +645,7 @@ priv fn panel_placeholder(mode: Mode) -> str {
         .Emoji => "Search emoji",
         .Path => "Type a folder path",
         .Clip => "Search the clipboard",
-        .Send => "Find a chat, a project, or an app",
+        .Send => "Find where it goes",
         .Prompts => "Search your prompts",
         .Agents => "Search the open agents",
         .Ring => "Pick an answer, or search as usual",
@@ -656,46 +669,63 @@ priv fn panel_mode_word(mode: Mode) -> str {
     }
 }
 
-priv struct PanelWay {
-    mark: str
-    word: str
+pub struct StarterFit {
+    widths: Vec<f32>
+    shown: u64
+    room: f32
+    used: f32
 }
 
-priv fn panel_ways(clips: bool, chats: bool) -> Vec<PanelWay> {
-    let out: Vec<PanelWay> = [PanelWay { mark: ":", word: "Emoji" }]
-    if clips { out.push(PanelWay { mark: ";", word: "Clipboard" }) }
-    if chats {
-        out.push(PanelWay { mark: ">", word: "Message" })
-        out.push(PanelWay { mark: "@", word: "Agents" })
+pub fn starter_fit(k: Kit, mut v: ui.View<blood_type.Msg>, starters: [Starter], wide: f32) -> StarterFit {
+    let room = std.f32.max(0.0, wide - k.u(88.0 + k.grown(280.0)))
+    let widths: Vec<f32> = []
+    let shown: u64 = 0
+    let used: f32 = 0.0
+    for one in starters {
+        let width = k.cap_width(mut v, one.mark) + k.u(8.0) + k.width(mut v, one.word, .Meta)
+        if widths.len() > 0 { used += k.u(16.0) }
+        used += width
+        if shown == widths.len() && used <= room { shown += 1 }
+        widths.push(width)
     }
-    out.push(PanelWay { mark: "#", word: "Prompts" })
-    out
+    StarterFit { widths, shown, room, used }
 }
 
-priv fn panel_ways_width(k: Kit, mut v: ui.View<blood_type.Msg>, clips: bool, chats: bool) -> f32 {
+priv fn starters_wide(k: Kit, fit: StarterFit) -> f32 {
     let total: f32 = 0.0
-    for way in panel_ways(clips, chats) { total += k.u(28.0) + k.width(mut v, way.word, .Meta) + k.u(16.0) }
-    total - k.u(16.0)
+    for i in 0..fit.shown { total += fit.widths[i] + (if i > 0 { k.u(16.0) } else { 0.0 }) }
+    total
 }
 
-priv fn panel_ways_draw(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, right: f32, clips: bool, chats: bool) {
-    let x = right - panel_ways_width(k, mut v, clips, chats)
-    let i: u64 = 0u64
-    for way in panel_ways(clips, chats) {
-        let mark = way.mark.clone()
-        let word = way.word.clone()
-        let words = k.width(mut v, word, .Meta)
-        let width = k.u(28.0) + words
-        let id = "hint $mark"
-        let over = s.panel.over == id
+priv fn starters_draw(k: Kit, mut v: ui.View<blood_type.Msg>, starters: [Starter], fit: StarterFit, right: f32, over: str, live: bool) {
+    let x = right - starters_wide(k, fit)
+    for i in 0..fit.shown {
+        let one = starters[i].clone()
+        let width = fit.widths[i]
+        let lead = k.cap_width(mut v, one.mark) + k.u(8.0)
+        let id = "hint ${one.mark}"
+        let ink = if over == id { k.text } else { k.text_quiet }
         k.placed(mut v, "way$i", ui.Rect.new(x, k.u(14.0), width, k.u(28.0)), ui.Style {}, { mut v =>
-            k.place(mut v, "cap", ui.Rect.new(0.0, k.u(4.0), k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
-                k.cap(mut v, "key", mark, false)
+            k.place(mut v, "cap", ui.Rect.new(0.0, (k.u(28.0) - k.cap_tall()) / 2.0, lead - k.u(8.0), k.cap_tall()), ui.Style {}) { mut v =>
+                k.cap(mut v, "key", one.mark, false)
             }
-            k.ink(mut v, word, .Meta, if over { k.text } else { k.text_quiet }, ui.Rect.new(k.u(28.0), k.u(6.0), words, k.u(16.0)), .Left, .Right)
-        }, { mut v => panel_listen(mut v, id) })
+            k.ink(mut v, one.word, .Meta, ink, ui.Rect.new(lead, k.u(6.0), width - lead + 1.0, k.u(16.0)), .Left, .Right)
+        }, { mut v => if live { panel_listen(mut v, id) } })
         x += width + k.u(16.0)
-        i += 1u64
+    }
+}
+
+pub fn draw_starters_sample(k: Kit, pictures: Pictures, mut v: ui.View<blood_type.Msg>, starters: [Starter], shown: u64, wide: f32, deep: f32) {
+    let across = k.u(wide)
+    panel_surface(k, mut v, "field", ui.Rect.new(0.0, 0.0, across, k.u(56.0)), k.bar_radius, panel_sheet(k, pictures, "starters", 0.0, wide, deep, k.opacity), 0.0, 1.0, 1.0, 0.5) { mut v =>
+        k.place(mut v, "mark", ui.Rect.new(k.u(20.0), k.u(18.0), k.u(20.0), k.u(20.0)), ui.Style {}) { mut v =>
+            k.glyph(mut v, "glyph", .Search, k.u(20.0), k.text_quiet)
+        }
+        let plain = starter_fit(k, mut v, starters, across)
+        let fit = StarterFit { shown, ..plain }
+        let end = across - k.u(18.0) - starters_wide(k, fit)
+        k.ink(mut v, panel_placeholder(.All), .Field, k.placeholder, ui.Rect.new(k.u(54.0), k.u(16.0), std.f32.max(0.0, end - k.u(70.0)), k.u(24.0)), .Left, .Right)
+        starters_draw(k, mut v, starters, fit, across - k.u(18.0), "", false)
     }
 }
 
@@ -754,8 +784,10 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
     let to = send_target(s)
     let target = if to.is_empty() { "" } else { k.fit(mut v, "To $to", .Meta, k.u(if s.shared.settings.show_preview { 230.0 } else { 190.0 }), .Middle) }
     let right = wide - k.u(18.0)
-    let ways_from = right - panel_ways_width(k, mut v, s.shared.clips, s.shared.chats) - k.u(16.0)
-    let ways = empty && mode is .All && ways_from >= k.u(334.0)
+    let starters = starters_chosen(s.shared.settings.starters.view_of(), s.shared.clips, s.shared.chats)
+    let fit = starter_fit(k, mut v, starters.view_of(), wide)
+    let ways_from = right - starters_wide(k, fit) - k.u(16.0)
+    let ways = empty && mode is .All && fit.shown > 0
     let end: f32 = if ways { ways_from } else if empty && mode is .All { right } else if target.is_empty() { wide - k.u(140.0) } else { wide - k.u(76.0) - k.width(mut v, target, .Meta) }
     let clear = ui.Color.clear()
     let ink = if empty { k.placeholder } else { k.text }
@@ -769,13 +801,14 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
         caret_ink: .Some(k.match_mark)
     })
     let room = std.f32.max(k.u(40.0), end - k.u(54.0))
-    let spec = ui.FieldSpec { w: ui.Sizing.Fixed { pt: room }, h: ui.Sizing.Fixed { pt: k.u(24.0) }, font: .Some(k.font(.Field)), style: style }
-    k.place(mut v, "entry", ui.Rect.new(k.u(54.0), k.u(16.0), room, k.u(24.0)), ui.Style {}) { mut v =>
+    let high = k.grown(24.0)
+    let spec = ui.FieldSpec { w: ui.Sizing.Fixed { pt: room }, h: ui.Sizing.Fixed { pt: k.u(high) }, font: .Some(k.font(.Field)), style: style }
+    k.place(mut v, "entry", ui.Rect.new(k.u(54.0), k.u((56.0 - high) / 2.0), room, k.u(high)), ui.Style {}) { mut v =>
         v.text_field("query", "\u{2009}${if s.panel.ring_write.is_empty() { panel_placeholder(mode) } else { "Type your answer" }}", s.panel.field, spec) { move c => Msg.Panel { msg: PanelMsg.Edit { change: move c } } }
         panel_keys(s, mut v)
     }
     if ways {
-        panel_ways_draw(k, s, mut v, right, s.shared.clips, s.shared.chats)
+        starters_draw(k, mut v, starters.view_of(), fit, right, s.panel.over, true)
         return
     }
     let word = if waited && s.shared.reduced { "Loading" } else if target.is_empty() { if s.panel.send.prompt.is_empty() { panel_mode_word(mode) } else { k.fit(mut v, "Send “${s.panel.send.prompt}”", .Meta, k.u(190.0), .Middle) } } else { target }
@@ -865,8 +898,8 @@ priv fn panel_tip(k: Kit, mut v: ui.View<blood_type.Msg>, text: str, x: f32, y: 
     let words = std.f32.min(k.width(mut v, text, .Meta), k.u(344.0))
     let wide = words + k.u(16.0)
     let left = std.f32.max(0.0, std.f32.min(x, window - wide))
-    k.place(mut v, "tip", ui.Rect.new(left, y, wide, k.u(24.0)), ui.Style { bg: .Some(k.raised), radius: k.u(6.0), border_w: k.u(1.0), border: .Some(k.edge) }) { mut v =>
-        k.place(mut v, "line", ui.Rect.new(k.u(8.0), k.u(4.0), words, k.u(16.0)), ui.Style {}) { mut v =>
+    k.place(mut v, "tip", ui.Rect.new(left, y, wide, k.u(k.step(16.0) + 8.0)), ui.Style { bg: .Some(k.raised), radius: k.u(6.0), border_w: k.u(1.0), border: .Some(k.edge) }) { mut v =>
+        k.place(mut v, "line", ui.Rect.new(k.u(8.0), k.u(4.0), words, k.line(.Meta)), ui.Style {}) { mut v =>
             k.words(mut v, "text", text, .Meta, k.text, words, .Left, .Middle)
         }
     }
@@ -893,7 +926,7 @@ priv fn panel_tips(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, 
         let name = s.panel.hits[at].entry.name.clone()
         let room = k.u(if s.shared.settings.show_preview { 248.0 } else { 488.0 })
         if k.width(mut v, name, .Name) > room {
-            panel_tip(k, mut v, name, sheet + k.u(54.0), top + k.u(panel_row_top(s, at).0 - s.panel.scroll + PANEL_ROW + 8.0), edge)
+            panel_tip(k, mut v, name, sheet + k.u(54.0), top + k.u(panel_row_top(s, at).0 - s.panel.scroll + s.shared.row_tall() + 8.0), edge)
         }
     }
 }
@@ -969,6 +1002,8 @@ priv fn panel_bar(k: Kit, pictures: Pictures, mut v: ui.View<blood_type.Msg>, ke
 
 pub fn draw_sample(s: blood_type.Shared, k: Kit, pictures: Pictures, mut v: ui.View<blood_type.Msg>) {
     let across = k.u(640.0)
+    let tall = k.row_tall()
+    let both = tall <= 52.0
     let root = v.open_stack("sample", ui.Box { w: ui.Sizing.Fixed { pt: across }, h: ui.Sizing.Fixed { pt: k.u(164.0) } })
     defer v.end(move root)
     panel_surface(k, mut v, "field", ui.Rect.new(0.0, 0.0, across, k.u(56.0)), k.bar_radius, panel_sheet(k, pictures, "sample", 0.0, 640.0, 464.0, k.opacity), 0.0, 1.0, 1.0, 0.5) { mut v =>
@@ -983,13 +1018,13 @@ pub fn draw_sample(s: blood_type.Shared, k: Kit, pictures: Pictures, mut v: ui.V
             k.glyph(mut v, "glyph", .Close, k.u(16.0), k.text_quiet)
         }
     }
-    panel_surface(k, mut v, "sheet", ui.Rect.new(0.0, k.u(64.0), across, k.u(100.0)), k.radius, panel_sheet(k, pictures, "sample", 64.0, 640.0, 464.0, k.opacity), 0.0, 1.0, 1.0, 0.5) { mut v =>
-        k.fill(mut v, ui.Rect.new(k.u(6.0), k.u(50.0), k.u(628.0), k.u(PANEL_ROW)), k.selected, k.row_radius())
+    panel_surface(k, mut v, "sheet", ui.Rect.new(0.0, k.u(64.0), across, k.u(if both { 12.0 + 2.0 * tall } else { 12.0 + tall })), k.radius, panel_sheet(k, pictures, "sample", 64.0, 640.0, 464.0, k.opacity), 0.0, 1.0, 1.0, 0.5) { mut v =>
+        k.fill(mut v, ui.Rect.new(k.u(6.0), k.u(if both { 6.0 + tall } else { 6.0 }), k.u(628.0), k.u(tall)), k.selected, k.row_radius())
         let first = Hit { entry: Entry { kind: .File, id: "a", name: "Report.pdf", detail: "~/Documents", path: "", icon: "", words: "" }, score: 0, marks: [0u32, 1u32, 2u32] }
         let second = Hit { entry: Entry { kind: .Folder, id: "b", name: "Reports", detail: "~/Documents", path: "", icon: "folder", words: "" }, score: 0, marks: [0u32, 1u32, 2u32] }
         let look = PanelRow { wide: false, chosen: false, hover: false, pressed: false, image: .None, at: .None }
-        panel_row(k, mut v, "first", first, ui.Rect.new(k.u(6.0), k.u(6.0), k.u(628.0), k.u(PANEL_ROW)), look)
+        if both { panel_row(k, mut v, "first", first, ui.Rect.new(k.u(6.0), k.u(6.0), k.u(628.0), k.u(tall)), look) }
         let marked = PanelRow { wide: false, chosen: true, hover: false, pressed: false, image: .None, at: .None }
-        panel_row(k, mut v, "second", second, ui.Rect.new(k.u(6.0), k.u(50.0), k.u(628.0), k.u(PANEL_ROW)), marked)
+        panel_row(k, mut v, "second", second, ui.Rect.new(k.u(6.0), k.u(if both { 6.0 + tall } else { 6.0 }), k.u(628.0), k.u(tall)), marked)
     }
 }

@@ -36,11 +36,11 @@ priv fn rows_place_own(mut s: blood_type.State, held: str) {
     for group in rows_groups(s) {
         if !group.title.is_empty() {
             headings.push(PanelHeading { y, title: group.title.clone() })
-            y += PANEL_HEADING
+            y += s.shared.heading_tall()
         }
         for row in group.rows {
             tops.push(y)
-            y += PANEL_ROW
+            y += s.shared.row_tall()
             hits.push(Hit { entry: row.entry.clone(), score: 0, marks: [] })
             leads.push(row.clone())
         }
@@ -152,7 +152,7 @@ pub fn prompt_draft(mut s: blood_type.State, name: str, text: str) {
 }
 
 pub fn prompt_from_message(mut s: blood_type.State) {
-    let text = if s.panel.mode is .Send && !send_seeks(s) { chat_text(s.panel.field.value) } else if s.panel.mode is .All { std.text.trim(s.panel.field.value) } else { "" }
+    let text = if s.panel.mode is .Send && !send_seeks(s) { send_text(s) } else if s.panel.mode is .All { std.text.trim(s.panel.field.value) } else { "" }
     if text.is_empty() { return }
     row_fill(mut s, "# ${prompt_auto_name(text)} = $text")
 }

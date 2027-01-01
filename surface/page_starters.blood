@@ -1,0 +1,115 @@
+namespace blood_type
+
+priv const STARTERS_LIST: f32 = 316.0
+priv const STARTERS_ROW: f32 = 52.0
+
+pub fn starters_shared(s: State) -> Vec<Starter> { starters_offered(s.shared.clips, s.shared.chats) }
+
+pub fn starters_height(s: State) -> f32 { STARTERS_LIST + starters_shared(s).len().to_f32() * STARTERS_ROW + 24.0 }
+
+priv fn starters_wide_of(s: State) -> f64 {
+    let room = s.shared.room()
+    room.bar_wide() / room.shown
+}
+
+priv fn starters_deep(s: State) -> f64 { if s.shared.settings.results is .Left || s.shared.settings.results is .Right { 400.0 } else { 464.0 } }
+
+pub fn starters_prepare(mut s: State) {
+    if !s.shared.roles.gradient { return }
+    let wide = starters_wide_of(s)
+    let deep = starters_deep(s)
+    let blend = gradient_copied(s.shared.roles.blend)
+    s.settings.pictures.keep_gradient("starters", blend, wide, deep)
+}
+
+pub fn starters_stops(s: State) -> Vec<Act> { [Act.StarterSwitch { ix } for ix in 0..starters_shared(s).len()] }
+
+pub fn starters_span(act: Act) -> Option<(f32, f32)> {
+    match act {
+        .StarterSwitch { ix } => .Some((STARTERS_LIST + ix.to_f32() * STARTERS_ROW, STARTERS_LIST + (ix + 1).to_f32() * STARTERS_ROW)),
+        _ => .None,
+    }
+}
+
+priv fn starters_advice(s: State, shown: u64) -> str {
+    if s.shared.settings.results is .Left || s.shared.settings.results is .Right { return "The bar is shorter beside the results. Turn a button off, or show the results below the bar." }
+    if s.shared.settings.look.text_scale > 1.0 { return "Turn a button off, or make the text smaller on the Appearance page." }
+    if shown == 1 { return "The bar shows only the first one. Turn a button off to make room." }
+    "The bar shows only the first $shown. Turn a button off to make room."
+}
+
+priv fn starters_strip(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, chosen: [Starter], fit: StarterFit) {
+    let over = chosen.len - fit.shown
+    let tone = if chosen.is_empty() { k.text_quiet } else if over > 0 { k.warn } else { k.ok }
+    let ground = ui.Color.over_srgb(k.control, tone, if chosen.is_empty() { 0.0 } else { 0.16 })
+    settings_box(k, mut v, 0.0, 184.0, 672.0, 56.0, ground, tone, if chosen.is_empty() { 0.0 } else { 1.0 }, 6.0)
+    settings_icon(k, mut v, "fit glyph", if over > 0 { Glyph.Warn } else { Glyph.Check }, 12.0, 194.0, 16.0, tone)
+    let names = [chosen[i].word.clone() for i in fit.shown..chosen.len]
+    let title = if chosen.is_empty() {
+        "No button is on."
+    } else if over == 0 {
+        if chosen.len == 1 { "The button fits." } else if chosen.len == 2 { "Both buttons fit." } else { "All ${chosen.len} buttons fit." }
+    } else if over == 1 {
+        "${names[0]} does not fit."
+    } else {
+        "${starters_listed(names.view_of())} do not fit."
+    }
+    let told = if chosen.is_empty() {
+        "The empty bar shows only the search text."
+    } else if over == 0 {
+        "${std.f32.ceil(fit.used / std.f32.max(1.0, fit.room) * 100.0).to_u64()}% of the room is used."
+    } else {
+        starters_advice(s, fit.shown)
+    }
+    settings_text(k, mut v, title, .Name, k.text, 36.0, 192.0, 540.0, .Left)
+    settings_text(k, mut v, told, .Meta, k.text_quiet, 36.0, 214.0, 620.0, .Left)
+    if !chosen.is_empty() { settings_text(k, mut v, "${fit.shown} of ${chosen.len} shown", .MetaStrong, tone, 560.0, 194.0, 100.0, .Right) }
+}
+
+priv fn starters_meter(k: Kit, mut v: ui.View<blood_type.Msg>, chosen: [Starter], fit: StarterFit, gap: f32) {
+    settings_fill(k, mut v, 0.0, 252.0, 672.0, 8.0, k.control_edge, 4.0)
+    let whole = std.f32.max(1.0, std.f32.max(fit.room, fit.used))
+    let x: f32 = 0.0
+    for i in 0..chosen.len {
+        let w = fit.widths[i] / whole * 672.0
+        settings_fill(k, mut v, x, 252.0, w, 8.0, if i < fit.shown { k.hue(chosen[i].hue) } else { k.warn }, 4.0)
+        x += w + gap / whole * 672.0
+    }
+    if fit.used > fit.room { settings_fill(k, mut v, fit.room / whole * 672.0 - 1.0, 247.0, 2.0, 18.0, k.text, 1.0) }
+}
+
+pub fn draw_starters(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    settings_text(k, mut v, "Starter actions", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    settings_text(k, mut v, "The buttons at the right end of the empty bar. A click does the same as typing the key.", .Meta, k.text_quiet, 0.0, 56.0, 672.0, .Left)
+    let list = starters_shared(s)
+    let on = s.shared.settings.starters.clone()
+    let chosen = starters_chosen(on.view_of(), s.shared.clips, s.shared.chats)
+    let real = Kit.panel(s.shared)
+    let room = s.shared.room()
+    let fit = starter_fit(real, mut v, chosen.view_of(), room.bar_wide().to_f32())
+    let wide = starters_wide_of(s).to_f32()
+    let share = std.f32.min(1.0, 640.0 / wide)
+    let sample = kit_from(s.shared.roles, s.shared.settings_scale() * share.to_f64(), s.shared.settings.look.text_scale, s.shared.platform)
+    settings_fill(k, mut v, 0.0, 84.0, 672.0, 88.0, ui.Color.from_rgb(if real.dark { 0x2b2f36 } else { 0xd9dde3 }, 1.0), 6.0)
+    settings_place(k, mut v, "sample", (672.0 - wide * share) / 2.0, 128.0 - 28.0 * share, wide * share, 56.0 * share, ui.Style {}) { mut v =>
+        draw_starters_sample(sample, s.settings.pictures, mut v, chosen.view_of(), fit.shown, wide, starters_deep(s).to_f32())
+    }
+    starters_strip(s, k, mut v, chosen.view_of(), fit)
+    starters_meter(k, mut v, chosen.view_of(), fit, real.u(16.0))
+    settings_text(k, mut v, "Buttons", .Strong, k.text, 0.0, 284.0, 400.0, .Left)
+    for ix in 0..list.len() {
+        let one = list[ix].clone()
+        let y = STARTERS_LIST + ix.to_f32() * STARTERS_ROW
+        let lit = starter_on(on.view_of(), one.id)
+        let out = false
+        for i in fit.shown..chosen.len() { if chosen[i].id == one.id { out = true } }
+        let tone = if out { k.warn } else { k.hue(one.hue) }
+        settings_fill(k, mut v, 0.0, y + 12.0, 28.0, 28.0, ui.Color.over_srgb(k.control, tone, if lit { 0.22 } else { 0.0 }), 6.0)
+        settings_text(k, mut v, one.mark, .Name, if lit { tone } else { k.text_quiet }, 0.0, y + 16.0, 28.0, .Center)
+        settings_text(k, mut v, one.word, .Body, k.text, 44.0, y + 8.0, 300.0, .Left)
+        settings_text(k, mut v, one.told, .Meta, k.text_quiet, 44.0, y + 28.0, 440.0, .Left)
+        if out { settings_text(k, mut v, "Does not fit", .MetaStrong, k.warn, 500.0, y + 18.0, 120.0, .Right) }
+        settings_switch(s, k, mut v, Act.StarterSwitch { ix }, lit, 636.0, y + 16.0, false, k.canvas)
+        settings_fill(k, mut v, 0.0, y + STARTERS_ROW - 1.0, 672.0, 1.0, settings_line_color(k), 0.0)
+    }
+}

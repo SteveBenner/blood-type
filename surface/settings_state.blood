@@ -1,13 +1,13 @@
 namespace blood_type
 
 @derive(std.Eq, Copy, std.Show)
-pub enum SettingsPage { Appearance, Search, Prompts, Commands, Platelets, Index, Shortcut, Updates, Report, About }
+pub enum SettingsPage { Appearance, Starters, Search, Prompts, Commands, Platelets, Index, Shortcut, Updates, Report, About }
 
 @derive(std.Eq, Copy, std.Show)
 pub enum SettingsSeg { Theme, EditTheme, Shape }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum SettingsSlider { Size, Opacity, Radius }
+pub enum SettingsSlider { Size, Text, Opacity, Radius }
 
 @derive(std.Eq, Copy, std.Show)
 pub enum Act {
@@ -59,6 +59,7 @@ pub enum Act {
     PromptSave
     PromptStop
     ClickOpens
+    StarterSwitch { ix: u64 }
     History
     Computer { ix: u64 }
     PromptsFolder

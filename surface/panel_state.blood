@@ -171,6 +171,8 @@ pub struct SendState {
     seeking: bool = false
     message: str = ""
     pick: str = ""
+    aim: str = ""
+    base: str = ""
     gone: str = ""
     prompt: str = ""
     drafted: str = ""

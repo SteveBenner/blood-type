@@ -2,20 +2,21 @@ namespace blood_type
 
 pub const SETTINGS_VIEW_TALL: f32 = 680.0
 
-pub const SETTINGS_PAGES: u64 = 10
-priv const SETTINGS_NAV_NAMES: [str; 10] = ["Appearance", "Search", "Prompts", "Commands", "Platelets", "Index", "Shortcut", "Updates", "Report an issue", "About"]
+pub const SETTINGS_PAGES: u64 = 11
+priv const SETTINGS_NAV_NAMES: [str; 11] = ["Appearance", "Starter actions", "Search", "Prompts", "Commands", "Platelets", "Index", "Shortcut", "Updates", "Report an issue", "About"]
 
 pub fn settings_page_of(ix: u64) -> SettingsPage {
     match ix {
         0 => .Appearance,
-        1 => .Search,
-        2 => .Prompts,
-        3 => .Commands,
-        4 => .Platelets,
-        5 => .Index,
-        6 => .Shortcut,
-        7 => .Updates,
-        8 => .Report,
+        1 => .Starters,
+        2 => .Search,
+        3 => .Prompts,
+        4 => .Commands,
+        5 => .Platelets,
+        6 => .Index,
+        7 => .Shortcut,
+        8 => .Updates,
+        9 => .Report,
         _ => .About,
     }
 }
@@ -23,14 +24,15 @@ pub fn settings_page_of(ix: u64) -> SettingsPage {
 priv fn settings_nav_glyph(ix: u64) -> Glyph {
     match ix {
         0 => .Sliders,
-        1 => .Search,
-        2 => .Prompt,
-        3 => .Link,
-        4 => .Platelet,
-        5 => .Folder,
-        6 => .Enter,
-        7 => .Update,
-        8 => .Flag,
+        1 => .List,
+        2 => .Search,
+        3 => .Prompt,
+        4 => .Link,
+        5 => .Platelet,
+        6 => .Folder,
+        7 => .Enter,
+        8 => .Update,
+        9 => .Flag,
         _ => .Text,
     }
 }
@@ -47,6 +49,7 @@ pub fn settings_content_height(s: State) -> f32 {
             let clips: f32 = if s.shared.clips { 104.0 } else { 0.0 }
             520.0 + pointer + clips + search_chats_tall(s) + search_computers_tall(s) + 24.0
         },
+        .Starters => starters_height(s),
         .Prompts => prompts_height(s),
         .Commands => commands_height(s),
         .Platelets => platelets_height(s),
@@ -66,6 +69,7 @@ pub fn settings_page_stops(s: State) -> Vec<Act> {
     match s.settings.page {
         .Appearance => appearance_stops(s),
         .Search => search_stops(s),
+        .Starters => starters_stops(s),
         .Prompts => prompts_stops(s),
         .Commands => commands_stops(s),
         .Platelets => platelets_stops(s),
@@ -144,6 +148,7 @@ priv fn settings_scroll_area(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, c
             match s.settings.page {
                 .Appearance => draw_appearance(s, k, mut v),
                 .Search => draw_search(s, k, mut v),
+                .Starters => draw_starters(s, k, mut v),
                 .Prompts => draw_prompts(s, k, mut v),
                 .Commands => draw_commands(s, k, mut v),
                 .Platelets => draw_platelets(s, k, mut v),

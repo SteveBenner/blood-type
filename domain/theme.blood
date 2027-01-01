@@ -6,6 +6,9 @@ pub const THEME_OPACITY_MIN: f64 = 0.70
 pub const THEME_RADIUS_MAX: f64 = 28.0
 pub const THEME_SCALE_MIN: f64 = 0.5
 pub const THEME_SCALE_MAX: f64 = 1.6
+priv const THEME_SOFT_STEPS: u64 = 9
+pub const THEME_TEXT_MIN: f64 = 0.5
+pub const THEME_TEXT_MAX: f64 = 1.5
 priv const THEME_RADIUS: f64 = 12.0
 priv const THEME_DARK_NAME: str = "Savant Dark"
 priv const THEME_LIGHT_NAME: str = "Savant Light"
@@ -46,6 +49,8 @@ pub struct Roles {
     gradient: bool
     blend: Blend
     checked: bool
+    soft: Rgba
+    hues: Vec<Rgba>
 }
 
 @derive(std.Show)
@@ -243,6 +248,48 @@ pub fn theme_opacity_from(share: f64) -> f64 { THEME_OPACITY_MIN + share * (1.0 
 
 pub fn theme_opacity_share(opacity: f64) -> f64 { (opacity - THEME_OPACITY_MIN) / (1.0 - THEME_OPACITY_MIN) }
 
+pub fn theme_text_from(share: f64) -> f64 { THEME_TEXT_MIN + share * (THEME_TEXT_MAX - THEME_TEXT_MIN) }
+
+pub fn theme_text_share(text: f64) -> f64 { (text - THEME_TEXT_MIN) / (THEME_TEXT_MAX - THEME_TEXT_MIN) }
+
+@derive(std.Eq, Copy, std.Show)
+pub enum Hue { Green, Blue, Amber, Red, Violet, Pink, Orange, Teal, Lime, Sky, Coral, Gold }
+
+const HUES: [Hue; 12] = [.Green, .Blue, .Amber, .Red, .Violet, .Pink, .Orange, .Teal, .Lime, .Sky, .Coral, .Gold]
+
+priv fn theme_hue(hue: Hue, dark: bool) -> Rgba {
+    theme_solid(match hue {
+        .Green => if dark { 0x6fdc8cu32 } else { 0x14713au32 }
+        .Blue => if dark { 0x6fb0ffu32 } else { 0x1a5fcfu32 }
+        .Amber => if dark { 0xffc24du32 } else { 0x8a5a00u32 }
+        .Red => if dark { 0xff8a80u32 } else { 0xb3261eu32 }
+        .Violet => if dark { 0xc3a6ffu32 } else { 0x6a3fd0u32 }
+        .Pink => if dark { 0xff9ccbu32 } else { 0xad2068u32 }
+        .Orange => if dark { 0xffa366u32 } else { 0xa34a06u32 }
+        .Teal => if dark { 0x5fd9ceu32 } else { 0x0a6f6bu32 }
+        .Lime => if dark { 0xbfe26bu32 } else { 0x4f6b00u32 }
+        .Sky => if dark { 0x8fd3ffu32 } else { 0x0b6a94u32 }
+        .Coral => if dark { 0xff9f8fu32 } else { 0xa83a2au32 }
+        .Gold => if dark { 0xf0d77bu32 } else { 0x76600au32 }
+    })
+}
+
+pub fn theme_hued(r: Roles, hue: Hue) -> Rgba {
+    for i in 0..r.hues.len() { if HUES[i] == hue { return r.hues[i] } }
+    r.text
+}
+
+priv fn theme_softer(quiet: Rgba, ground: Rgba, every: [Rgba], panel: [Rgba]) -> Rgba {
+    let room = if color_lowest(quiet, every) >= THEME_TEXT_FLOOR { every } else { panel }
+    let best = quiet
+    for i in 1..THEME_SOFT_STEPS + 1 {
+        let next = color_rounded(color_mix(quiet, ground, i.to_f64() * 0.04))
+        if color_lowest(next, room) < THEME_TEXT_FLOOR { break }
+        best = next
+    }
+    best
+}
+
 pub fn theme_radius_from(share: f64) -> f64 { share * THEME_RADIUS_MAX }
 
 pub fn theme_radius_share(radius: f64) -> f64 { radius / THEME_RADIUS_MAX }
@@ -308,6 +355,8 @@ pub fn roles(look: blood_type.Look, system_dark: Option<bool>) -> Roles {
         gradient: paint.gradient,
         blend: move blend,
         checked,
+        soft: base.text_quiet,
+        hues: [],
     }
     let every = theme_colors(theme_grounds(r, opacity, true))
     let panel = theme_colors(theme_grounds(r, opacity, false))
@@ -325,6 +374,8 @@ pub fn roles(look: blood_type.Look, system_dark: Option<bool>) -> Roles {
         r.warn = theme_follow(r.warn, every, panel, THEME_TEXT_FLOOR)
         r.danger = theme_follow(r.danger, every, panel, THEME_TEXT_FLOOR)
     }
+    r.soft = if checked && own_quiet is .None { theme_softer(r.text_quiet, ground, every, panel) } else { r.text_quiet }
+    r.hues = [theme_follow(theme_hue(hue, dark), every, panel, THEME_TEXT_FLOOR) for hue in HUES]
     if own_accent is .Some(_) || r.accent != base.accent {
         let near_black = theme_solid(0x121316)
         let white = theme_solid(0xffffff)

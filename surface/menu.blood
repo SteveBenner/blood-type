@@ -232,12 +232,12 @@ pub fn menu_takes(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, ms
     true
 }
 
-priv fn menu_tall(menu: PanelMenu) -> f32 {
+priv fn menu_tall(k: Kit, menu: PanelMenu) -> f32 {
     let tall = MENU_INSET * 2.0
     for item in menu.items {
-        tall += MENU_ITEM
+        tall += k.grown(MENU_ITEM)
         if item.line { tall += MENU_LINE }
-        if !item.heading.is_empty() { tall += MENU_HEADING }
+        if !item.heading.is_empty() { tall += k.grown(MENU_HEADING) }
     }
     tall
 }
@@ -274,23 +274,23 @@ priv fn menu_still(mut v: ui.View<blood_type.Msg>) {
 
 priv fn menu_row(k: Kit, mut v: ui.View<blood_type.Msg>, menu: PanelMenu, at: u64, y: f32) {
     let item = menu.items[at].clone()
-    let wide = MENU_WIDE - MENU_INSET * 2.0
+    let wide = k.grown(MENU_WIDE) - MENU_INSET * 2.0
     let chosen = menu.chosen == .Some(at)
     let armed = menu.armed && chosen && (item.act is .Trash || item.act is .Row { ends: true, .. })
     let ground: Option<ui.Color> = if chosen { .Some(k.selected) } else { .None }
     let radius = k.u(std.f32.max(0.0, std.f32.min(10.0, k.radius) - 6.0))
-    k.placed(mut v, "item$at", ui.Rect.new(k.u(MENU_INSET), k.u(y), k.u(wide), k.u(MENU_ITEM)), ui.Style { bg: ground, radius: radius }, { mut v =>
+    k.placed(mut v, "item$at", ui.Rect.new(k.u(MENU_INSET), k.u(y), k.u(wide), k.u(k.grown(MENU_ITEM))), ui.Style { bg: ground, radius: radius }, { mut v =>
         let keys = k.width(mut v, item.keys, .Meta)
         let room = k.u(wide - 20.0) - keys - (if keys > 0.0 { k.u(12.0) } else { 0.0 })
         let ink = if armed { k.danger } else { k.text }
         let label = if armed && item.act is .Trash { "Press again to move" } else if armed { "Press again to do it" } else { item.label.clone() }
-        k.ink(mut v, label, .Body, ink, ui.Rect.new(k.u(10.0), k.u(4.0), room, k.u(20.0)), .Left, .Right)
+        k.ink(mut v, label, .Body, ink, ui.Rect.new(k.u(10.0), k.u(4.0), room, k.u(k.grown(MENU_ITEM) - 8.0)), .Left, .Right)
         if item.marked {
-            k.place(mut v, "mark", ui.Rect.new(k.u(wide - 22.0), k.u(8.0), k.u(12.0), k.u(12.0)), ui.Style {}) { mut v =>
+            k.place(mut v, "mark", ui.Rect.new(k.u(wide - 22.0), k.u((k.grown(MENU_ITEM) - 12.0) / 2.0), k.u(12.0), k.u(12.0)), ui.Style {}) { mut v =>
                 k.glyph(mut v, "glyph", .Check, k.u(12.0), k.text)
             }
         }
-        if keys > 0.0 { k.ink(mut v, item.keys, .Meta, k.text_quiet, ui.Rect.new(k.u(wide - 10.0) - keys, k.u(6.0), keys, k.u(16.0)), .Right, .Right) }
+        if keys > 0.0 { k.ink(mut v, item.keys, .Meta, k.text_quiet, ui.Rect.new(k.u(wide - 10.0) - keys, k.u(6.0), keys, k.u(k.grown(MENU_ITEM) - 12.0)), .Right, .Right) }
     }, { mut v => menu_listen(mut v, at) })
 }
 
@@ -302,8 +302,8 @@ pub fn draw_menu(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     let far = near + k.u(s.shared.spot.strip_wide.to_f32())
     k.placed(mut v, "veil", ui.Rect.new(0.0, 0.0, window_wide, window_tall), ui.Style {}, { mut _ => }, { mut v => menu_veil(mut v) })
     if !menu_ready(s, menu) { return }
-    let tall = k.u(menu_tall(menu))
-    let wide = k.u(MENU_WIDE)
+    let tall = k.u(menu_tall(k, menu))
+    let wide = k.u(k.grown(MENU_WIDE))
     let edge = k.u(8.0)
     let x = std.f32.max(near + edge, std.f32.min(menu.x, far - wide - edge))
     let y = std.f32.max(edge, std.f32.min(menu.y, window_tall - tall - edge))
@@ -320,15 +320,15 @@ pub fn draw_menu(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
         let at_y = MENU_INSET
         for at in 0..menu.items.len() {
             if menu.items[at].line {
-                k.fill(mut v, ui.Rect.new(k.u(MENU_INSET + 10.0), k.u(at_y + 4.0), k.u(MENU_WIDE - MENU_INSET * 2.0 - 20.0), k.u(1.0)), k.hairline, 0.0)
+                k.fill(mut v, ui.Rect.new(k.u(MENU_INSET + 10.0), k.u(at_y + 4.0), k.u(k.grown(MENU_WIDE) - MENU_INSET * 2.0 - 20.0), k.u(1.0)), k.hairline, 0.0)
                 at_y += MENU_LINE
             }
             if !menu.items[at].heading.is_empty() {
-                k.ink(mut v, menu.items[at].heading, .Meta, k.text_quiet, ui.Rect.new(k.u(MENU_INSET + 10.0), k.u(at_y + 4.0), k.u(180.0), k.u(16.0)), .Left, .Right)
-                at_y += MENU_HEADING
+                k.ink(mut v, menu.items[at].heading, .Meta, k.text_quiet, ui.Rect.new(k.u(MENU_INSET + 10.0), k.u(at_y + 4.0), k.u(k.grown(180.0)), k.u(k.grown(MENU_HEADING) - 8.0)), .Left, .Right)
+                at_y += k.grown(MENU_HEADING)
             }
             menu_row(k, mut v, menu, at, at_y)
-            at_y += MENU_ITEM
+            at_y += k.grown(MENU_ITEM)
         }
     }, { mut v => menu_still(mut v) })
 }

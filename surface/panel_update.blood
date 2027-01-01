@@ -4,10 +4,8 @@ priv const PANEL_SEEN_MAX: u64 = 8
 priv const PANEL_AHEAD: u64 = 20
 priv const PANEL_WANT_MAX: u64 = 160
 
-pub const PANEL_ROW: f32 = 44.0
 pub const PANEL_BODY: f32 = 364.0
 pub const PANEL_CELL: f32 = 48.0
-pub const PANEL_HEADING: f32 = 28.0
 
 pub fn panel_ns(ms: u64) -> u64 { ms * 1_000_000 }
 
@@ -69,7 +67,7 @@ pub fn panel_view_height(s: blood_type.State) -> f32 {
     std.f32.max(0.0, s.panel.height - 36.0)
 }
 
-priv fn panel_limit(s: blood_type.State, scroll: f32) -> f32 {
+pub fn panel_limit(s: blood_type.State, scroll: f32) -> f32 {
     std.f32.max(0.0, std.f32.min(scroll, panel_content(s) - panel_view_height(s)))
 }
 
@@ -93,7 +91,7 @@ priv fn panel_lay_grid(mut s: blood_type.State) {
                     column = 0u64
                 }
                 headings.push(PanelHeading { y: y, title: group.clone() })
-                y += PANEL_HEADING
+                y += s.shared.heading_tall()
                 title = group
             }
             slots.push(PanelSlot { x: left + column.to_f32() * PANEL_CELL, y: y })
@@ -117,9 +115,9 @@ priv fn panel_target_height(s: blood_type.State) -> f32 {
     if s.shared.settings.show_preview { return 400.0 }
     if !quiet { return 200.0 }
     if panel_grid(s) { return 400.0 }
-    if !s.panel.tops.is_empty() { return std.f32.min(panel_content(s), 12.0 + 8.0 * PANEL_ROW) + 36.0 }
+    if !s.panel.tops.is_empty() { return std.f32.min(panel_content(s), PANEL_BODY) + 36.0 }
     let rows = std.num.clamp(s.panel.hits.len(), 1u64, 8u64)
-    12.0 + rows.to_f32() * PANEL_ROW + 36.0
+    std.f32.min(12.0 + rows.to_f32() * s.shared.row_tall(), PANEL_BODY) + 36.0
 }
 
 pub fn panel_drawn_height(s: blood_type.State) -> f32 {
@@ -163,7 +161,7 @@ priv fn panel_wanted(mut s: blood_type.State) {
     let grid = panel_grid(s)
     for i in 0..s.panel.hits.len() {
         let y = panel_row_top(s, i).0
-        let tall = if grid { PANEL_CELL } else { PANEL_ROW }
+        let tall = if grid { PANEL_CELL } else { s.shared.row_tall() }
         if y >= bottom { break }
         if y + tall <= top { continue }
         let entry = s.panel.hits[i].entry.clone()
@@ -233,7 +231,7 @@ priv fn panel_near(s: blood_type.State) -> bool {
     if panel_grid(s) {
         return s.panel.slots[last - std.num.min(PANEL_AHEAD, last)].y < bottom
     }
-    (bottom / PANEL_ROW).to_u64() + PANEL_AHEAD >= count
+    (bottom / s.shared.row_tall()).to_u64() + PANEL_AHEAD >= count
 }
 
 priv fn panel_more(mut s: blood_type.State) {
@@ -262,6 +260,10 @@ pub fn panel_find(mut s: blood_type.State) {
     s.panel.send.seeking = false
     s.panel.send.prompt = ""
     s.panel.send.fresh = false
+    s.panel.send.pick = ""
+    s.panel.send.drafted = ""
+    s.panel.send.aim = ""
+    s.panel.send.base = ""
     if rows_own(s) {
         rows_find_own(mut s)
         return
@@ -277,9 +279,9 @@ pub fn panel_typed(s: blood_type.State) -> str {
 pub fn panel_row_top(s: blood_type.State, at: u64) -> (f32, f32) {
     if panel_grid(s) && at < s.panel.slots.len() { return (s.panel.slots[at].y, PANEL_CELL) }
     let marked = s.panel.tops.len()
-    if at < marked { return (s.panel.tops[at], PANEL_ROW) }
-    if marked > 0u64 { return (s.panel.tops[marked - 1u64] + (at - marked + 1u64).to_f32() * PANEL_ROW, PANEL_ROW) }
-    (6.0 + at.to_f32() * PANEL_ROW, PANEL_ROW)
+    if at < marked { return (s.panel.tops[at], s.shared.row_tall()) }
+    if marked > 0u64 { return (s.panel.tops[marked - 1u64] + (at - marked + 1u64).to_f32() * s.shared.row_tall(), s.shared.row_tall()) }
+    (6.0 + at.to_f32() * s.shared.row_tall(), s.shared.row_tall())
 }
 
 pub fn panel_reveal_chosen(mut s: blood_type.State) {
@@ -287,8 +289,8 @@ pub fn panel_reveal_chosen(mut s: blood_type.State) {
     let view = panel_view_height(s)
     let scroll = s.panel.scroll
     let edge: f32 = if panel_grid(s) { 8.0 } else { 6.0 }
-    let headed = s.panel.tops.len() > s.panel.chosen && (s.panel.chosen == 0u64 || s.panel.tops[s.panel.chosen] - s.panel.tops[s.panel.chosen - 1u64] > PANEL_ROW)
-    let lead: f32 = if panel_grid(s) || headed { edge + PANEL_HEADING } else { edge }
+    let headed = s.panel.tops.len() > s.panel.chosen && (s.panel.chosen == 0u64 || s.panel.tops[s.panel.chosen] - s.panel.tops[s.panel.chosen - 1u64] > s.shared.row_tall())
+    let lead: f32 = if panel_grid(s) || headed { edge + s.shared.heading_tall() } else { edge }
     if y - lead < scroll { scroll = y - lead }
     if y + tall - scroll > view - edge { scroll = y + tall - view + edge }
     s.panel.scroll = panel_limit(s, scroll)
@@ -585,6 +587,8 @@ priv fn panel_scroll_preview(mut s: blood_type.State, by: i64) {
     let count: u64 = 0u64
     if entry.kind is .Chat {
         count = send_lines(s, entry.id)
+    } else if entry.kind is .Row {
+        count = preview_facts_over(s, entry)
     } else if panel_seen(s, entry.path) is .Some(at) {
         count = s.panel.seen[at].lines.len()
     }
@@ -1020,6 +1024,8 @@ pub fn panel_open(mut s: blood_type.State) {
     s.panel.send.seeking = false
     s.panel.send.message = ""
     s.panel.send.pick = ""
+    s.panel.send.aim = ""
+    s.panel.send.base = ""
     s.panel.send.gone = ""
     s.panel.send.prompt = ""
     s.panel.send.fresh = false

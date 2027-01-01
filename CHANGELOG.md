@@ -2,6 +2,30 @@
 
 This project follows semantic versioning.
 
+## [0.2.17] - 2027-01-01
+
+### Added
+- A Starter actions page in the settings. It turns each button at the right end of the empty bar on or off, and shows the bar as it will look. History and Folders can be added to the ones you had.
+- The page says whether your choice fits: a green strip when it does, and an amber one that names the buttons that do not. A colored meter shows the room that each button takes.
+
+### Fixed
+- When one button too many was on for the width of the bar, or with larger text, all of them disappeared. Now as many show as fit.
+
+## [0.2.16] - 2027-01-01
+
+### Added
+- Text size, on the Appearance page of the settings: from 50 to 150 percent, for the text in the bar, the results, the previews, and the menu. Interface size still changes everything together.
+- After `>`, a first word such as `claude`, `codex`, `grok`, or the name of one of your own places shows only those places and marks the match. `> grok explain this` sends "explain this", and the preview shows the exact text. Any other first word stays part of your message.
+- Colors in the agent views. What an agent is doing has a color in the list, and each line of its details has its own: status, computer, ID, process, times, model, branch, and folder.
+
+### Changed
+- `>` starts new agents only. Open agents and earlier chats are no longer in its list. To write to an open agent, use `@` and Message it. A saved prompt can still go to open agents and recent chats.
+- The second line of every result is quieter, so names stand out more.
+
+### Fixed
+- The agents list jumped back to the top every few seconds while you scrolled. It now stays where you left it, and so does the message list.
+- Typing after `>` did not change the list.
+
 ## [0.2.15] - 2027-01-01
 
 ### Added

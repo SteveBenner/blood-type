@@ -1,6 +1,6 @@
 namespace blood_type
 
-pub const VERSION: str = "0.2.15"
+pub const VERSION: str = "0.2.17"
 pub const PAGE_ROWS: u64 = 60
 pub const CHOICE_TERMINAL: str = "blood-type:terminal"
 pub const NAMES_CAP: u64 = 250_000
@@ -127,6 +127,7 @@ pub struct Preset {
 pub struct Look {
     theme: ThemeChoice = ThemeChoice.Auto
     scale: f64 = 1.0
+    text_scale: f64 = 1.0
     opacity: f64 = 1.0
     radius: f64 = 12.0
     dark: Paint = Paint {}
@@ -202,6 +203,7 @@ pub struct Settings {
     computers: Vec<Computer> = []
     history: bool = true
     click_opens: bool = false
+    starters: Vec<str> = ["emoji", "clipboard", "message", "agents", "prompts"]
 }
 
 @derive(std.Json, std.Eq, std.Show)

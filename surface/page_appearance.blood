@@ -207,7 +207,7 @@ pub fn appearance_contrast(s: State) -> AppearanceContrast {
 }
 
 pub fn appearance_layout(s: State) -> AppearanceLayout {
-    let opening: f32 = 244.0
+    let opening: f32 = 296.0
     let colors: f32 = opening + (if s.shared.reduced { 176.0 } else { 156.0 })
     let gradient = colors + 232.0
     let presets = gradient + (if appearance_paint(s).gradient { EDITOR_TALL } else { 104.0 })
@@ -232,6 +232,7 @@ pub fn appearance_stops(s: State) -> Vec<Act> {
     if appearance_contrast(s).weak { out.push(.ContrastFix) }
     out.push(Act.Segment { which: .Theme, ix: 0 })
     out.push(Act.Slide { which: .Size })
+    out.push(Act.Slide { which: .Text })
     out.push(Act.Slide { which: .Opacity })
     out.push(Act.Slide { which: .Radius })
     for ix in 0..8u64 { out.push(Act.Tile { ix }) }
@@ -289,8 +290,9 @@ pub fn appearance_span(s: State, act: Act) -> Option<(f32, f32)> {
         },
         .Slide { which } => match which {
             .Size => .Some((104.0, 156.0)),
-            .Opacity => .Some((156.0, 208.0)),
-            .Radius => .Some((208.0, 244.0)),
+            .Text => .Some((156.0, 208.0)),
+            .Opacity => .Some((208.0, 260.0)),
+            .Radius => .Some((260.0, 296.0)),
         },
         .Tile { ix } => {
             let y = layout.opening + 52.0 + (ix / 4).to_f32() * 44.0
@@ -345,7 +347,7 @@ pub fn draw_appearance_pinned(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) 
     settings_fill(k, mut v, 328.0, 64.0, 8.0, 196.0, dark_desk, 0.0)
     settings_fill(k, mut v, 336.0, 64.0, 336.0, 196.0, light_desk, 6.0)
     settings_fill(k, mut v, 336.0, 64.0, 8.0, 196.0, light_desk, 0.0)
-    let sample = kit_from(appearance_roles(s), s.shared.settings_scale(), s.shared.platform)
+    let sample = kit_from(appearance_roles(s), s.shared.settings_scale(), s.shared.settings.look.text_scale, s.shared.platform)
     k.cut(mut v, "sample ground", settings_rect(k, 0.0, 64.0, 672.0, 196.0), 0.0, 0.0, k.u(672.0)) { mut v =>
         settings_place(k, mut v, "sample box", 16.0, 16.0, 640.0, 164.0, ui.Style {}) { mut v =>
             draw_sample(s.shared, sample, s.settings.pictures, mut v)
@@ -385,9 +387,13 @@ priv fn appearance_panel_group(s: State, k: Kit, mut v: ui.View<blood_type.Msg>)
     let scale = s.settings.size_drag ?? look.scale
     let percent = std.f64.round(scale * 100.0).to_u64()
     settings_slider(s, k, mut v, .Size, theme_scale_share(scale).to_f32(), "$percent%", 672.0, y2 + 12.0)
-    let next3 = settings_row(k, mut v, next2, "Opacity", "How solid the panel is. Text always stays solid.", 340.0)
+    let text_y = next2
+    let opacity_y = settings_row(k, mut v, text_y, "Text size", "Only the text in the bar, the results, and the previews.", 340.0)
+    let text = std.f64.round(look.text_scale * 100.0).to_u64()
+    settings_slider(s, k, mut v, .Text, theme_text_share(look.text_scale).to_f32(), "$text%", 672.0, text_y + 12.0)
+    let next3 = settings_row(k, mut v, opacity_y, "Opacity", "How solid the panel is. Text always stays solid.", 340.0)
     let solid = std.f64.round(look.opacity * 100.0).to_u64()
-    settings_slider(s, k, mut v, .Opacity, theme_opacity_share(look.opacity).to_f32(), "$solid%", 672.0, next2 + 12.0)
+    settings_slider(s, k, mut v, .Opacity, theme_opacity_share(look.opacity).to_f32(), "$solid%", 672.0, opacity_y + 12.0)
     let _ = settings_row(k, mut v, next3, "Corner radius", "", 340.0)
     let radius = std.f64.round(look.radius).to_u64()
     settings_slider(s, k, mut v, .Radius, theme_radius_share(look.radius).to_f32(), "$radius", 672.0, next3 + 4.0)

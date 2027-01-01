@@ -33,8 +33,8 @@ pub fn panel_emoji(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) 
     k.cut_heard(mut v, "grid", ui.Rect.new(0.0, k.u(1.0), across, k.u(view - 1.0)), 0.0, k.u(scroll + 1.0), across, { mut v =>
         let text_x = k.u(if wide { 18.0 } else { 40.0 })
         for heading in s.panel.headings {
-            if heading.y + PANEL_HEADING <= scroll || heading.y >= scroll + view { continue }
-            k.ink(mut v, heading.title, .MetaStrong, k.text_quiet, ui.Rect.new(text_x, k.u(heading.y + 8.0), across - text_x * 2.0, k.u(16.0)), .Left, .Right)
+            if heading.y + s.shared.heading_tall() <= scroll || heading.y >= scroll + view { continue }
+            k.ink(mut v, heading.title, .MetaStrong, k.text_quiet, ui.Rect.new(text_x, k.u(heading.y + 8.0), across - text_x * 2.0, k.u(s.shared.heading_tall() - 12.0)), .Left, .Right)
         }
         for at in 0..s.panel.slots.len() {
             let y = s.panel.slots[at].y
