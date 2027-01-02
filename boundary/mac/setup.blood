@@ -2,6 +2,7 @@ namespace blood_type.mac
 
 const SETUP_TOOL_MS: u64 = 120_000
 const BUNDLE_ID: str = "io.github.SteveBenner.BloodType"
+const MISSING_APP: str = "BloodType was moved or deleted while running. Quit and reopen BloodType from Applications. If it is missing, download it from the release page and drag it into Applications."
 
 pub layer blood_type.Setup.Mac(move env: std.sys.EnvMap): blood_type.Setup needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     fn allowed() -> bool { blood_type.setup_allowed(env) }
@@ -19,9 +20,10 @@ pub layer blood_type.Setup.Mac(move env: std.sys.EnvMap): blood_type.Setup needs
 
     fn stands() -> Option<str> {
         let program: Result<str, blood_type.Trouble> = try blood_type.setup_program()
-        let .Ok(path) = program else { return .Some("BloodType cannot find its own program.") }
+        let .Ok(path) = program else { return .Some(MISSING_APP) }
         if path.contains("/AppTranslocation/") { return .Some("Move BloodType to another folder, such as Applications, and open it from there. Then it can update itself.") }
         if blood_type.app_bundle_of(path) is .None { return .Some("This copy is not an app, so it does not replace itself.") }
+        if !(std.sys.Fs.exists(path) ?? false) { return .Some(MISSING_APP) }
         .None
     }
 
@@ -38,7 +40,9 @@ pub layer blood_type.Setup.Mac(move env: std.sys.EnvMap): blood_type.Setup needs
     }
 
     fn install(staged: str, kept: str) fails { blood_type.Trouble } {
-        let .Some(own) = blood_type.app_bundle_of(blood_type.setup_program()?) else { fail .Unsupported { what: "replacing a copy that is not an app" } }
+        let path = blood_type.setup_program() catch { _ => fail .Refused { why: MISSING_APP } }
+        let .Some(own) = blood_type.app_bundle_of(path) else { fail .Unsupported { what: "replacing a copy that is not an app" } }
+        if !(std.sys.Fs.exists(path) ?? false) { fail .Refused { why: MISSING_APP } }
         blood_type.setup_clear(kept)?
         blood_type.setup_move(own, kept, "macOS did not let BloodType replace itself")?
         let placed: Result<(), blood_type.Trouble> = try blood_type.setup_move(staged, own, "the new version could not be put in place")

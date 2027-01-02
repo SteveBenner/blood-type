@@ -14,6 +14,7 @@ pub enum PanelMsg {
     Escape
     Settings
     KeepMessage
+    SendTyped
     Past
     Rest { serial: u64 }
     Move { at: u64, x: f32, y: f32 }
@@ -41,6 +42,9 @@ pub enum PanelMsg {
     Pull { right: bool, x: f32, y: f32 }
     Pulled { right: bool, x: f32, y: f32 }
     PullEnd
+    Split { x: f32, clicks: u32 }
+    SplitMove { x: f32 }
+    SplitEnd
 }
 
 @derive(Copy)
@@ -51,6 +55,12 @@ pub struct PanelGrab {
     across: Option<u64> = .None
     down: Option<u64> = .None
     moves: bool = false
+}
+
+@derive(Copy)
+pub struct PanelSplit {
+    from_x: f32
+    share: f64
 }
 
 @derive(Copy)
@@ -167,6 +177,8 @@ pub struct SendState {
     claude: Vec<ChatPlace> = []
     codex: Vec<ChatPlace> = []
     apps: Vec<ChatPlace> = []
+    people: Vec<ChatPlace> = []
+    whole: bool = false
     asked_at: u64 = 0
     loading: bool = false
     trouble: str = ""
@@ -241,6 +253,7 @@ pub struct PanelState {
     peek: bool = false
     grab: Option<PanelGrab> = .None
     pull: Option<PanelPull> = .None
+    split: Option<PanelSplit> = .None
     menu: Option<PanelMenu> = .None
     menu_serial: u64 = 0
     failure: str = ""

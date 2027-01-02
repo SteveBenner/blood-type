@@ -20,7 +20,6 @@ pub fn starters_all() -> Vec<Starter> {
         Starter { id: "emoji", mark: ":", word: "Emoji", told: "Finds an emoji by its name.", hue: .Pink, icon: "emoji" },
         Starter { id: "clipboard", mark: ";", word: "Clipboard", told: "Searches what you copied.", hue: .Teal, icon: "clipboard" },
         Starter { id: "message", mark: ">", word: "Message", told: "Starts a new agent with your message.", hue: .Blue, icon: "chat" },
-        Starter { id: "send", mark: "$HAND_WORD ", word: "Send", told: "Sends your message to an app, a device, an agent, or the clipboard.", hue: .Sky, icon: "send", drawn: true },
         Starter { id: "agents", mark: "@", word: "Agents", told: "Lists the open agents, those that wait for you first.", hue: .Green, icon: "agents" },
         Starter { id: "prompts", mark: "#", word: "Prompts", told: "Lists your saved prompts.", hue: .Violet, icon: "prompt" },
         Starter { id: "history", mark: "!", word: "History", told: "Lists what you typed before.", hue: .Coral, icon: "past" },
@@ -38,7 +37,7 @@ pub fn starters_offered(clips: bool, chats: bool) -> Vec<Starter> {
     let out: Vec<Starter> = []
     for one in starters_all() {
         if one.id == "clipboard" && !clips { continue }
-        if (one.id == "message" || one.id == "send" || one.id == "agents") && !chats { continue }
+        if (one.id == "message" || one.id == "agents") && !chats { continue }
         out.push(one.clone())
     }
     out

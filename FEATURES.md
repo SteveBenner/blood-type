@@ -4,7 +4,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | | |
 |---|---|
-| Registry for | 0.2.19 |
+| Registry for | 0.2.21 |
 | Last audited | 2027-01-01 |
 | Coverage | Complete |
 | Checked on | Ubuntu 26.04, GNOME Shell on Wayland, in a separate desktop session without a screen, drawn in software. 0.1.5 is also installed and running on one Ubuntu 26.04 laptop, where the shortcut and the index are active |
@@ -13,13 +13,13 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | Build | Deploy | Count | Share |
 |---|---|---:|---:|
-| ✅ Shipped | 🟢 Live | 32 | 46% |
+| ✅ Shipped | 🟢 Live | 32 | 43% |
 | 🟡 Partial | ⚫ No runtime path | 2 | 3% |
 | ⚪ Planned | ⚫ No runtime path | 2 | 3% |
 | 🟡 Partial | 🟢 Live | 1 | 1% |
-| 🟡 Partial | 🔵 Built, not in use yet | 5 | 7% |
-| ✅ Shipped | 🔵 Built, not in use yet | 27 | 39% |
-| All | | 69 | 100% |
+| 🟡 Partial | 🔵 Built, not in use yet | 6 | 8% |
+| ✅ Shipped | 🔵 Built, not in use yet | 31 | 42% |
+| All | | 74 | 100% |
 
 ## 1. Search
 
@@ -73,6 +73,12 @@ On Linux, type `> telegram hello` or pick an installed Telegram, Signal, Slack, 
 
 ### 2.8 · Send a message anywhere
 **🟡 Partial · 🔵 Built, not in use yet · Access** Send lists every place for a message in one list: paste into the app the user was in, copy, other devices, open agents, and all places of `>`. Devices come from the Angio on this computer, which also delivers, so there is no second pairing and no new connection. Pasting uses the RemoteDesktop portal of the desktop, which asks once; the code comes from Angio. Terminals get Shift+Insert with the message as the selected text, because Ctrl+V means something else there. The list stays empty until the places on this computer are known: in a first version Enter could come too early and sent the text to an agent instead. Checked on Linux with GNOME's real permission window, in a Wayland app, an X11 app, and a terminal. Missing: paste on Windows, and the browser chats that Angio knows. Not checked: a Mac, and a real second device.
+
+### 2.9 · Send what is typed
+**✅ Shipped · 🔵 Built, not in use yet · —** While the field has text, a Send button stands in the bottom row, left of the other hints. A click or Shift+Enter opens the list of places with the same words, and Enter sends. It takes two steps on purpose, because the place shows before anything leaves. The words stay as typed, so a text that begins with the name of an AI is not taken apart. It replaces the Send button of the empty bar. Checked on Linux by key and by click.
+
+### 2.10 · People and other computers
+**🟡 Partial · 🔵 Built, not in use yet · Access** Send lists the people stored in Aorta, with each way to reach them, and the computers of the network that are online. Aorta delivers by Telegram, iMessage, or a text file, and BloodType repeats what Aorta says: sent, handed over, ready but not sent, or may have arrived. Nothing is listed without Aorta. Checked on Linux with a stand-in that answers as Aorta 0.1.5 does. Missing: a check with the real Aorta and a real person.
 
 ## 3. Previews
 
@@ -141,7 +147,16 @@ On Linux, type `> telegram hello` or pick an installed Telegram, Signal, Slack, 
 **✅ Shipped · 🔵 Built, not in use yet · —** A slider from 50 to 150 percent changes only the text of the bar, the results, the previews, and the menu, apart from the interface size, which changes everything. Rows grow with larger text, so fewer fit, and at large sizes the buttons in the empty bar make room for the search text. The settings window keeps its text, because its pages have a fixed layout. Checked on Linux at 50, 100, and 150 percent.
 
 ### 5.12 · Starter actions
-**✅ Shipped · 🔵 Built, not in use yet · —** A settings page chooses which of nine buttons the empty bar shows. More, the three dots, keeps its room at the end and lists the actions that are not in the bar, so each one stays within reach. It measures with the code that draws the bar, so its verdict holds for the size, the text size, and the shorter bar beside the results. Too many buttons are allowed: the bar shows the first ones that fit, and the page turns amber and names the others. Before, one button too many hid them all. The order is fixed. Checked on Linux, without a clipboard program.
+**✅ Shipped · 🔵 Built, not in use yet · —** A settings page chooses which of eight buttons the empty bar shows. More, the three dots, keeps its room at the end and lists the actions that are not in the bar, so each one stays within reach. It measures with the code that draws the bar, so its verdict holds for the size, the text size, and the shorter bar beside the results. Too many buttons are allowed: the bar shows the first ones that fit, and the page turns amber and names the others. Before, one button too many hid them all. The order is fixed. Checked on Linux, without a clipboard program.
+
+### 5.13 · Movable middle line
+**✅ Shipped · 🔵 Built, not in use yet · —** The line between the results and the preview can be dragged, from 35 to 62.5 percent of the width, and a double click brings back equal halves. Emoji columns are counted anew while it moves. A file preview is made again in the new width when the line is let go. Checked on Linux.
+
+### 5.14 · Compactness
+**✅ Shipped · 🔵 Built, not in use yet · —** A slider moves rows, lines, headings, emoji, and menu items closer together. At 100 percent a row is 33 high instead of 44, so 10 results fit instead of 8. The bar, the bottom row, and the settings window keep their spacing, because their layout is fixed. Checked on Linux with text at 50, 100, and 150 percent.
+
+### 5.15 · Folding sections on the Commands page
+**✅ Shipped · 🔵 Built, not in use yet · —** New command, Your commands, and each group of ready-made searches fold by a click or a key, and stay that way after a restart. A folded one says what it holds. Checked on Linux.
 
 ## 6. System
 

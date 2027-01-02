@@ -24,6 +24,6 @@ pub fn trouble_sentence(why: Trouble) -> str {
     } else {
         out.push(words[0..end])
     }
-    out.push(".")
+    if bytes[bytes.len - 1] != '?' { out.push(".") }
     out
 }

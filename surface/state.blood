@@ -119,9 +119,15 @@ pub fn Shared.keep_settings(mut s: Shared) {
 
 pub fn Shared.panel_scale(s: Shared) -> f64 { s.settings.look.scale * s.panel_fit }
 
-pub fn Shared.row_tall(s: Shared) -> f32 { kit_row_tall(s.settings.look.text_scale.to_f32()) }
+pub fn Shared.row_tall(s: Shared) -> f32 { kit_row_tall(s.settings.look.text_scale.to_f32(), s.settings.look.compact.to_f32()) }
 
-pub fn Shared.heading_tall(s: Shared) -> f32 { kit_heading_tall(s.settings.look.text_scale.to_f32()) }
+pub fn Shared.heading_tall(s: Shared) -> f32 { kit_heading_tall(s.settings.look.text_scale.to_f32(), s.settings.look.compact.to_f32()) }
+
+pub fn Shared.cell(s: Shared) -> f32 { std.f32.round(48.0 - 8.0 * s.settings.look.compact.to_f32()) }
+
+pub fn Shared.list_wide(s: Shared) -> f32 { if s.settings.show_preview { std.f32.round(PANEL_BOTH * s.settings.split.to_f32()) } else { 640.0 } }
+
+pub fn Shared.preview_wide(s: Shared) -> f32 { PANEL_BOTH - (if s.settings.show_preview { s.list_wide() } else { PANEL_BOTH / 2.0 }) - 36.0 }
 
 pub fn Shared.room(s: Shared) -> Room { Room { area: s.area, from_top: s.from_top, preview: s.settings.show_preview, side: s.settings.results, shown: s.panel_scale() } }
 

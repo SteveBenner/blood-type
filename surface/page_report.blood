@@ -35,33 +35,5 @@ pub fn report_made(s: State) -> Report {
 pub fn report_height(s: State) -> f32 { 480.0 + if s.settings.report_attach { (report_facts(s).len() * 24).to_f32() } else { 0.0 } }
 
 pub fn draw_report(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
-    settings_text(k, mut v, "Report an issue", .Title, k.text, 0.0, 24.0, 400.0, .Left)
-    settings_text(k, mut v, "BloodType fills in an issue on GitHub. You read it and send it there, with your GitHub account.", .Meta, k.text_quiet, 0.0, 56.0, 672.0, .Left)
-    for ix in 0..3u64 {
-        settings_tile(s, k, mut v, .ReportKind { ix }, report_kind_name(report_kind_of(ix)), s.settings.report_kind == ix, ix.to_f32() * 226.0, 88.0, 220.0)
-    }
-    let missing = !s.settings.report_note.is_empty() && s.settings.report_failed
-    settings_text(k, mut v, "Title", .Strong, k.text, 0.0, 144.0, 400.0, .Left)
-    settings_input(s, k, mut v, .ReportTitle, s.settings.report_title, "In a few words", 0.0, 168.0, 672.0, .Body, missing && s.settings.report_title.value.trim().is_empty(), "report title")
-    settings_text(k, mut v, if s.settings.report_kind == 0 { "What happened" } else { "Description" }, .Strong, k.text, 0.0, 212.0, 400.0, .Left)
-    settings_input(s, k, mut v, .ReportWords, s.settings.report_words, "You can add steps and pictures on the page that opens", 0.0, 236.0, 672.0, .Body, missing && s.settings.report_words.value.trim().is_empty(), "report words")
-    let y = settings_row(k, mut v, 280.0, "Attach facts about this BloodType", "No paths, file names, searches, or names of people. Issues are public.", 560.0)
-    settings_switch(s, k, mut v, .ReportAttach, s.settings.report_attach, 636.0, 296.0, false, k.canvas)
-    y += 8.0
-    if s.settings.report_attach {
-        for fact in report_facts(s) {
-            settings_text(k, mut v, fact.label, .Body, k.text_quiet, 16.0, y, 144.0, .Left)
-            settings_text(k, mut v, fact.value, .Body, k.text, 176.0, y, 496.0, .Left)
-            y += 24.0
-        }
-    }
-    y += 16.0
-    let w = settings_button_width(k, mut v, "Open the issue on GitHub", .Primary)
-    settings_button(s, k, mut v, .ReportSend, "Open the issue on GitHub", 672.0 - w, y, w, .Primary, s.settings.report_sending, k.canvas, "")
-    let ink = if s.settings.report_failed { k.danger } else { k.text_quiet }
-    let at = y
-    for line in settings_wrapped(k, mut v, s.settings.report_note, .Meta, 652.0 - w, 3) {
-        settings_text(k, mut v, line, .Meta, ink, 0.0, at, 652.0 - w, .Left)
-        at += 16.0
-    }
+    draw_github_issue(s, k, mut v, "BloodType")
 }

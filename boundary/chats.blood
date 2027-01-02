@@ -920,7 +920,13 @@ pub layer Chats.Local(move env: std.sys.EnvMap, mac: bool): Chats needs { std.sy
 
     fn devices() -> Vec<ChatPlace> { chats_devices(host) }
 
-    fn hand(place: ChatPlace, text: str) fails { Trouble } { chats_hand(host, place, text)? }
+    fn people() -> Vec<ChatPlace> { chats_people(host) }
+
+    fn hand(place: ChatPlace, text: str) -> ChatWord fails { Trouble } {
+        if !hand_aorta(place).is_empty() { return chats_aorta(host, place, text)? }
+        chats_hand(host, place, text)?
+        .Sent
+    }
 
     fn claude_places() -> ChatList { chats_claude(host) }
 

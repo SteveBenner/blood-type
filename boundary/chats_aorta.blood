@@ -1,0 +1,98 @@
+namespace blood_type
+
+const AORTA_BYTES: u64 = 262_144
+const AORTA_LIST_MS: u64 = 5_000
+const AORTA_SEND_MS: u64 = 60_000
+const AORTA_MAX: u64 = 64
+const AORTA_ASKS: u8 = 3
+const AORTA_UNCLEAR: u8 = 6
+const AORTA_READY: u8 = 7
+const AORTA_DOWNLOADS: str = "~/Downloads"
+
+fn aorta_list(host: ChatsHost, aorta: str, verb: str) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock } {
+    let asked: Result<Output, Trouble> = try run_in([aorta.clone(), verb.clone(), "--json"], host.env.view_of(), AORTA_BYTES, AORTA_LIST_MS, { => false })
+    let .Ok(answer) = asked else { return .None }
+    if !answer.ok() { return .None }
+    let read = try std.json.Value.parse(answer.text())
+    let .Ok(body) = move read else { return .None }
+    .Some(body)
+}
+
+fn aorta_flag(body: std.json.Value, key: str) -> bool {
+    if body.get_view(key) is .Some(found) { found.as_bool() == .Some(true) } else { false }
+}
+
+fn aorta_people_of(body: std.json.Value, mut names: Vec<str>) -> Vec<ChatPlace> {
+    let out: Vec<ChatPlace> = []
+    for i in 0..body.len() {
+        let .Some(one) = body.at_view(i) else { continue }
+        let id = chats_text(one, "id")
+        let name = chats_text(one, "name")
+        if id.is_empty() { continue }
+        if name.is_empty() { name = id.clone() }
+        names.push(std.text.lower(id))
+        names.push(std.text.lower(name))
+        if one.get_view("aliases") is .Some(aliases) {
+            for j in 0..aliases.len() { if aliases.at_view(j) is .Some(alias) { if alias.as_str() is .Some(text) { names.push(std.text.lower(text)) } } }
+        }
+        let .Some(ends) = one.get_view("endpoints") else { continue }
+        let mine = aorta_flag(one, "me")
+        for j in 0..ends.len() {
+            let .Some(end) = ends.at_view(j) else { continue }
+            let label = chats_text(end, "label")
+            if label.is_empty() || out.len() >= AORTA_MAX { continue }
+            let shown = if mine { label.clone() } else if ends.len() == 1 { name.clone() } else { "$name · $label" }
+            out.push(hand_to_person("$id:$label", shown, chats_text(end, "channel"), mine))
+        }
+    }
+    out
+}
+
+fn aorta_machines_of(body: std.json.Value, names: Vec<str>) -> Vec<ChatPlace> {
+    let out: Vec<ChatPlace> = []
+    for i in 0..body.len() {
+        let .Some(one) = body.at_view(i) else { continue }
+        let name = chats_text(one, "name")
+        if chats_text(one, "kind") != "tailnet" || !aorta_flag(one, "online") || name.is_empty() || names.contains(std.text.lower(name)) || out.len() >= AORTA_MAX { continue }
+        if one.get_view("known_as") is .Some(known) { if known.len() > 0 { continue } }
+        out.push(hand_to_machine(name, chats_text(one, "system")))
+    }
+    out
+}
+
+fn chats_people(host: ChatsHost) -> Vec<ChatPlace> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let aorta = chats_find(host, "aorta")
+    if aorta.is_empty() { return [] }
+    let names: Vec<str> = []
+    let out: Vec<ChatPlace> = []
+    let .Some(people) = aorta_list(host, aorta, "who") else { return [] }
+    out = aorta_people_of(people, mut names)
+    if aorta_list(host, aorta, "find") is .Some(machines) { for place in aorta_machines_of(machines, names) { out.push(place.clone()) } }
+    out
+}
+
+fn aorta_entry(text: str, key: str) -> str {
+    let read = try std.json.Value.parse(text)
+    let .Ok(body) = move read else { return "" }
+    if body.at_view(0) is .Some(first) { chats_text(first, key) } else { chats_text(body, key) }
+}
+
+fn chats_aorta(host: ChatsHost, place: ChatPlace, text: str) -> ChatWord needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let aorta = chats_find(host, "aorta")
+    if aorta.is_empty() { fail .Missing { what: "Aorta" } }
+    let argv: Vec<str> = [aorta, "send", "-", "--to", hand_aorta(place), "--json"]
+    if hand_downloads(place) {
+        argv.push("--at")
+        argv.push(AORTA_DOWNLOADS.clone())
+    }
+    let asked: Result<Output, Trouble> = try run_fed(argv.view_of(), host.env.view_of(), host.home, text, AORTA_BYTES, AORTA_SEND_MS, { => false })
+    if asked is .Err(.TimedOut { .. }) { return .Held { text: "Aorta did not answer within a minute. The message may have arrived." } }
+    let answer = asked?
+    let detail = aorta_entry(answer.text(), "detail")
+    if answer.ok() { return if aorta_entry(answer.text(), "result") == "handed_over" { ChatWord.Told { text: std.text.trim("Handed over to ${place.name}. $detail") } } else { ChatWord.Sent } }
+    if answer.exit == std.sys.Exit.Code(AORTA_READY) { return .Held { text: std.text.trim("Ready, but not sent yet. $detail") } }
+    if answer.exit == std.sys.Exit.Code(AORTA_UNCLEAR) { return .Held { text: std.text.trim("The message may have arrived. $detail") } }
+    if answer.exit == std.sys.Exit.Code(AORTA_ASKS) { fail .Refused { why: chats_name(aorta_entry(answer.text(), "ask"), "Aorta needs to know more about this place") } }
+    let why = if detail.is_empty() { answer.errors.replace("Not sent: ", "") } else { detail }
+    fail .Refused { why: chats_name(why, "Aorta did not take the message") }
+}

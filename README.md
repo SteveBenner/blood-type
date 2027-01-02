@@ -37,6 +37,7 @@ The command is `blood-type`. BloodType is written in [Blood](https://github.com/
 | `:` | Search emoji. Tab changes the skin tone |
 | `/` or `~` | List a folder |
 | `>` | Write to an agent or an AI app |
+| Shift+Enter | Send what you typed: choose the place, then press Enter |
 | `send:` | Send a message to an app, a device, an agent, or the clipboard |
 | `more:` | More starter actions |
 | `@` | Open agents, those that wait for you first |
@@ -52,7 +53,7 @@ Drag the bar by any part that is not text or a button. Guide lines show the grid
 
 A right click on the bar opens a menu with the settings and the side where the results show: left of the bar, right of it, above it, or Auto. Auto shows them below the bar, and above it when the bar is low on the screen.
 
-Drag a bottom corner of the results to make everything larger or smaller.
+Drag a bottom corner of the results to make everything larger or smaller. Drag the line between the results and the preview to give one of them more room, and double-click it for equal halves.
 
 ### Calculate and convert
 
@@ -161,11 +162,12 @@ Your line goes to that agent, and so do the files of the platelet that you chang
 
 ### Send a message anywhere
 
-Press Send in the empty bar, or type `send:`, and write your message. The list shows every place that can take it, with the one you used last on top:
+Type your message, then press Shift+Enter or click Send at the bottom right. You can also start with `send:`. The list shows every place that can take it, with the one you used last on top:
 
 - **Paste into the app you were in** puts it at the cursor there. The first time, GNOME opens a window named Remote Desktop: turn on Allow Remote Interaction and press Share. BloodType uses this only to press the paste keys. On a Mac, System Events must be allowed for BloodType. Windows has no paste.
 - **Copy** puts it on the clipboard.
 - **Your devices** are the computers paired in [Angio](https://github.com/SteveBenner/angio). Angio must be running here, and the message lands on the clipboard of the other computer.
+- **People and other computers** come from [Aorta](https://github.com/SteveBenner/aorta), when it is installed here. Store people there once. Aorta delivers by Telegram, iMessage, or as a text file, and BloodType shows what it reports.
 - **Open agents**, new agents, messengers, web pages, and your own places work as described below.
 
 Tab searches the list. Your message is on the clipboard before a paste is tried, so nothing is lost when one fails.
@@ -235,11 +237,11 @@ The agent also gets the small functions as tools: ports, dates, timers, UUIDs, a
 
 ### Change the look
 
-The Appearance page of the settings changes the theme, size, opacity, corners, and colors. Interface size changes everything, and Text size changes only the text, from 50 to 150 percent. A gradient has 2 to 8 colors, at any angle or in a circle: press its bar to add a color, and drag a color to move it. BloodType keeps text readable. The Contrast switch turns that off, and your colors are then used exactly as picked.
+The Appearance page of the settings changes the theme, size, opacity, corners, and colors. Interface size changes everything, and Text size changes only the text, from 50 to 150 percent. Compactness moves rows and lines closer together, so more results fit. A gradient has 2 to 8 colors, at any angle or in a circle: press its bar to add a color, and drag a color to move it. BloodType keeps text readable. The Contrast switch turns that off, and your colors are then used exactly as picked.
 
 ### Choose the buttons in the bar
 
-The empty bar shows a few buttons at its right end. The Starter actions page of the settings turns each one on or off: Emoji, Clipboard, Message, Send, Agents, Prompts, History, Folders, and More. More is the three dots at the end: it lists the actions that the bar does not show, and Enter opens one. The page shows your bar as it will look. When you choose more than fit, a strip turns from green to amber and names those that are left out. Smaller text makes room for more.
+The empty bar shows a few buttons at its right end. The Starter actions page of the settings turns each one on or off: Emoji, Clipboard, Message, Agents, Prompts, History, Folders, and More. More is the three dots at the end: it lists the actions that the bar does not show, and Enter opens one. The page shows your bar as it will look. When you choose more than fit, a strip turns from green to amber and names those that are left out. Smaller text makes room for more.
 
 ### The first start on GNOME
 

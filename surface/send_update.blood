@@ -11,6 +11,18 @@ pub fn send_seeks(s: blood_type.State) -> bool { s.panel.send.seeking && s.panel
 
 pub fn send_wide(s: blood_type.State) -> bool { s.panel.mode is .Send && s.panel.send.prompt.is_empty() && !s.panel.send.fresh && hand_wide(if s.panel.send.seeking { s.panel.send.message.clone() } else { s.panel.field.value.clone() }) }
 
+pub fn send_offered(s: blood_type.State) -> bool {
+    if !s.shared.chats || chat_text(s.panel.field.value).is_empty() { return false }
+    s.panel.mode is .All || (s.panel.mode is .Send && !s.panel.send.seeking && s.panel.send.prompt.is_empty() && !s.panel.send.fresh && !send_wide(s))
+}
+
+pub fn send_typed(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>) {
+    if !send_offered(s) { return }
+    let text = chat_text(s.panel.field.value)
+    s.panel.send.whole = true
+    panel_type(mut s, mut cmds, "$HAND_WORD $text")
+}
+
 priv fn send_lead(wide: bool) -> str { if wide { "$HAND_WORD " } else { "> " } }
 
 priv fn send_first(s: blood_type.State, wide: bool) -> str {
@@ -20,7 +32,10 @@ priv fn send_first(s: blood_type.State, wide: bool) -> str {
 
 pub fn send_places(s: blood_type.State) -> Vec<ChatPlace> {
     let out = chat_own_places(s.shared.settings.own_chats.view_of())
-    if send_wide(s) { for place in s.panel.send.hands { out.push(place.clone()) } }
+    if send_wide(s) {
+        for place in s.panel.send.hands { out.push(place.clone()) }
+        for place in s.panel.send.people { out.push(place.clone()) }
+    }
     for place in s.panel.send.shell { out.push(place.clone()) }
     for place in s.panel.send.claude { out.push(place.clone()) }
     for place in s.panel.send.codex { out.push(place.clone()) }
@@ -93,7 +108,7 @@ priv fn send_tall(text: str) -> u64 {
 
 priv fn send_aim(s: blood_type.State, raw: str) -> (str, str, bool) {
     let text = chat_text(raw)
-    if !s.panel.send.pick.is_empty() || !s.panel.send.drafted.is_empty() || !s.panel.send.prompt.is_empty() { return ("", text, false) }
+    if s.panel.send.whole || !s.panel.send.pick.is_empty() || !s.panel.send.drafted.is_empty() || !s.panel.send.prompt.is_empty() { return ("", text, false) }
     chat_aim(send_places(s).view_of(), text)
 }
 
@@ -220,6 +235,7 @@ pub fn send_found(mut s: blood_type.State, places: Vec<ChatPlace>, from: ChatToo
         .Hand => s.panel.send.hands = hands_joined(s.panel.send.hands.view_of(), places.view_of()),
         .Codex => s.panel.send.codex = places.clone(),
         .Claude => s.panel.send.claude = places.clone(),
+        .Messenger => s.panel.send.people = places.clone(),
         _ => s.panel.send.apps = places.clone(),
     }
     if done {
@@ -402,6 +418,7 @@ pub fn send_do(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, entry
     s.panel.send.prompt = ""
     s.panel.send.drafted = ""
     s.panel.send.fresh = false
+    s.panel.send.whole = false
     if way is .Relay || way is .Run || way is .Hand {
         send_say(mut s, place, text)
         s.shared.ask(Ask.SendChat { place: place.clone(), text: text, way: way, startup: .None })
@@ -453,6 +470,7 @@ pub fn send_heard(mut s: blood_type.State, news: ChatNews) {
         .Lost { why } => send_state(mut s, news.id, "Not delivered. $why", true),
         .Failed { why } => send_state(mut s, news.id, "No answer. $why", true),
         .Answer { text } => send_answer(mut s, news.id, text),
+        .Told { text } => send_state(mut s, news.id, text, false),
         .Sent => send_state(mut s, news.id, "Sent to ${send_named(s, news.id)}", false),
     }
     send_redraw(mut s)

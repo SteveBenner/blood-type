@@ -320,7 +320,7 @@ priv fn scene_named(name: str, mut s: blood_type.State) -> bool {
         s.shared.settings_note = "Your settings were damaged. BloodType uses its defaults."
     } else if name == "emoji-scrolled" {
         scene_emoji(mut s, ":")
-        s.panel.scroll = PANEL_CELL / 2.0
+        s.panel.scroll = s.shared.cell() / 2.0
     } else if name == "preview-folder" {
         let lines: Vec<Line> = [scene_line("drafts/", [], 0u8), scene_line("older/", [], 0u8)]
         for i in 0..38 { lines.push(scene_line("report-$i.txt", [], 0u8)) }

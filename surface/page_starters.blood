@@ -92,7 +92,7 @@ pub fn draw_starters(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
     let fit = starter_fit(real, mut v, chosen.view_of(), room.bar_wide().to_f32())
     let wide = starters_wide_of(s).to_f32()
     let share = std.f32.min(1.0, 640.0 / wide)
-    let sample = kit_from(s.shared.roles, s.shared.settings_scale() * share.to_f64(), s.shared.settings.look.text_scale, s.shared.platform)
+    let sample = kit_from(s.shared.roles, s.shared.settings_scale() * share.to_f64(), s.shared.settings.look.text_scale, s.shared.settings.look.compact, s.shared.platform)
     settings_fill(k, mut v, 0.0, 84.0, 672.0, 88.0, ui.Color.from_rgb(if real.dark { 0x2b2f36 } else { 0xd9dde3 }, 1.0), 6.0)
     settings_place(k, mut v, "sample", (672.0 - wide * share) / 2.0, 128.0 - 28.0 * share, wide * share, 56.0 * share, ui.Style {}) { mut v =>
         draw_starters_sample(sample, s.settings.pictures, mut v, chosen.view_of(), fit.shown, wide, starters_deep(s).to_f32())

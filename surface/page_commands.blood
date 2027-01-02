@@ -1,21 +1,62 @@
 namespace blood_type
 
 priv const COMMANDS_TOP: f32 = 76.0
-priv const COMMANDS_LIST: f32 = 288.0
 priv const COMMAND_ROW: f32 = 52.0
 priv const SEARCH_ROW: f32 = 36.0
 priv const SEARCH_HEAD: f32 = 52.0
 priv const SEARCH_WIDE: f32 = 320.0
 priv const SEARCH_RIGHT: f32 = 352.0
+priv const SECTION_NEW: str = "New command"
+priv const SECTION_OWN: str = "Your commands"
+priv const SECTIONS_OWN: u64 = 2
 
-priv fn searches_top(s: State) -> f32 { if s.settings.welcome { 124.0 } else { COMMANDS_LIST + std.num.max(s.shared.commands.len(), 1).to_f32() * COMMAND_ROW + 84.0 } }
+priv fn section_key(s: State, ix: u64) -> str {
+    if ix == 0 { return SECTION_NEW.clone() }
+    if ix == 1 { return SECTION_OWN.clone() }
+    if ix - SECTIONS_OWN < s.shared.searches.len() { s.shared.searches[ix - SECTIONS_OWN].title.clone() } else { "" }
+}
 
-priv fn searches_rows(group: SearchGroup) -> f32 { ((group.commands.len() + 1) / 2).to_f32() * SEARCH_ROW }
+priv fn section_open(s: State, ix: u64) -> bool {
+    if ix == 0 && !s.settings.command_was.is_empty() { return true }
+    !platelet_among(s.shared.settings.commands_folded, section_key(s, ix))
+}
+
+priv fn commands_own_top(s: State) -> f32 { COMMANDS_TOP + 48.0 + (if section_open(s, 0) { 164.0 } else { 52.0 }) }
+
+priv fn searches_top(s: State) -> f32 {
+    if s.settings.welcome { return 124.0 }
+    commands_own_top(s) + 84.0 + (if section_open(s, 1) { std.num.max(s.shared.commands.len(), 1).to_f32() * COMMAND_ROW } else { 0.0 })
+}
+
+priv fn searches_rows(s: State, ix: u64) -> f32 { if section_open(s, ix + SECTIONS_OWN) { ((s.shared.searches[ix].commands.len() + 1) / 2).to_f32() * SEARCH_ROW } else { 0.0 } }
 
 priv fn searches_group_top(s: State, ix: u64) -> f32 {
     let y = searches_top(s)
-    for i in 0..ix { y += SEARCH_HEAD + searches_rows(s.shared.searches[i]) }
+    for i in 0..ix { y += SEARCH_HEAD + searches_rows(s, i) }
     y
+}
+
+priv fn section_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, ix: u64, title: str, y: f32, closed: str) {
+    let act = Act.CommandSection { ix }
+    let open = section_open(s, ix)
+    let wide = std.f32.ceil(settings_width(k, mut v, title, .Strong)) + 28.0
+    settings_ring(s, k, mut v, act, 0.0, y + 18.0, wide, 28.0, 6.0)
+    settings_place(k, mut v, "$act", 0.0, y + 18.0, wide, 28.0, ui.Style {}) { mut v =>
+        if settings_hit(mut v, act) { settings_fill(k, mut v, 0.0, 0.0, wide, 28.0, settings_hovered_ground(k, k.canvas), 6.0) }
+        settings_icon(k, mut v, "chevron", if open { .ChevronDown } else { .ChevronRight }, 0.0, 6.0, 16.0, k.text_quiet)
+        settings_text(k, mut v, title, .Strong, k.text, 20.0, 4.0, wide - 20.0, .Left)
+    }
+    if !open && !closed.is_empty() { settings_text(k, mut v, closed, .Meta, k.text_quiet, wide + 8.0, y + 24.0, 180.0, .Left) }
+}
+
+priv fn section_turn(mut s: State, ix: u64) {
+    let key = section_key(s, ix)
+    if key.is_empty() { return }
+    let open = section_open(s, ix)
+    let kept: Vec<str> = [one.clone() for one in s.shared.settings.commands_folded if one != key]
+    if open { kept.push(key) }
+    s.shared.settings.commands_folded = kept
+    s.shared.keep_settings()
 }
 
 pub fn commands_height(s: State) -> f32 { searches_group_top(s, s.shared.searches.len()) + 24.0 }
@@ -49,21 +90,28 @@ pub fn command_field_fault(s: State) -> str {
 pub fn commands_stops(s: State) -> Vec<Act> {
     let out: Vec<Act> = []
     if s.settings.welcome { out.push(.WelcomeDone) } else {
-        out.push(.CommandInput)
-        if command_field_fault(s).is_empty() { out.push(.CommandSave) }
-        if !s.settings.command_was.is_empty() { out.push(.CommandStop) }
+        out.push(Act.CommandSection { ix: 0 })
+        if section_open(s, 0) {
+            out.push(.CommandInput)
+            if command_field_fault(s).is_empty() { out.push(.CommandSave) }
+            if !s.settings.command_was.is_empty() { out.push(.CommandStop) }
+        }
+        out.push(Act.CommandSection { ix: 1 })
         out.push(.CommandsFolder)
-        for ix in 0..s.shared.commands.len() {
-            out.push(Act.CommandEdit { ix })
-            out.push(Act.CommandOpen { ix })
-            out.push(Act.CommandRemove { ix })
+        if section_open(s, 1) {
+            for ix in 0..s.shared.commands.len() {
+                out.push(Act.CommandEdit { ix })
+                out.push(Act.CommandOpen { ix })
+                out.push(Act.CommandRemove { ix })
+            }
         }
     }
     let at: u64 = 0
     for group in 0..s.shared.searches.len() {
+        out.push(Act.CommandSection { ix: group + SECTIONS_OWN })
         out.push(Act.SearchGroupSwitch { ix: group })
         for _ in s.shared.searches[group].commands {
-            out.push(Act.SearchSwitch { ix: at })
+            if section_open(s, group + SECTIONS_OWN) { out.push(Act.SearchSwitch { ix: at }) }
             at += 1
         }
     }
@@ -71,16 +119,23 @@ pub fn commands_stops(s: State) -> Vec<Act> {
 }
 
 pub fn commands_span(s: State, act: Act) -> Option<(f32, f32)> {
+    let list = commands_own_top(s)
     match act {
-        .CommandEdit { ix } | .CommandOpen { ix } | .CommandRemove { ix } => .Some((COMMANDS_LIST + ix.to_f32() * COMMAND_ROW, COMMANDS_LIST + (ix + 1).to_f32() * COMMAND_ROW)),
-        .CommandsFolder => .Some((COMMANDS_LIST - 48.0, COMMANDS_LIST)),
+        .CommandEdit { ix } | .CommandOpen { ix } | .CommandRemove { ix } => .Some((list + ix.to_f32() * COMMAND_ROW, list + (ix + 1).to_f32() * COMMAND_ROW)),
+        .CommandsFolder => .Some((list - 48.0, list)),
+        .CommandSection { ix } => {
+            if ix == 0 { return .Some((0.0, COMMANDS_TOP + 48.0)) }
+            if ix == 1 { return .Some((list - 48.0, list)) }
+            let y = searches_group_top(s, ix - SECTIONS_OWN)
+            .Some((y, y + SEARCH_HEAD))
+        },
         .SearchGroupSwitch { ix } => .Some((searches_group_top(s, ix), searches_group_top(s, ix) + SEARCH_HEAD)),
         .SearchSwitch { ix } => {
             let .Some((group, at)) = searches_at(s, ix) else { return .None }
             let y = searches_group_top(s, group) + SEARCH_HEAD + (at / 2).to_f32() * SEARCH_ROW
             .Some((y, y + SEARCH_ROW))
         },
-        _ => .Some((0.0, COMMANDS_LIST - 48.0)),
+        _ => .Some((0.0, list - 48.0)),
     }
 }
 
@@ -93,11 +148,8 @@ priv fn command_button(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, act: Ac
     }
 }
 
-priv fn commands_own_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
-    settings_text(k, mut v, "Commands", .Title, k.text, 0.0, 24.0, 400.0, .Left)
-    settings_text(k, mut v, "Type a word in the bar and press Enter. A command opens a page or an app, runs a program, or does several things in order.", .Meta, k.text_quiet, 0.0, 60.0, 672.0, .Left)
+priv fn commands_new_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
     let was = s.settings.command_was.clone()
-    let _ = settings_group(k, mut v, COMMANDS_TOP, if was.is_empty() { "New command" } else { "Change “$was”" })
     let fault = command_field_fault(s)
     let empty = std.text.trim(s.settings.command_field.value).is_empty()
     settings_input(s, k, mut v, .CommandInput, s.settings.command_field, "word Name = step then step", 0.0, COMMANDS_TOP + 48.0, if was.is_empty() { 584.0 } else { 496.0 }, .Code, false, "command")
@@ -109,12 +161,13 @@ priv fn commands_own_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
     settings_braced(k, mut v, COMMAND_EXAMPLE, .Code, k.text, 72.0, COMMANDS_TOP + 110.0, 600.0)
     settings_text(k, mut v, "In the bar", .Meta, k.text_quiet, 0.0, COMMANDS_TOP + 136.0, 72.0, .Left)
     settings_braced(k, mut v, COMMAND_EXAMPLE_USE, .Code, k.text, 72.0, COMMANDS_TOP + 134.0, 600.0)
-    let _ = settings_group(k, mut v, COMMANDS_LIST - 48.0, "Your commands")
-    let _ = settings_quiet_right(s, k, mut v, .CommandsFolder, "Open the folder", 672.0, COMMANDS_LIST - 30.0, .Quiet, false, k.canvas, "")
-    if s.shared.commands.is_empty() { settings_text(k, mut v, "None yet.", .Meta, k.text_quiet, 0.0, COMMANDS_LIST + 4.0, 672.0, .Left) }
+}
+
+priv fn commands_rows_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, list: f32) {
+    if s.shared.commands.is_empty() { settings_text(k, mut v, "None yet.", .Meta, k.text_quiet, 0.0, list + 4.0, 672.0, .Left) }
     for ix in 0..s.shared.commands.len() {
         let one = s.shared.commands[ix].clone()
-        let y = COMMANDS_LIST + ix.to_f32() * COMMAND_ROW
+        let y = list + ix.to_f32() * COMMAND_ROW
         settings_text(k, mut v, std.text.join(command_words(one), ", "), .Code, k.text, 0.0, y + 4.0, 160.0, .Left)
         settings_text(k, mut v, one.name, .Name, k.text, 172.0, y + 4.0, 392.0, .Left)
         let under = if !one.fault.is_empty() { one.fault.clone() } else if !one.granted { "New or changed. Type ${one.word} in the bar to look at it and allow it." } else { command_summary(one) }
@@ -123,6 +176,19 @@ priv fn commands_own_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
         command_button(s, k, mut v, Act.CommandOpen { ix }, .File, "Open its file", 608.0, y + 8.0)
         command_button(s, k, mut v, Act.CommandRemove { ix }, .Close, "Move to the trash", 640.0, y + 8.0)
     }
+}
+
+priv fn commands_own_draw(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
+    settings_text(k, mut v, "Commands", .Title, k.text, 0.0, 24.0, 400.0, .Left)
+    settings_text(k, mut v, "Type a word in the bar and press Enter. A command opens a page or an app, runs a program, or does several things in order.", .Meta, k.text_quiet, 0.0, 60.0, 672.0, .Left)
+    let was = s.settings.command_was.clone()
+    section_draw(s, k, mut v, 0, if was.is_empty() { SECTION_NEW } else { "Change “$was”" }, COMMANDS_TOP, "")
+    if section_open(s, 0) { commands_new_draw(s, k, mut v) }
+    let list = commands_own_top(s)
+    let count = s.shared.commands.len()
+    section_draw(s, k, mut v, 1, SECTION_OWN, list - 48.0, if count == 1 { "1 command" } else { "$count commands" })
+    let _ = settings_quiet_right(s, k, mut v, .CommandsFolder, "Open the folder", 672.0, list - 30.0, .Quiet, false, k.canvas, "")
+    if section_open(s, 1) { commands_rows_draw(s, k, mut v, list) }
     let top = searches_top(s) - 72.0
     let _ = settings_group(k, mut v, top, "Ready-made searches")
     settings_text(k, mut v, "Switch on the ones you want. Then type the word and what you look for, such as yt cats.", .Meta, k.text_quiet, 0.0, top + 50.0, 672.0, .Left)
@@ -141,8 +207,15 @@ pub fn draw_commands(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
     let y = searches_top(s)
     for ix in 0..s.shared.searches.len() {
         let group = s.shared.searches[ix].clone()
-        let _ = settings_group(k, mut v, y, group.title)
+        let on: u64 = 0
+        for one in group.commands { if platelet_among(s.shared.settings.searches_on, one.word) { on += 1 } }
+        section_draw(s, k, mut v, ix + SECTIONS_OWN, group.title, y, "$on of ${group.commands.len()} on")
         let _ = settings_quiet_right(s, k, mut v, Act.SearchGroupSwitch { ix }, if searches_all_on(s, group) { "Switch off all" } else { "Switch on all" }, 672.0, y + 18.0, .Quiet, false, k.canvas, "")
+        if !section_open(s, ix + SECTIONS_OWN) {
+            at += group.commands.len()
+            y += SEARCH_HEAD
+            continue
+        }
         for i in 0..group.commands.len() {
             let one = group.commands[i].clone()
             let x: f32 = if i % 2 == 0 { 0.0 } else { SEARCH_RIGHT }
@@ -152,7 +225,7 @@ pub fn draw_commands(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
             settings_switch(s, k, mut v, Act.SearchSwitch { ix: at }, platelet_among(s.shared.settings.searches_on, one.word), x + SEARCH_WIDE - 36.0, line + 8.0, false, k.canvas)
             at += 1
         }
-        y += SEARCH_HEAD + searches_rows(group)
+        y += SEARCH_HEAD + searches_rows(s, ix)
     }
 }
 
@@ -167,6 +240,7 @@ priv fn searches_set(mut s: State, words: [str], on: bool) {
 pub fn commands_act(mut s: State, act: Act) {
     s.settings.command_note = ""
     match act {
+        .CommandSection { ix } => section_turn(mut s, ix),
         .CommandsFolder => s.shared.ask(.OpenCommands),
         .CommandSave => if command_field_fault(s).is_empty() { s.shared.ask(Ask.KeepCommand { line: std.text.trim(s.settings.command_field.value), was: s.settings.command_was.clone() }) },
         .CommandStop => {

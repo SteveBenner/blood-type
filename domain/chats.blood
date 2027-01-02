@@ -296,7 +296,7 @@ priv fn chat_kind_turn(place: ChatPlace) -> i64 {
 }
 
 priv fn chat_group(place: ChatPlace, first: str, near: Vec<str>) -> i64 {
-    if place.id == first { return -3 }
+    if place.id == first { return -5 }
     if place.road is .Hand { return hand_group(place) }
     if chat_is_open(place) { return 1 }
     if place.road is .Shell { return 2 }
@@ -307,9 +307,11 @@ priv fn chat_group(place: ChatPlace, first: str, near: Vec<str>) -> i64 {
 }
 
 priv fn chat_group_name(group: i64) -> str {
-    if group == -3 { return CHAT_CHOSEN }
-    if group == -2 { return "On this computer" }
-    if group == -1 { return "Your devices" }
+    if group == -5 { return CHAT_CHOSEN }
+    if group == -4 { return "On this computer" }
+    if group == -3 { return "Your devices" }
+    if group == -2 { return "People" }
+    if group == -1 { return "Other computers on your network" }
     if group == 1 { return "Open agents" }
     if group == 2 { return CHAT_HERE }
     if group == 3 { return CHAT_CLOUD }
@@ -352,7 +354,7 @@ pub fn chat_rows(places: [ChatPlace], pick: str, recent: [str], filter: str, hom
         if !chat_matches(words.view_of(), place, detail) { continue }
         let verb = if picks { Verb.Pick } else { chat_verb(chat_way(place, at_once, bytes)) }
         let group = chat_group(place, pick, near)
-        ranked.push((group, if group == -2 || (group >= 2 && group <= 4) { chat_kind_turn(place) } else { chat_turn(recent, place.id) }, 0 - place.at, chat_entry(place, chat_label(places, place), verb, detail)))
+        ranked.push((group, if group == -4 || (group >= 2 && group <= 4) { chat_kind_turn(place) } else { chat_turn(recent, place.id) }, 0 - place.at, chat_entry(place, chat_label(places, place), verb, detail)))
     }
     ranked.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)).then(a.3.name.cmp(b.3.name)) }
     if words.is_empty() {

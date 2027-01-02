@@ -3,6 +3,7 @@ namespace blood_type
 priv const GRAB_POINTS: f32 = 4.0
 priv const CORNER: f32 = 20.0
 priv const CORNER_OUT: f32 = 6.0
+priv const SPLIT_REACH: f32 = 5.0
 
 pub fn grab_moves(s: blood_type.State) -> bool {
     match s.panel.grab {
@@ -59,6 +60,57 @@ pub fn grab_side(mut s: blood_type.State, side: Side) {
     let room = s.shared.room()
     let next = room.settled(if is_middle(share) { room.shared(share, bar.y) } else { Bar { x: middle - room.bar_wide() / 2.0, y: bar.y } })
     grab_land(mut s, next, room.place(next))
+}
+
+pub fn split_start(mut s: blood_type.State, x: f32, clicks: u32) -> bool {
+    if clicks >= 2u32 {
+        s.panel.split = .None
+        s.shared.settings.split = 0.5
+        s.shared.keep_settings()
+        return true
+    }
+    s.panel.split = .Some(PanelSplit { from_x: x, share: s.shared.settings.split })
+    false
+}
+
+pub fn split_drag(mut s: blood_type.State, x: f32) {
+    let .Some(held) = s.panel.split else { return }
+    let along = (x - held.from_x).to_f64() / (s.shared.panel_scale() * PANEL_BOTH.to_f64())
+    s.shared.settings.split = std.f64.clamp(held.share + along, PANEL_SPLIT_MIN, PANEL_SPLIT_MAX)
+}
+
+pub fn split_drop(mut s: blood_type.State) -> bool {
+    let .Some(held) = s.panel.split else { return false }
+    s.panel.split = .None
+    if s.shared.settings.split == held.share { return false }
+    s.shared.keep_settings()
+    true
+}
+
+priv fn split_listen(mut v: ui.View<blood_type.Msg>) {
+    let mask = ui.InputMask.of(.Move).with(.Leave).with(.Down).with(.Up).with(.Cancel)
+    v.on_input_masked(mask) { move e =>
+        match e.kind {
+            .Down { button, clicks } => if button is .Left { panel_send(.Split { x: e.rect.x + e.x, clicks: clicks }) } else { .Pass },
+            .Move => panel_send(.SplitMove { x: e.rect.x + e.x }),
+            .Up { .. } | .Cancel => panel_send(.SplitEnd),
+            .Leave => panel_send(.Out { id: "divider" }),
+            _ => .Pass,
+        }
+    }
+}
+
+pub fn draw_divider(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
+    let at = s.shared.list_wide()
+    let held = s.panel.split is .Some(_)
+    let lit = held || s.panel.over == "divider"
+    k.placed(mut v, "divider", ui.Rect.new(k.u(at - SPLIT_REACH), k.u(1.0), k.u(SPLIT_REACH * 2.0 + 1.0), k.u(PANEL_BODY - 1.0)), ui.Style {}, { mut v =>
+        k.fill(mut v, ui.Rect.new(k.u(SPLIT_REACH), 0.0, k.u(1.0), k.u(PANEL_BODY - 1.0)), k.hairline, 0.0)
+        if lit {
+            let ink = if held { k.match_mark } else { k.text_quiet }
+            k.fill(mut v, ui.Rect.new(k.u(SPLIT_REACH - 1.0), k.u(PANEL_BODY / 2.0 - 22.0), k.u(3.0), k.u(44.0)), ink, k.u(1.5))
+        }
+    }, { mut v => split_listen(mut v) })
 }
 
 pub fn pull_moves(s: blood_type.State) -> bool {

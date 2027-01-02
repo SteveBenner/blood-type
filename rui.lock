@@ -1,0 +1,13 @@
+schema: rui.lock/v1
+rui_version: "1.14.0"
+modules:
+  - id: "composite.feedback.github-issue"
+    version: "0.1.0"
+    target: blood
+    digest: 0f95c436c483ec6117fe3a2a876c95b7a42b9f3ac56761edd25a325c5c07ae85
+    added_at: "2027-01-01T20:54:45Z"
+  - id: "shell.status.github-update"
+    version: "0.1.0"
+    target: blood
+    digest: b9ee6ac86aa45d40766ccde3bcc8400b285aec90f546be36026af9493b42aada
+    added_at: "2027-01-02T02:59:08Z"

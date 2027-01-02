@@ -51,6 +51,9 @@ pub struct Kit {
     blend: Blend
     scale: f32
     type_scale: f32
+    compact: f32
+    preview_x: f32
+    preview_wide: f32
     platform: Platform
 }
 
@@ -73,7 +76,7 @@ priv fn kit_blank(r: Roles) -> Rgba {
     c
 }
 
-pub fn kit_from(r: Roles, scale: f64, text: f64, platform: Platform) -> Kit {
+pub fn kit_from(r: Roles, scale: f64, text: f64, compact: f64, platform: Platform) -> Kit {
     Kit {
         roles: r.clone()
         background: kit_solid(r.background)
@@ -117,28 +120,48 @@ pub fn kit_from(r: Roles, scale: f64, text: f64, platform: Platform) -> Kit {
         blend: gradient_copied(r.blend)
         scale: scale.to_f32()
         type_scale: text.to_f32()
+        compact: compact.to_f32()
+        preview_x: 418.0
+        preview_wide: 364.0
         platform: platform
     }
 }
 
-pub fn Kit.panel(s: blood_type.Shared) -> Kit { kit_from(s.roles, s.panel_scale(), s.settings.look.text_scale, s.platform) }
+pub fn Kit.panel(s: blood_type.Shared) -> Kit {
+    let k = kit_from(s.roles, s.panel_scale(), s.settings.look.text_scale, s.settings.look.compact, s.platform)
+    k.preview_x = s.list_wide() + 18.0
+    k.preview_wide = s.preview_wide()
+    k
+}
 
 pub fn Kit.settings(s: blood_type.Shared) -> Kit {
     let plain = Look { theme: s.settings.look.theme }
-    kit_from(roles(plain, s.system_dark), s.settings_scale(), 1.0, s.platform)
+    kit_from(roles(plain, s.system_dark), s.settings_scale(), 1.0, 0.0, s.platform)
 }
 
-pub fn kit_row_tall(text: f32) -> f32 { std.f32.max(44.0, 36.0 * text + 8.0) }
+priv fn kit_between(loose: f32, close: f32, compact: f32) -> f32 { std.f32.round(loose + (close - loose) * compact) }
 
-pub fn kit_heading_tall(text: f32) -> f32 { std.f32.max(28.0, 16.0 * text + 12.0) }
+pub fn kit_tight(compact: f32) -> f32 { 1.0 - 0.12 * compact }
+
+pub fn kit_row_tall(text: f32, compact: f32) -> f32 {
+    let loose = std.f32.max(44.0, 36.0 * text + 8.0)
+    if compact <= 0.0 { loose } else { kit_between(loose, std.f32.max(26.0, 36.0 * text * kit_tight(1.0) + 1.0), compact) }
+}
+
+pub fn kit_heading_tall(text: f32, compact: f32) -> f32 {
+    let loose = std.f32.max(28.0, 16.0 * text + 12.0)
+    if compact <= 0.0 { loose } else { kit_between(loose, std.f32.max(20.0, 16.0 * text + 5.0), compact) }
+}
 
 pub fn Kit.u(k: Kit, points: f32) -> f32 { points * k.scale }
 
-pub fn Kit.step(k: Kit, points: f32) -> f32 { points * k.type_scale }
+pub fn Kit.step(k: Kit, points: f32) -> f32 { points * k.type_scale * kit_tight(k.compact) }
 
 pub fn Kit.grown(k: Kit, points: f32) -> f32 { points * std.f32.max(1.0, k.type_scale) }
 
-pub fn Kit.row_tall(k: Kit) -> f32 { kit_row_tall(k.type_scale) }
+pub fn Kit.closer(k: Kit, points: f32) -> f32 { points * (1.0 - 0.24 * k.compact) }
+
+pub fn Kit.row_tall(k: Kit) -> f32 { kit_row_tall(k.type_scale, k.compact) }
 
 pub fn Kit.hue(k: Kit, hue: Hue) -> ui.Color { kit_solid(theme_hued(k.roles, hue)) }
 

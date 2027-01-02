@@ -529,6 +529,7 @@ priv fn update_slider_drag(mut s: State, which: SettingsSlider, rx: f64, phase: 
             }
         },
         .Text => s.shared.settings.look.text_scale = std.f64.round(theme_text_from(rx) * 20.0) / 20.0,
+        .Compact => s.shared.settings.look.compact = std.f64.clamp(std.f64.round(rx * 20.0) / 20.0, 0.0, 1.0),
         .Opacity => {
             s.shared.settings.look.opacity = std.f64.round(theme_opacity_from(rx) * 100.0) / 100.0
             s.shared.repaint()
@@ -554,6 +555,11 @@ priv fn update_slider_step(mut s: State, which: SettingsSlider, steps: i64, big:
             let step: f64 = if big { 0.1 } else { 0.05 }
             let next = std.f64.clamp(s.shared.settings.look.text_scale + by * step, THEME_TEXT_MIN, THEME_TEXT_MAX)
             s.shared.settings.look.text_scale = std.f64.round(next * 100.0) / 100.0
+        },
+        .Compact => {
+            let step: f64 = if big { 0.25 } else { 0.05 }
+            let next = std.f64.clamp(s.shared.settings.look.compact + by * step, 0.0, 1.0)
+            s.shared.settings.look.compact = std.f64.round(next * 100.0) / 100.0
         },
         .Opacity => {
             let step: f64 = if big { 0.05 } else { 0.01 }
@@ -1001,7 +1007,7 @@ priv fn update_act(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
             commands_act(mut s, act)
             update_animate(mut s, act)
         },
-        .CommandSave | .CommandsFolder | .CommandOpen { .. } | .CommandRemove { .. } | .SearchGroupSwitch { .. } => commands_act(mut s, act),
+        .CommandSave | .CommandsFolder | .CommandSection { .. } |.CommandOpen { .. } | .CommandRemove { .. } | .SearchGroupSwitch { .. } => commands_act(mut s, act),
         .WelcomeDone => settings_close(mut s),
         .PromptInput => cmds.focus(update_field_id(.PromptInput)),
         .PromptEdit { .. } | .PromptStop => {

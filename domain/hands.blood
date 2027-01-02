@@ -4,6 +4,9 @@ pub const HAND_WORD: str = "send:"
 pub const HAND_PASTE: str = "hand paste"
 pub const HAND_COPY: str = "hand copy"
 priv const HAND_DEVICE: str = "hand device "
+pub const HAND_PERSON: str = "hand person "
+priv const HAND_MINE: str = "hand mine "
+priv const HAND_MACHINE: str = "hand machine "
 
 priv fn hand_made(id: str, name: str) -> ChatPlace { ChatPlace { id: id.clone(), tool: .Hand, road: .Hand, name: name.clone(), folder: "" } }
 
@@ -15,6 +18,25 @@ pub fn hand_to_device(name: str) -> ChatPlace { hand_made("$HAND_DEVICE$name", n
 
 pub fn hand_device(place: ChatPlace) -> str { if place.id.starts_with(HAND_DEVICE) { place.id[HAND_DEVICE.len()..place.id.len()].clone() } else { "" } }
 
+priv fn hand_to_aorta(kind: str, to: str, name: str, channel: str) -> ChatPlace { ChatPlace { branch: channel.clone(), ..hand_made("$kind$to", name) } }
+
+pub fn hand_to_person(to: str, name: str, channel: str, mine: bool) -> ChatPlace { hand_to_aorta(if mine { HAND_MINE } else { HAND_PERSON }, to, name, channel) }
+
+pub fn hand_to_machine(name: str, system: str) -> ChatPlace { hand_to_aorta(HAND_MACHINE, name, name, std.text.lower(system)) }
+
+pub fn hand_aorta(place: ChatPlace) -> str {
+    for kind in [HAND_PERSON, HAND_MINE, HAND_MACHINE] { if place.id.starts_with(kind) { return place.id[kind.len()..place.id.len()].clone() } }
+    ""
+}
+
+pub fn hand_downloads(place: ChatPlace) -> bool { place.id.starts_with(HAND_MACHINE) && place.branch == "linux" }
+
+priv fn hand_channel(place: ChatPlace) -> str {
+    if place.branch == "telegram" { return "Telegram" }
+    if place.branch == "imessage" { return "iMessage" }
+    "Text file"
+}
+
 pub fn hands_joined(held: [ChatPlace], found: [ChatPlace]) -> Vec<ChatPlace> {
     let here = false
     for place in found { if place.id == HAND_COPY { here = true } }
@@ -25,17 +47,27 @@ pub fn hands_joined(held: [ChatPlace], found: [ChatPlace]) -> Vec<ChatPlace> {
 
 pub fn hand_way(place: ChatPlace) -> ChatWay { if place.id == HAND_PASTE { .Insert } else if place.id == HAND_COPY { .Copy } else { .Hand } }
 
-pub fn hand_detail(place: ChatPlace) -> str { if place.id == HAND_PASTE { "At the cursor" } else if place.id == HAND_COPY { "On the clipboard" } else { "Your device, through Angio" } }
+pub fn hand_detail(place: ChatPlace) -> str {
+    if place.id == HAND_PASTE { return "At the cursor" }
+    if place.id == HAND_COPY { return "On the clipboard" }
+    if hand_aorta(place).is_empty() { "Clipboard, through Angio" } else { "${hand_channel(place)}, through Aorta" }
+}
 
 pub fn hand_told(place: ChatPlace) -> str {
     if place.id == HAND_PASTE { return "Your message goes to the cursor in the app you were in. The first time, allow it in the window that your computer opens." }
     if place.id == HAND_COPY { return "Your message goes on the clipboard." }
-    "Angio sends your message to ${place.name}, where it lands on the clipboard."
+    if hand_aorta(place).is_empty() { return "Angio sends your message to ${place.name}, where it lands on the clipboard." }
+    if place.branch == "telegram" || place.branch == "imessage" { return "Aorta sends your message to ${place.name} on ${hand_channel(place)}." }
+    if hand_downloads(place) { "Aorta puts your message on ${place.name}, as a text file in Downloads." } else { "Aorta puts your message on ${place.name}, as a text file." }
 }
 
 pub fn hand_goal(id: str, name: str) -> str { if id == HAND_PASTE { "the app you were in" } else if id == HAND_COPY { "the clipboard" } else { name.clone() } }
 
-pub fn hand_group(place: ChatPlace) -> i64 { if hand_device(place).is_empty() { -2 } else { -1 } }
+pub fn hand_group(place: ChatPlace) -> i64 {
+    if place.id.starts_with(HAND_PERSON) { return -2 }
+    if place.id.starts_with(HAND_MACHINE) { return -1 }
+    if place.id.starts_with(HAND_MINE) || place.id.starts_with(HAND_DEVICE) { -3 } else { -4 }
+}
 
 pub fn hand_turn(place: ChatPlace) -> i64 { if place.id == HAND_PASTE { 0 } else { 1 } }
 

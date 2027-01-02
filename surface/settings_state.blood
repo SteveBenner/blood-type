@@ -7,7 +7,7 @@ pub enum SettingsPage { Appearance, Starters, Search, Prompts, Commands, Platele
 pub enum SettingsSeg { Theme, EditTheme, Shape }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum SettingsSlider { Size, Text, Opacity, Radius }
+pub enum SettingsSlider { Size, Text, Compact, Opacity, Radius }
 
 @derive(std.Eq, Copy, std.Show)
 pub enum Act {
@@ -70,6 +70,7 @@ pub enum Act {
     CommandSave
     CommandStop
     CommandsFolder
+    CommandSection { ix: u64 }
     CommandEdit { ix: u64 }
     CommandOpen { ix: u64 }
     CommandRemove { ix: u64 }

@@ -1,6 +1,6 @@
 namespace blood_type
 
-pub const VERSION: str = "0.2.19"
+pub const VERSION: str = "0.2.21"
 pub const PAGE_ROWS: u64 = 60
 pub const CHOICE_TERMINAL: str = "blood-type:terminal"
 pub const NAMES_CAP: u64 = 250_000
@@ -128,6 +128,7 @@ pub struct Look {
     theme: ThemeChoice = ThemeChoice.Auto
     scale: f64 = 1.0
     text_scale: f64 = 1.0
+    compact: f64 = 0.0
     opacity: f64 = 1.0
     radius: f64 = 12.0
     dark: Paint = Paint {}
@@ -187,6 +188,7 @@ pub struct Settings {
     learn: bool = true
     pointer_follows: bool = true
     show_preview: bool = true
+    split: f64 = 0.5
     start_at_login: bool = false
     skin_tone: u8 = 0
     recent_emoji: Vec<str> = []
@@ -203,8 +205,9 @@ pub struct Settings {
     computers: Vec<Computer> = []
     history: bool = true
     click_opens: bool = false
-    starters: Vec<str> = ["emoji", "clipboard", "message", "send", "agents", "prompts", "more"]
+    starters: Vec<str> = ["emoji", "clipboard", "message", "agents", "prompts", "more"]
     starters_grown: bool = false
+    commands_folded: Vec<str> = []
 }
 
 @derive(std.Json, std.Eq, std.Show)
@@ -434,6 +437,7 @@ pub enum ChatWord {
     Held { text: str }
     Lost { why: str }
     Failed { why: str }
+    Told { text: str }
     Sent
 }
 
@@ -468,7 +472,8 @@ pub shareable service Chats {
     fn maker() -> ChatMaker
     fn shell_places() -> Vec<ChatPlace>
     fn devices() -> Vec<ChatPlace>
-    fn hand(place: ChatPlace, text: str) fails { Trouble }
+    fn people() -> Vec<ChatPlace>
+    fn hand(place: ChatPlace, text: str) -> ChatWord fails { Trouble }
     fn claude_places() -> ChatList
     fn claude_open() -> ChatList
     fn app_places() -> Vec<ChatPlace>
@@ -518,7 +523,8 @@ pub layer Chats.None: Chats {
     fn present() -> bool { false }
     fn shell_places() -> Vec<ChatPlace> { [] }
     fn devices() -> Vec<ChatPlace> { [] }
-    fn hand(_place: ChatPlace, _text: str) fails { Trouble } { fail .Unsupported { what: "sending to a device" } }
+    fn people() -> Vec<ChatPlace> { [] }
+    fn hand(_place: ChatPlace, _text: str) -> ChatWord fails { Trouble } { fail .Unsupported { what: "sending to a device" } }
     fn claude_places() -> ChatList { ChatList {} }
     fn claude_open() -> ChatList { ChatList {} }
     fn app_places() -> Vec<ChatPlace> { [] }

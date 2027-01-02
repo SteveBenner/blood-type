@@ -1,43 +1,5 @@
 namespace blood_type
 
-pub fn updates_stops(s: State) -> Vec<Act> {
-    let out: Vec<Act> = [.UpdateCheck]
-    if s.release.offer is .Some(_) { out.push(.UpdateShow) }
-    out.push(.UpdateAuto)
-    out.push(.UpdatePage)
-    out
-}
-
-priv fn updates_words(s: State) -> str {
-    match s.release.stage {
-        .Checking => "Looking for a newer version.",
-        .Downloading | .Verifying | .Installing => "An update is on its way.",
-        .Offered | .Failed => "A newer version is available.",
-        .Current => "This is the newest version.",
-        .Idle => if s.release.missed.is_empty() { "Not checked yet." } else { s.release.missed.clone() },
-    }
-}
-
 pub fn draw_updates(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
-    settings_text(k, mut v, "Updates", .Title, k.text, 0.0, 24.0, 400.0, .Left)
-    let y = settings_group(k, mut v, 52.0, "BloodType")
-    let y1 = settings_row(k, mut v, y, "Version $VERSION", updates_words(s), 480.0)
-    let busy = s.release.stage == .Checking || release_is_working(s) || !s.release.allowed
-    let _ = settings_quiet_right(s, k, mut v, .UpdateCheck, "Check now", 672.0, y + 12.0, .Quiet, busy, k.canvas, "")
-    let next = y1
-    if s.release.offer is .Some(offer) {
-        let about = if offer.version == s.shared.settings.skipped_release { "Skipped. Released ${release_day(offer.published_at)}." } else { "Released ${release_day(offer.published_at)}." }
-        next = settings_row(k, mut v, y1, "BloodType ${offer.version}", about, 480.0)
-        let w = settings_button_width(k, mut v, "Show the update", .Primary)
-        settings_button(s, k, mut v, .UpdateShow, "Show the update", 672.0 - w, y1 + 10.0, w, .Primary, false, k.canvas, "")
-    }
-    let last = if s.release.checked_at.is_empty() { "Not yet" } else { s.release.checked_at.clone() }
-    let y2 = settings_row(k, mut v, next, "Last check", if s.release.missed.is_empty() || s.release.stage == .Idle { last } else { "$last. ${s.release.missed}" }, 640.0)
-    let g = settings_group(k, mut v, y2, "Checking")
-    let y3 = settings_row(k, mut v, g, "Check for updates automatically", if s.release.allowed { "When BloodType starts, and every hour after that." } else { "Switched off for this computer." }, 560.0)
-    settings_switch(s, k, mut v, .UpdateAuto, s.shared.settings.check_updates && s.release.allowed, 636.0, g + 16.0, !s.release.allowed, k.canvas)
-    let y4 = settings_row(k, mut v, y3, "All releases", "On GitHub, with the source.", 480.0)
-    let _ = settings_quiet_right(s, k, mut v, .UpdatePage, "Open the page", 672.0, y3 + 12.0, .Quiet, false, k.canvas, "")
-    settings_text(k, mut v, "BloodType asks GitHub for its newest release and sends nothing about you or your files.", .Meta, k.text_quiet, 0.0, y4 + 16.0, 672.0, .Left)
-    settings_text(k, mut v, "A download is installed only when its signature and its checksum are right.", .Meta, k.text_quiet, 0.0, y4 + 36.0, 672.0, .Left)
+    draw_github_updates(s, k, mut v, "BloodType", VERSION)
 }

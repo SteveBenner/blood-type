@@ -1,7 +1,7 @@
 schema: bstack.design/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.19
+version: 0.2.21
 surface: launcher panel, preview, emoji grid, settings window, and tray menu
 renderer: "Blood 0.0.26 with its ui package. Native GPU window. No HTML, no CSS, no browser."
 recorded_at: "2026-12-30"
@@ -12,7 +12,7 @@ read_line: "Read: a launcher for one person at a keyboard, doing find and open i
 
 record:
   id: blood-type-surface
-  feature: "BloodType 0.2.19: launcher panel, commands and ready-made searches with their settings page, a welcome page at the first start, history of what was typed, agents on other computers, calculator, platelets and their settings page, saved prompts and their settings page, list of open agents, questions from agents, messages to Claude Code and Codex, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
+  feature: "BloodType 0.2.21: launcher panel, commands and ready-made searches with their settings page, a welcome page at the first start, history of what was typed, agents on other computers, calculator, platelets and their settings page, saved prompts and their settings page, list of open agents, questions from agents, messages to Claude Code and Codex, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
   app: blood-type
   surface: "surface/"
   profile: native-blood-ui
@@ -259,7 +259,8 @@ geometry:
     note: "Below, y is measured from the panel's top."
     edge: {width: 1, side: inside, role: edge}
     list: {rect: [0, 0, 400, 364], inset: 6, rows_visible: 8}
-    divider: {x: 400, from_y: 1, to_y: 364, width: 1, role: hairline}
+    divider: {x: 400, from_y: 1, to_y: 364, width: 1, role: hairline, drag: "x from 280 to 500. 11 wide to hit. A handle of 3 by 44 in text_quiet under the pointer, in match_mark while it is held. A double click returns to 400. All x values of the list and the preview in this file are those at 400", share: split}
+    compactness: {field: look.compact, at_full: {row: 33, heading: 21, cell: 40, menu_item: 21, line_step: "88 percent"}, unchanged: "the bar, the footer, and the frame of the panel"}
     preview: {rect: [401, 0, 399, 364]}
     footer: {rect: [0, 364, 800, 36], line_on_top: {width: 1, role: hairline}}
   row:
@@ -280,6 +281,7 @@ geometry:
   footer_parts:
     settings_glyph: {rect: [22, 374, 16, 16], target: [16, 368, 28, 28]}
     note: {x: 54, x_after_glyph: 74, max_width: 412, longer: "cut at the end, with a tooltip"}
+    send: {place: "left of the hints, 16 apart", height: 28, ground: selected, glyph: "paper plane, 16, sky", word: Send, caps: [Shift, enter], narrow: "without the caps", exists: "only while the field has text, in the search and after >"}
     hints: {right: 782, cap_height: 20, cap_min_width: 20, cap_padding: 6, cap_to_cap: 4, cap_to_word: 8, between: 16}
   emoji:
     cell: 48
@@ -465,6 +467,7 @@ keyboard:
     - {keys: "Ctrl+Home, Ctrl+End", does: "First row, or last loaded row"}
     - {keys: "Down on an empty field", does: "Show running and recent"}
     - {keys: Enter, does: "The action word. On a folder: browse it"}
+    - {keys: "Shift+Enter", does: "Send what is typed: the list of places opens with the same words"}
     - {keys: "Ctrl+Enter", does: "Show in folder. On a folder: open it in the file manager"}
     - {keys: "Alt+Enter", does: "Copy path. In the grid, where Enter inserts: copy"}
     - {keys: "Shift+F10", does: "Open the menu of the selected result. In the menu: Up, Down, Enter, and Escape"}
@@ -529,8 +532,8 @@ settings:
     strip: {rect: [0, 184, 672, 56], radius: 6, glyph: [12, 194, 16], title_y: 192, help_y: 214, count_right: 660, fits: "ok: edge, glyph, and count, over 0.16 of ok on control", over: "the same in warn, with the names of the buttons that do not fit", none: "control, no edge"}
     meter: {rect: [0, 252, 672, 8], radius: 4, parts: "One per chosen button, as wide as its share of the room, in its own hue. Those that do not fit are in warn, after a 2 wide mark at the end of the room"}
     rows: {from: 316, each: 52, key: [0, 12, 28, 28], text_x: 44, tag_right: 620, switch_right: 672, key_color: "the hue of the button while it is on, warn when it does not fit, text_quiet when off"}
-    hues: {Emoji: pink, Clipboard: teal, Message: blue, Send: sky, Agents: green, Prompts: violet, History: coral, Folders: lime, More: gold}
-    drawn_keys: {Send: "the paper plane glyph in the key cap", More: "three dots in the key cap, without a word, always last"}
+    hues: {Emoji: pink, Clipboard: teal, Message: blue, Agents: green, Prompts: violet, History: coral, Folders: lime, More: gold}
+    drawn_keys: {More: "three dots in the key cap, without a word, always last"}
 
   appearance:
     header: {title: Appearance, right: "quiet button: Open panel"}
@@ -548,6 +551,7 @@ settings:
           - {label: Theme, description: "Auto follows the system. It is dark now.", control: "segmented 80 each", options: [Auto, Dark, Light], field: look.theme, default: Auto}
           - {label: Interface size, description: "Everything in BloodType grows or shrinks together.", control: slider, range: [80, 160], step: 5, unit: "%", field: look.scale, default: 100, applies: "on release, so the slider does not move under the pointer"}
           - {label: Text size, description: "Only the text in the bar, the results, and the previews.", control: slider, range: [50, 150], step: 5, unit: "%", field: look.text_scale, default: 100, applies: "while the slider moves. The settings window keeps its own text size"}
+          - {label: Compactness, description: "Moves rows, lines, emoji, and menu items closer together.", control: slider, range: [0, 100], step: 5, unit: "%", field: look.compact, default: 0, applies: "while the slider moves. The settings window keeps its spacing"}
           - {label: Opacity, description: "How solid the panel is. Text always stays solid.", control: slider, range: [70, 100], step: 1, shift_step: 5, unit: "%", field: look.opacity, default: 100}
           - {label: Corner radius, control: slider, range: [0, 20], step: 1, field: look.radius, default: 12}
       - title: Opening

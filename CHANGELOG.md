@@ -2,6 +2,23 @@
 
 This project follows semantic versioning.
 
+## [0.2.21] - 2027-01-01
+
+### Added
+- A Send button at the bottom right while you type. Click it or press Shift+Enter, choose the place, and press Enter.
+- Send lists your people and the other computers on your network, when Aorta is installed. Aorta delivers by Telegram, iMessage, or as a text file, and BloodType shows what Aorta reports.
+- Drag the line between the results and the preview to give one of them more room. A double click makes equal halves again.
+- A Compactness slider on the Appearance page moves rows and lines closer together, so more results fit.
+- The sections of the Commands page fold, and stay folded after a restart.
+
+### Changed
+- The empty bar no longer has a Send button. `send:` still works.
+
+## [0.2.20] - 2027-01-01
+
+### Fixed
+- If you move or delete BloodType while it runs on macOS, the updater now explains how to reopen it from Applications and keeps the previous version available.
+
 ## [0.2.19] - 2027-01-01
 
 ### Added
