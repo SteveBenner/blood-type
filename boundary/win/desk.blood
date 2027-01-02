@@ -273,6 +273,10 @@ pub layer blood_type.Desk.Win(move env: std.sys.EnvMap): blood_type.Desk needs {
 
     fn can_insert() -> bool { false }
 
+    fn can_paste() -> bool { false }
+
+    fn paste(_text: str) fails { blood_type.Trouble } { fail .Unsupported { what: "pasting into other windows on Windows" } }
+
     fn insert(_text: str) fails { blood_type.Trouble } { fail .Unsupported { what: "typing into other windows on Windows" } }
 
     fn start_at_login(on: bool) fails { blood_type.Trouble } { set_login(env, on)? }

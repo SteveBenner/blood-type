@@ -2,13 +2,14 @@ namespace blood_type
 
 priv const ROWS_FRESH_MS: u64 = 1_500
 
-pub fn rows_own(s: blood_type.State) -> bool { s.panel.mode is .Prompts || s.panel.mode is .Agents || s.panel.mode is .Ring || s.panel.mode is .Make || s.panel.mode is .Past }
+pub fn rows_own(s: blood_type.State) -> bool { s.panel.mode is .Prompts || s.panel.mode is .Agents || s.panel.mode is .Ring || s.panel.mode is .Make || s.panel.mode is .Past || s.panel.mode is .More }
 
 priv fn rows_groups(s: blood_type.State) -> Vec<RowGroup> {
     if s.panel.mode is .Prompts { return [RowGroup { title: "", rows: prompt_rows(s.shared.prompts.view_of(), panel_typed(s), s.shared.chats, s.wall_s) }] }
     if s.panel.mode is .Past { return [RowGroup { title: "", rows: typed_rows(s.shared.typed.view_of(), panel_typed(s), s.wall_s, s.shared.settings.history) }] }
     if s.panel.mode is .Ring && ring_open(s) is .Some(ring) { return [ring_writing(ring, s.panel.field.value)] }
     if s.panel.mode is .Make { return [RowGroup { title: "", rows: forge_rows(panel_typed(s), s.shared.forge, [one.platelet.clone() for one in s.shared.platelets_own if one.faults.is_empty()], s.shared.chats) }] }
+    if s.panel.mode is .More { return [RowGroup { title: "", rows: starters_rows(s.shared.settings.starters.view_of(), s.shared.clips, s.shared.chats, s.panel.starters_fit, panel_typed(s)) }] }
     let out: Vec<RowGroup> = []
     if panel_typed(s).is_empty() { for one in s.shared.rings { out.push(ring_group(one)) } }
     if s.panel.mode is .Ring { return out }
@@ -32,7 +33,7 @@ priv fn rows_place_own(mut s: blood_type.State, held: str) {
     let leads: Vec<Row> = []
     let headings: Vec<PanelHeading> = []
     let tops: Vec<f32> = []
-    let y: f32 = if s.panel.mode is .Prompts || s.panel.mode is .Make || s.panel.mode is .Past { 6.0 } else { 0.0 }
+    let y: f32 = if s.panel.mode is .Prompts || s.panel.mode is .Make || s.panel.mode is .Past || s.panel.mode is .More { 6.0 } else { 0.0 }
     for group in rows_groups(s) {
         if !group.title.is_empty() {
             headings.push(PanelHeading { y, title: group.title.clone() })
@@ -61,7 +62,7 @@ pub fn rows_find_own(mut s: blood_type.State) {
     let now = std.num.max(s.shared.now_ns, 1u64)
     if s.panel.mode is .Agents {
         send_ask(mut s, now)
-    } else if s.panel.mode is .Ring || s.panel.mode is .Make {
+    } else if s.panel.mode is .Ring || s.panel.mode is .Make || s.panel.mode is .More {
         s.panel.holding = false
     } else if s.panel.mode is .Past {
         if s.panel.typed_at == 0u64 || !panel_within(now, s.panel.typed_at, ROWS_FRESH_MS) {

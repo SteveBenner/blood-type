@@ -7,7 +7,26 @@ fn chat_trouble(before: str, list: ChatList) -> str {
     before.clone()
 }
 
-fn chat_find(mail: Mail) needs { Chats, std.sys.Net } {
+fn chat_hands() -> Vec<ChatPlace> needs { Desk } {
+    let out: Vec<ChatPlace> = []
+    if Desk.can_paste() { out.push(hand_paste()) }
+    out.push(hand_copy())
+    out
+}
+
+fn chat_hand(mail: Mail, place: ChatPlace, text: str, way: ChatWay) needs { Chats, Desk, std.sys.Net } fails { Trouble } {
+    if way is .Insert {
+        Desk.paste(text)?
+        return
+    }
+    Chats.hand(place, text)?
+    mail.answer(.ChatHeard { news: ChatNews { id: place.id.clone(), word: .Sent } })
+}
+
+fn chat_find(mail: Mail) needs { Chats, Desk, std.sys.Net } {
+    mail.answer(.ChatsFound { places: Chats.shell_places(), from: .Own, done: false, trouble: "" })
+    mail.answer(.ChatsFound { places: chat_hands(), from: .Hand, done: false, trouble: "" })
+    mail.answer(.ChatsFound { places: Chats.devices(), from: .Hand, done: false, trouble: "" })
     let claude = Chats.claude_places()
     let trouble = chat_trouble("", claude)
     mail.answer(.ChatsFound { places: claude.places.clone(), from: .Claude, done: false, trouble: trouble.clone() })
@@ -17,11 +36,11 @@ fn chat_find(mail: Mail) needs { Chats, std.sys.Net } {
     mail.answer(.ChatsFound { places: codex.places.clone(), from: .Codex, done: true, trouble })
 }
 
-fn chat_send(mail: Mail, d: TripwireDesk, at: Places, place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) needs { Chats, std.sys.Fs, std.sys.Clock, std.sys.Net } {
-    let sent: Result<(), Trouble> = if way is .Relay { try Chats.relay(place, text) } else { try Chats.begin(place, text, way, startup) }
+fn chat_send(mail: Mail, d: TripwireDesk, at: Places, place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) needs { Chats, Desk, std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let sent: Result<(), Trouble> = if place.road is .Hand { try chat_hand(mail, place, text, way) } else if way is .Relay { try Chats.relay(place, text) } else if way is .Run { try Chats.run(place, text) } else { try Chats.begin(place, text, way, startup) }
     match sent {
         .Ok(_) => {
-            if d.flight.on && !(way is .Fill) { flight_keep(d.host, at, [flight_note("sent", place, text)]) }
+            if d.flight.on && !(place.tool is .Messenger) && !(place.road is .Hand) && !(way is .Fill) { flight_keep(d.host, at, [flight_note("sent", place, text)]) }
             mail.answer(.ChatSent { place: place.clone(), way })
         }
         .Err(why) => {
@@ -56,6 +75,8 @@ fn chat_raise(mail: Mail, at: Places, place: ChatPlace, holder: ChatHolder, star
 }
 
 pub fn chat_lane(mail: Mail, at: Places, host: PlateletHost) needs { Chats, Desk, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    mail.answer(.ChatsFound { places: Chats.shell_places(), from: .Own, done: false, trouble: "" })
+    let _ = Desk.can_paste()
     let d = TripwireDesk { host: host.clone(), held: tripwires_load(host) }
     mail.answer(.TripwiresSeen { held: d.held.clone() })
     rings_look(mail, mut d, at)

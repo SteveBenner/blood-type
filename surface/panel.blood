@@ -81,6 +81,12 @@ pub fn panel_file_glyph(name: str) -> Glyph {
 pub fn row_glyph(name: str) -> Glyph {
     match name {
         "app" => .App,
+        "agents" => .Agents,
+        "clipboard" => .Clipboard,
+        "dots" => .Dots,
+        "emoji" => .Emoji,
+        "past" => .Past,
+        "send" => .Send,
         "chat" => .Chat,
         "code" => .Code,
         "date" => .Date,
@@ -109,7 +115,7 @@ pub fn panel_kind_glyph(entry: Entry) -> Glyph {
         .Emoji => .Emoji,
         .Action => if entry.id == ACTION_WEB { .Search } else { .Action },
         .Clip => .Clipboard,
-        .Chat => .Chat,
+        .Chat => if entry.id == HAND_PASTE { .Paste } else if entry.id == HAND_COPY { .Copy } else if entry.id.starts_with("hand ") { .Device } else { .Chat },
         .Math => .Math,
         .Row => row_glyph(entry.icon),
     }
@@ -636,6 +642,7 @@ priv fn panel_mode_glyph(mode: Mode) -> Glyph {
         .Ring => .Chat,
         .Make => .Platelet,
         .Past => .Past,
+        .More => .Dots,
     }
 }
 
@@ -651,6 +658,7 @@ priv fn panel_placeholder(mode: Mode) -> str {
         .Ring => "Pick an answer, or search as usual",
         .Make => "Say what you want",
         .Past => "Search what you typed",
+        .More => "Search the starter actions",
     }
 }
 
@@ -666,50 +674,64 @@ priv fn panel_mode_word(mode: Mode) -> str {
         .Ring => "",
         .Make => "New platelet",
         .Past => "History",
+        .More => "More",
     }
 }
 
 pub struct StarterFit {
     widths: Vec<f32>
     shown: u64
+    more: bool = false
     room: f32
     used: f32
 }
 
 pub fn starter_fit(k: Kit, mut v: ui.View<blood_type.Msg>, starters: [Starter], wide: f32) -> StarterFit {
-    let room = std.f32.max(0.0, wide - k.u(88.0 + k.grown(280.0)))
+    let room = std.f32.max(0.0, wide - k.u(88.0 + k.grown(264.0)))
     let widths: Vec<f32> = []
     let shown: u64 = 0
     let used: f32 = 0.0
-    for one in starters {
-        let width = k.cap_width(mut v, one.mark) + k.u(8.0) + k.width(mut v, one.word, .Meta)
-        if widths.len() > 0 { used += k.u(16.0) }
+    let more = starters.len > 0 && starters[starters.len - 1].id == STARTERS_MORE
+    let plain = if more { starters.len - 1 } else { starters.len }
+    let tail = if more { k.cap_tall() + (if plain > 0 { k.u(16.0) } else { 0.0 }) } else { 0.0 }
+    for i in 0..plain {
+        let width = starter_cap(k, mut v, starters[i]) + k.u(8.0) + k.width(mut v, starters[i].word, .Meta)
+        if i > 0 { used += k.u(16.0) }
         used += width
-        if shown == widths.len() && used <= room { shown += 1 }
+        if shown == i && used + tail <= room { shown += 1 }
         widths.push(width)
     }
-    StarterFit { widths, shown, room, used }
+    if more { widths.push(k.cap_tall()) }
+    StarterFit { widths, shown, more, room, used: used + tail }
+}
+
+priv fn starter_cap(k: Kit, mut v: ui.View<blood_type.Msg>, one: Starter) -> f32 { if one.drawn { k.cap_tall() } else { k.cap_width(mut v, one.mark) } }
+
+priv fn starters_seats(fit: StarterFit) -> Vec<u64> {
+    let out: Vec<u64> = [i for i in 0..fit.shown]
+    if fit.more { out.push(fit.widths.len() - 1) }
+    out
 }
 
 priv fn starters_wide(k: Kit, fit: StarterFit) -> f32 {
     let total: f32 = 0.0
-    for i in 0..fit.shown { total += fit.widths[i] + (if i > 0 { k.u(16.0) } else { 0.0 }) }
+    for i in starters_seats(fit) { total += fit.widths[i] + (if total > 0.0 { k.u(16.0) } else { 0.0 }) }
     total
 }
 
 priv fn starters_draw(k: Kit, mut v: ui.View<blood_type.Msg>, starters: [Starter], fit: StarterFit, right: f32, over: str, live: bool) {
     let x = right - starters_wide(k, fit)
-    for i in 0..fit.shown {
+    for i in starters_seats(fit) {
         let one = starters[i].clone()
         let width = fit.widths[i]
-        let lead = k.cap_width(mut v, one.mark) + k.u(8.0)
-        let id = "hint ${one.mark}"
+        let lead = starter_cap(k, mut v, one) + k.u(8.0)
+        let id = if one.id == STARTERS_MORE { "more ${fit.shown}" } else { "hint ${one.mark}" }
         let ink = if over == id { k.text } else { k.text_quiet }
         k.placed(mut v, "way$i", ui.Rect.new(x, k.u(14.0), width, k.u(28.0)), ui.Style {}, { mut v =>
             k.place(mut v, "cap", ui.Rect.new(0.0, (k.u(28.0) - k.cap_tall()) / 2.0, lead - k.u(8.0), k.cap_tall()), ui.Style {}) { mut v =>
-                k.cap(mut v, "key", one.mark, false)
+                if one.drawn { k.cap_glyph(mut v, "key", row_glyph(one.icon), if over == id { k.text } else { k.soft }) } else { k.cap(mut v, "key", one.mark, false) }
             }
-            k.ink(mut v, one.word, .Meta, ink, ui.Rect.new(lead, k.u(6.0), width - lead + 1.0, k.u(16.0)), .Left, .Right)
+            if one.id != STARTERS_MORE { k.ink(mut v, one.word, .Meta, ink, ui.Rect.new(lead, k.u(6.0), width - lead + 1.0, k.u(16.0)), .Left, .Right) }
         }, { mut v => if live { panel_listen(mut v, id) } })
         x += width + k.u(16.0)
     }
@@ -778,7 +800,7 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
         } else if failed {
             k.glyph(mut v, "glyph", .Warn, k.u(20.0), k.warn)
         } else {
-            k.glyph(mut v, "glyph", panel_mode_glyph(mode), k.u(20.0), k.text_quiet)
+            k.glyph(mut v, "glyph", if send_wide(s) { Glyph.Send } else { panel_mode_glyph(mode) }, k.u(20.0), k.text_quiet)
         }
     }
     let to = send_target(s)
@@ -787,7 +809,7 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
     let starters = starters_chosen(s.shared.settings.starters.view_of(), s.shared.clips, s.shared.chats)
     let fit = starter_fit(k, mut v, starters.view_of(), wide)
     let ways_from = right - starters_wide(k, fit) - k.u(16.0)
-    let ways = empty && mode is .All && fit.shown > 0
+    let ways = empty && mode is .All && !starters.is_empty() && (fit.shown > 0 || fit.more)
     let end: f32 = if ways { ways_from } else if empty && mode is .All { right } else if target.is_empty() { wide - k.u(140.0) } else { wide - k.u(76.0) - k.width(mut v, target, .Meta) }
     let clear = ui.Color.clear()
     let ink = if empty { k.placeholder } else { k.text }
@@ -811,7 +833,7 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
         starters_draw(k, mut v, starters.view_of(), fit, right, s.panel.over, true)
         return
     }
-    let word = if waited && s.shared.reduced { "Loading" } else if target.is_empty() { if s.panel.send.prompt.is_empty() { panel_mode_word(mode) } else { k.fit(mut v, "Send “${s.panel.send.prompt}”", .Meta, k.u(190.0), .Middle) } } else { target }
+    let word = if waited && s.shared.reduced { "Loading" } else if target.is_empty() { if s.panel.send.prompt.is_empty() { (if send_wide(s) { "Send" } else { panel_mode_word(mode) }) } else { k.fit(mut v, "Send “${s.panel.send.prompt}”", .Meta, k.u(190.0), .Middle) } } else { target }
     let across = k.width(mut v, word, .Meta)
     if across > 0.0 {
         k.ink(mut v, word, .Meta, k.text_quiet, ui.Rect.new(wide - k.u(56.0) - across, k.u(20.0), across, k.u(16.0)), .Right, .Right)

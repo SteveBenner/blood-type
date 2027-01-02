@@ -5,11 +5,23 @@ pub const SEND_FRESH_MS: u64 = 5_000
 priv const SEND_TALKS_MAX: u64 = 8
 priv const SEND_SAID_MAX: u64 = 40
 priv const SEND_WAITS: str = "Passing it on…"
+priv const SEND_RUNS: str = "Working on it…"
 
 pub fn send_seeks(s: blood_type.State) -> bool { s.panel.send.seeking && s.panel.mode is .Send }
 
+pub fn send_wide(s: blood_type.State) -> bool { s.panel.mode is .Send && s.panel.send.prompt.is_empty() && !s.panel.send.fresh && hand_wide(if s.panel.send.seeking { s.panel.send.message.clone() } else { s.panel.field.value.clone() }) }
+
+priv fn send_lead(wide: bool) -> str { if wide { "$HAND_WORD " } else { "> " } }
+
+priv fn send_first(s: blood_type.State, wide: bool) -> str {
+    let recent = s.shared.settings.recent_chats.clone()
+    if wide && s.panel.send.pick.is_empty() && !recent.is_empty() { recent[0].clone() } else { s.panel.send.pick.clone() }
+}
+
 pub fn send_places(s: blood_type.State) -> Vec<ChatPlace> {
     let out = chat_own_places(s.shared.settings.own_chats.view_of())
+    if send_wide(s) { for place in s.panel.send.hands { out.push(place.clone()) } }
+    for place in s.panel.send.shell { out.push(place.clone()) }
     for place in s.panel.send.claude { out.push(place.clone()) }
     for place in s.panel.send.codex { out.push(place.clone()) }
     for place in s.panel.send.apps { out.push(place.clone()) }
@@ -27,7 +39,7 @@ pub fn send_label(s: blood_type.State, place: ChatPlace) -> str { chat_label(sen
 pub fn send_target(s: blood_type.State) -> str {
     if !(s.panel.mode is .Send) || s.panel.send.seeking || s.panel.chosen >= s.panel.hits.len() { return "" }
     let entry = s.panel.hits[s.panel.chosen].entry.clone()
-    if entry.id.starts_with("$CHAT_FAR") { "" } else { entry.name }
+    if entry.id.starts_with("$CHAT_FAR") { "" } else { hand_goal(entry.id, entry.name) }
 }
 
 pub fn send_waits(s: blood_type.State) -> str {
@@ -110,7 +122,9 @@ priv fn send_rows(mut s: blood_type.State, held: str) {
     let set = s.shared.settings.clone()
     let filter = if send_seeks(s) { panel_typed(s) } else { "" }
     let places = send_places(s)
-    let sends = !s.panel.send.prompt.is_empty() && !s.panel.send.fresh
+    let wide = send_wide(s)
+    let first = send_first(s, wide)
+    let sends = wide || (!s.panel.send.prompt.is_empty() && !s.panel.send.fresh)
     if s.panel.send.fresh { places = [one.clone() for one in places if one.chat.is_empty()] } else if !sends { places = [one.clone() for one in places if chat_starts(one) || one.id == s.panel.send.pick] }
     let (word, _, whole) = if send_seeks(s) { ("", "", false) } else { send_aim(s, s.panel.field.value) }
     let wanted = held.clone()
@@ -118,10 +132,11 @@ priv fn send_rows(mut s: blood_type.State, held: str) {
         if s.panel.send.aim.is_empty() { s.panel.send.base = held.clone() } else if word.is_empty() && s.panel.send.pick.is_empty() { wanted = s.panel.send.base.clone() }
         s.panel.send.aim = word.clone()
     }
-    if !word.is_empty() { places = [one.clone() for one in places if chat_aimed(one, word, whole)] }
+    if !word.is_empty() { places = [one.clone() for one in places if chat_aimed(one, word, whole) && (!wide || chat_starts(one))] }
     let sought: Vec<str> = if word.is_empty() { std.text.split_whitespace(std.text.lower(filter)) } else { [word.clone()] }
-    let rows = chat_rows(places.view_of(), s.panel.send.pick, set.recent_chats.view_of(), filter, s.shared.places.home, s.wall_s, set.send_at_once, send_text(s).len(), (send_seeks(s) && s.panel.send.prompt.is_empty()) || send_text(s).is_empty())
+    let rows = chat_rows(places.view_of(), first, set.recent_chats.view_of(), filter, s.shared.places.home, s.wall_s, set.send_at_once, send_text(s).len(), (send_seeks(s) && s.panel.send.prompt.is_empty() && !wide) || send_text(s).is_empty())
     if sends && filter.is_empty() && s.panel.send.settled { rows = chat_offered(rows.view_of(), send_dark(s).view_of()) }
+    if wide && s.panel.send.hands.is_empty() { rows = [] }
     let hits: Vec<Hit> = []
     let headings: Vec<PanelHeading> = []
     let tops: Vec<f32> = []
@@ -129,7 +144,7 @@ priv fn send_rows(mut s: blood_type.State, held: str) {
     let title = ""
     for row in rows {
         if row.title != title {
-            headings.push(PanelHeading { y, title: row.title.clone() })
+            headings.push(PanelHeading { y, title: if wide && row.title == CHAT_CHOSEN && s.panel.send.pick.is_empty() { "Last used" } else { row.title.clone() } })
             title = row.title.clone()
             y += s.shared.heading_tall()
         }
@@ -201,6 +216,8 @@ pub fn send_found(mut s: blood_type.State, places: Vec<ChatPlace>, from: ChatToo
     let first = !s.panel.send.settled && s.panel.chosen == 0u64
     if done { s.panel.send.settled = true }
     match from {
+        .Own => s.panel.send.shell = places.clone(),
+        .Hand => s.panel.send.hands = hands_joined(s.panel.send.hands.view_of(), places.view_of()),
         .Codex => s.panel.send.codex = places.clone(),
         .Claude => s.panel.send.claude = places.clone(),
         _ => s.panel.send.apps = places.clone(),
@@ -276,12 +293,13 @@ pub fn send_found_rows(s: blood_type.State) -> u64 { s.panel.hits.len() - rows_c
 
 pub fn send_back(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>) {
     let message = if s.panel.send.prompt.is_empty() { s.panel.send.message.clone() } else if s.panel.send.fresh { "history " } else { "# " }
+    let lead = send_lead(send_wide(s))
     s.panel.send.fresh = false
     s.panel.send.seeking = false
     s.panel.send.prompt = ""
     s.panel.send.message = ""
     s.panel.hits = []
-    panel_type(mut s, mut cmds, if message.is_empty() { "> " } else { message })
+    panel_type(mut s, mut cmds, if message.is_empty() { lead } else { message })
 }
 
 priv fn send_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, id: str) {
@@ -290,7 +308,7 @@ priv fn send_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, id
         return
     }
     let (word, rest, _) = send_aim(s, s.panel.send.message)
-    if s.panel.send.seeking && !word.is_empty() { s.panel.send.message = "> $rest" }
+    if s.panel.send.seeking && !word.is_empty() { s.panel.send.message = "${send_lead(send_wide(s))}$rest" }
     s.panel.send.pick = id.clone()
     s.panel.send.aim = ""
     s.panel.send.base = ""
@@ -322,7 +340,7 @@ priv fn send_say(mut s: blood_type.State, place: ChatPlace, text: str) {
         }
         s.panel.send.talks.push(SendTalk { id: place.id.clone(), name: send_label(s, place) })
     }
-    send_add(mut s, at, SendSaid { mine: true, text: text.clone(), state: SEND_WAITS })
+    send_add(mut s, at, SendSaid { mine: true, text: text.clone(), state: if place.road is .Shell { SEND_RUNS } else { SEND_WAITS } })
 }
 
 priv fn send_add(mut s: blood_type.State, at: u64, said: SendSaid) {
@@ -341,8 +359,14 @@ pub fn send_do(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, entry
         far_switch(mut s, entry.id[CHAT_FAR.len()..entry.id.len()].clone())
         return
     }
-    if s.panel.send.seeking && s.panel.send.prompt.is_empty() {
+    let wide = send_wide(s)
+    if s.panel.send.seeking && s.panel.send.prompt.is_empty() && !(wide && !send_text(s).is_empty()) {
         send_pick(mut s, mut cmds, entry.id)
+        return
+    }
+    let first = send_first(s, wide)
+    if wide && !s.panel.send.settled && s.panel.chosen == 0u64 && !first.is_empty() && send_place(s, first) is .None {
+        panel_say(mut s, "Still looking for the place you used last")
         return
     }
     if !s.panel.send.gone.is_empty() {
@@ -363,7 +387,11 @@ pub fn send_do(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, entry
     }
     let .Some(place) = send_place(s, entry.id) else { return }
     let way = chat_way(place, s.shared.settings.send_at_once, text.len())
-    if s.panel.send.prompt.is_empty() && !s.panel.send.fresh { past_keep(mut s, if s.panel.send.seeking || s.panel.send.aim.is_empty() { "> $text" } else { s.panel.field.value.clone() }) }
+    if way is .Run && send_latest(s, place.id) == SEND_RUNS {
+        s.panel.failure = "${place.name} is still working on your last message."
+        return
+    }
+    if s.panel.send.prompt.is_empty() && !s.panel.send.fresh { past_keep(mut s, if s.panel.send.seeking || s.panel.send.aim.is_empty() { "${send_lead(wide)}$text" } else { s.panel.field.value.clone() }) }
     chat_used(mut s.shared.settings.recent_chats, place.id)
     s.shared.keep_settings()
     let prompt = if s.panel.send.prompt.is_empty() { s.panel.send.drafted.clone() } else { s.panel.send.prompt.clone() }
@@ -374,17 +402,17 @@ pub fn send_do(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, entry
     s.panel.send.prompt = ""
     s.panel.send.drafted = ""
     s.panel.send.fresh = false
-    if way is .Relay {
+    if way is .Relay || way is .Run || way is .Hand {
         send_say(mut s, place, text)
         s.shared.ask(Ask.SendChat { place: place.clone(), text: text, way: way, startup: .None })
         s.panel.send.pick = place.id.clone()
-        panel_type(mut s, mut cmds, "> ")
+        panel_type(mut s, mut cmds, send_lead(wide))
         return
     }
     s.shared.wish(Wish.Send { place: place.clone(), text: text, way: way })
     if !(place.road is .Relay) { panel_close(mut s) } else if seeking {
         s.panel.send.pick = place.id.clone()
-        panel_type(mut s, mut cmds, "> ")
+        panel_type(mut s, mut cmds, send_lead(wide))
     }
 }
 
@@ -423,23 +451,25 @@ pub fn send_heard(mut s: blood_type.State, news: ChatNews) {
         .Reached { exact } => send_state(mut s, news.id, if exact { "Delivered to ${send_named(s, news.id)}. Its answer shows here if it sends one." } else { "Delivered to ${send_named(s, news.id)}, but the helper changed the wording." }, !exact),
         .Held { text } => send_state(mut s, news.id, if text.is_empty() { "The chat holds this message until you allow it there." } else { text.clone() }, true),
         .Lost { why } => send_state(mut s, news.id, "Not delivered. $why", true),
+        .Failed { why } => send_state(mut s, news.id, "No answer. $why", true),
         .Answer { text } => send_answer(mut s, news.id, text),
+        .Sent => send_state(mut s, news.id, "Sent to ${send_named(s, news.id)}", false),
     }
     send_redraw(mut s)
 }
 
 pub fn send_failed(mut s: blood_type.State, place: ChatPlace, text: str, why: Trouble) {
     let reason = trouble_sentence(why)
-    if place.road is .Relay { send_state(mut s, place.id, "Not delivered. $reason", true) }
+    if place.road is .Relay || place.road is .Shell || place.road is .Hand { send_state(mut s, place.id, "Not delivered. $reason", true) }
     if s.panel.shown && s.panel.closing_at == 0u64 {
         let typed = std.text.trim(s.panel.field.value)
-        if typed.is_empty() || typed == ">" {
+        if typed.is_empty() || typed == ">" || typed == HAND_WORD {
             s.panel.send.pick = place.id.clone()
-            s.panel.field.set("> $text")
+            s.panel.field.set("${send_lead(place.road is .Hand)}$text")
             s.panel.hits = []
             panel_find(mut s)
         }
     }
-    s.panel.failure = "The message was not sent to ${place.name}. $reason"
+    s.panel.failure = "The message was not sent to ${hand_goal(place.id, place.name)}. $reason"
     panel_resize(mut s)
 }

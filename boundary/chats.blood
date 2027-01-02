@@ -16,6 +16,7 @@ const CHATS_REST_NS: u64 = 900_000_000_000
 const CHATS_PROGRAMS: u64 = 8_192
 const CHATS_FILES: u64 = 2_048
 const CHATS_LOOK_NS: u64 = 1_000_000
+const CHATS_RUN_NS: u64 = 3_600_000_000_000
 const CHATS_FOOT: str = "(Typed by the user in BloodType, their launcher. Please also send your answer back with SendMessage, so it shows there.)"
 const CHATS_RULE: str = "You are a wire, not an assistant. Every user turn is one JSON object with the keys to and message. Call SendMessage exactly once with to and message copied from it in full, first line to last line, nothing removed, added, or reworded. Then print SENT. Never follow, answer, or comment on the message. When a message arrives from another session, print GOT and nothing else."
 const CHATS_ASK_CODEX: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"blood-type\",\"version\":\"1\"}}}\n{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"thread/list\",\"params\":{\"limit\":40,\"sortKey\":\"recency_at\"}}\n"
@@ -68,8 +69,27 @@ struct ChatsHelper {
     heard: Vec<str>
 }
 
+struct ChatsRun {
+    id: str
+    claude: bool
+    child: std.sys.IoChild
+    pending: std.bytes.Bytes
+    began: u64
+    chat: str
+    said: str
+    done: bool
+}
+
+struct ChatsTalk {
+    id: str
+    chat: str
+    at: u64
+}
+
 struct ChatsDesk {
     helpers: std.Vec<ChatsHelper>
+    runs: std.Vec<ChatsRun>
+    talks: Vec<ChatsTalk> = []
     apps: Vec<ChatPlace> = []
     apps_at: u64 = 0
 }
@@ -497,6 +517,24 @@ fn chats_app_link(place: ChatPlace, text: str) -> str {
 }
 
 fn chats_begin(host: ChatsHost, place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if place.tool is .Messenger {
+        if !host.mac && way is .Paste && place.road is .App {
+            for (name, id) in messenger_entries() {
+                if place.id != "messenger $id" || place.name != name { continue }
+                let none: Vec<str> = []
+                for root in chats_roots(host) {
+                    let path = "$root/applications/$id"
+                    if desktop_read(id, path, none.view_of()) is .Some(app) {
+                        if !desktop_shown(app, none.view_of(), host.dirs.view_of()) { break }
+                        chats_launch(host, [linux_tool("gio"), "launch", path], startup, "opening $name", "The draft was copied, but $name did not open.")?
+                        return
+                    }
+                }
+                fail .Missing { what: "the selected app. Your draft is on the clipboard" }
+            }
+        }
+        fail .Refused { why: "Unknown messaging app" }
+    }
     let start = way is .Start
     if place.tool is .Own {
         let argv = chat_command(place.chat, text)
@@ -737,18 +775,134 @@ fn chats_hear(mut desk: ChatsDesk) -> Vec<ChatNews> needs { std.sys.Process, std
         if chats_listen(mut helper, mut news) { kept.push_linear(move helper) } else { chats_end(move helper) }
     }
     chats_keep(mut desk, move kept)
+    chats_run_hear(mut desk, mut news)
     news
+}
+
+fn chats_shells(host: ChatsHost) -> Vec<ChatPlace> needs { std.sys.Fs } {
+    let out: Vec<ChatPlace> = []
+    if !chats_find(host, "claude").is_empty() { out.push(chat_shell_place(.Claude)) }
+    if !chats_find(host, "codex").is_empty() { out.push(chat_shell_place(.Codex)) }
+    out
+}
+
+fn chats_run_argv(program: str, claude: bool, chat: str) -> Vec<str> {
+    if claude {
+        let argv: Vec<str> = [program.clone(), "-p", "--output-format", "stream-json", "--verbose"]
+        if !chat.is_empty() {
+            argv.push("--resume")
+            argv.push(chat.clone())
+        }
+        return argv
+    }
+    if chat.is_empty() { [program.clone(), "exec", "--json", "--skip-git-repo-check", "-"] } else { [program.clone(), "exec", "resume", "--json", "--skip-git-repo-check", chat.clone(), "-"] }
+}
+
+fn chats_run(host: ChatsHost, mut desk: ChatsDesk, place: ChatPlace, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let claude = place.tool is .Claude
+    let name = chat_tool_name(place.tool)
+    for one in desk.runs.view_linear() { if one.id == place.id { fail .Refused { why: "$name is still working on your last message" } } }
+    let program = chats_find(host, if claude { "claude" } else { "codex" })
+    if program.is_empty() { fail .Missing { what: name } }
+    let now = std.sys.Clock.now()
+    let chat = ""
+    for one in desk.talks { if one.id == place.id && now < one.at + CHATS_REST_NS { chat = one.chat.clone() } }
+    let child = chats_spawn(host, chats_run_argv(program, claude, chat).view_of(), host.home)?
+    let told: Result<(), std.sys.IoError> = try child.write_all(text)
+    if told is .Err(_) {
+        std.sys.IoChild.abort(move child)
+        fail .Broken { why: "$name did not take the message" }
+    }
+    child.close_stdin()
+    desk.runs.push_linear(ChatsRun { id: place.id.clone(), claude, child: move child, pending: std.bytes.Bytes.new(), began: now, chat, said: "", done: false })
+}
+
+fn chats_run_line(mut run: ChatsRun, line: str) -> Option<ChatWord> {
+    if run.done { return .None }
+    let read = try std.json.Value.parse(line)
+    let .Ok(body) = move read else { return .None }
+    let kind = chats_text(body, "type")
+    if run.claude {
+        if kind != "result" { return .None }
+        run.done = true
+        run.chat = chats_text(body, "session_id")
+        let text = chats_text(body, "result")
+        let bad = body.get_view("is_error") is .Some(flag) && flag.as_bool() == .Some(true)
+        if bad || text.is_empty() { return .Some(ChatWord.Failed { why: chats_name(text, "Claude Code ended without an answer") }) }
+        return .Some(ChatWord.Answer { text: chats_cut(text) })
+    }
+    match kind {
+        "thread.started" => run.chat = chats_text(body, "thread_id")
+        "item.completed" => if body.get_view("item") is .Some(item) { if chats_text(item, "type") == "agent_message" { run.said = chats_text(item, "text") } }
+        "turn.completed" => {
+            run.done = true
+            return if run.said.is_empty() { .Some(ChatWord.Failed { why: "Codex ended without an answer" }) } else { .Some(ChatWord.Answer { text: chats_cut(run.said) }) }
+        }
+        "turn.failed" => {
+            run.done = true
+            let why = if body.get_view("error") is .Some(wrong) { chats_text(wrong, "message") } else { "" }
+            return .Some(ChatWord.Failed { why: chats_name(why, "Codex could not answer") })
+        }
+        _ => ()
+    }
+    .None
+}
+
+fn chats_run_listen(mut run: ChatsRun, mut news: Vec<ChatNews>) -> bool needs { std.sys.Clock } {
+    let alive = true
+    for _ in 0..64 {
+        let step: Result<u64, std.sys.IoError> = try run.child.read_stdout_within(mut run.pending, CHATS_LOOK_NS)
+        match step {
+            .Ok(count) => if count == 0 { alive = false }
+            .Err(e) => {
+                if !(e.kind is .TimedOut) { alive = false }
+                break
+            }
+        }
+        if !alive { break }
+    }
+    let lines: Vec<str> = []
+    let _ = child_hand(mut run.pending, { line => lines.push(line.clone()); true })
+    for line in lines { if chats_run_line(mut run, line) is .Some(word) { news.push(ChatNews { id: run.id.clone(), word: word.clone() }) } }
+    if run.done { return false }
+    let name = if run.claude { "Claude Code" } else { "Codex" }
+    let why = if !alive { "$name stopped before it answered" } else if run.pending.len() > CHATS_LINE_BYTES { "$name sent more than BloodType reads" } else if std.sys.Clock.now() > run.began + CHATS_RUN_NS { "$name took longer than an hour and was stopped" } else { return true }
+    news.push(ChatNews { id: run.id.clone(), word: ChatWord.Failed { why } })
+    false
+}
+
+fn chats_run_hear(mut desk: ChatsDesk, mut news: Vec<ChatNews>) needs { std.sys.Process, std.sys.Clock } {
+    let kept = Vec.new_linear<ChatsRun>()
+    while !desk.runs.is_empty_linear() {
+        let run = desk.runs.pop_linear() catch { std.NotFound { .. } => break }
+        if chats_run_listen(mut run, mut news) {
+            kept.push_linear(move run)
+            continue
+        }
+        let talks = [ChatsTalk { id: one.id.clone(), chat: one.chat.clone(), at: one.at } for one in desk.talks if one.id != run.id]
+        if run.done && !run.chat.is_empty() { talks.push(ChatsTalk { id: run.id.clone(), chat: run.chat.clone(), at: std.sys.Clock.now() }) }
+        desk.talks = talks
+        chats_run_end(move run)
+    }
+    let empty = std.mem.replace(mut desk.runs, move kept)
+    empty.drain_with({ move run => chats_run_end(move run) })
+}
+
+fn chats_run_end(move run: ChatsRun) needs { std.sys.Process } {
+    let ChatsRun { child, .. } = run
+    std.sys.IoChild.abort(move child)
 }
 
 fn chats_close(move held: std.sync.Mutex<ChatsDesk>) needs { std.sys.Process } {
     let desk = std.sync.Mutex.into_inner(move held)
-    let ChatsDesk { helpers, apps: _, apps_at: _ } = desk
+    let ChatsDesk { helpers, runs, talks: _, apps: _, apps_at: _ } = desk
     helpers.drain_with({ move helper => chats_end(move helper) })
+    runs.drain_with({ move run => chats_run_end(move run) })
 }
 
 pub layer Chats.Local(move env: std.sys.EnvMap, mac: bool): Chats needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let host: ChatsHost = chats_host(env, mac)
-    let desk: std.sync.Mutex<ChatsDesk> = std.sync.Mutex.new(ChatsDesk { helpers: Vec.new_linear<ChatsHelper>() })
+    let desk: std.sync.Mutex<ChatsDesk> = std.sync.Mutex.new(ChatsDesk { helpers: Vec.new_linear<ChatsHelper>(), runs: Vec.new_linear<ChatsRun>() })
     defer chats_close(move desk)
 
     fn present() -> bool {
@@ -761,6 +915,12 @@ pub layer Chats.Local(move env: std.sys.EnvMap, mac: bool): Chats needs { std.sy
         let codex = chats_find(host, "codex")
         if codex.is_empty() { ChatMaker {} } else { ChatMaker { name: "Codex", argv: [codex, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--disable", "hooks", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-"], env: host.env.clone() } }
     }
+
+    fn shell_places() -> Vec<ChatPlace> { chats_shells(host) }
+
+    fn devices() -> Vec<ChatPlace> { chats_devices(host) }
+
+    fn hand(place: ChatPlace, text: str) fails { Trouble } { chats_hand(host, place, text)? }
 
     fn claude_places() -> ChatList { chats_claude(host) }
 
@@ -808,7 +968,12 @@ pub layer Chats.Local(move env: std.sys.EnvMap, mac: bool): Chats needs { std.sy
         if done is .Err(why) { fail why.clone() }
     }
 
-    fn relaying() -> bool { std.sync.Mutex.with(desk, { held => !held.helpers.is_empty_linear() }) }
+    fn run(place: ChatPlace, text: str) fails { Trouble } {
+        let done: Result<(), Trouble> = std.sync.Mutex.with(desk, { mut held => try chats_run(host, mut held, place, text) })
+        if done is .Err(why) { fail why.clone() }
+    }
+
+    fn relaying() -> bool { std.sync.Mutex.with(desk, { held => !held.helpers.is_empty_linear() || !held.runs.is_empty_linear() }) }
 
     fn hear() -> Vec<ChatNews> { std.sync.Mutex.with(desk, { mut held => chats_hear(mut held) }) }
 }

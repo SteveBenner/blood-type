@@ -28,6 +28,7 @@ pub fn typed_add(lines: [TypedLine], text: str, at: i64) -> Vec<TypedLine> {
 
 priv fn typed_kind(text: str) -> (str, str) {
     if text.starts_with(">") { return ("Message", "chat") }
+    if hand_wide(text) { return ("Send", "send") }
     if text.starts_with(":") { return ("Emoji", "text") }
     if text.starts_with("/") || text.starts_with("~") { return ("Folder", "folder") }
     if text.starts_with("#") { return ("Prompts", "prompt") }
@@ -38,7 +39,7 @@ priv fn typed_kind(text: str) -> (str, str) {
 
 priv fn typed_row(one: TypedLine, wall_s: i64) -> Row {
     let (kind, icon) = typed_kind(one.text)
-    let said = if one.text.starts_with(">") { chat_text(one.text) } else { one.text.clone() }
+    let said = if one.text.starts_with(">") || hand_wide(one.text) { chat_text(one.text) } else { one.text.clone() }
     let shown = platelet_cut(std.text.join(std.text.split_whitespace(said), " "), 200)
     let parts: Vec<str> = [kind.clone(), chat_ago(one.at, wall_s)]
     if one.times > 1 { parts.push("${one.times} times") }

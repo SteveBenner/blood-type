@@ -8,17 +8,22 @@ priv const CHAT_LINK_APP: u64 = 14_000
 priv const CHAT_LINK_WEB: u64 = 6_000
 pub const CHAT_GROK_BUILD: str = "Grok Build"
 pub const CHAT_FAR: str = "far-on "
-priv const CHAT_NEW: str = "Start a new agent"
+pub const CHAT_CHOSEN: str = "Chosen"
+priv const CHAT_NEW: str = "Open in a new window"
+priv const CHAT_HERE: str = "Ask here"
+priv const CHAT_CLOUD: str = "In the cloud"
 priv const CHAT_RECENT_MAX: u64 = 12
 priv const CHAT_ROWS_MAX: u64 = 200
 priv const CHAT_OPEN_FIRST: u64 = 4
 
 pub fn chat_text(value: str) -> str {
     let typed = std.text.trim(value)
+    if hand_wide(typed) { return std.text.trim(typed[HAND_WORD.len()..typed.len()]) }
     if typed.starts_with(">") { std.text.trim(typed[1..typed.len()]) } else { typed }
 }
 
 priv fn chat_keys(place: ChatPlace) -> Vec<str> {
+    if place.tool is .Hand { return [] }
     if place.tool is .Own { return std.text.split_whitespace(std.text.lower(place.name)) }
     let out: Vec<str> = [match place.tool {
         .Claude => "claude"
@@ -26,6 +31,8 @@ priv fn chat_keys(place: ChatPlace) -> Vec<str> {
         .Grok => "grok"
         .Gemini => "gemini"
         .Antigravity => "antigravity"
+        .Messenger => std.text.lower(place.name)
+        .Hand => ""
         .Own => ""
     }]
     if place.tool is .Codex { out.push("chatgpt") }
@@ -86,7 +93,7 @@ pub fn chat_hue(label: str, value: str) -> Option<Hue> {
         "Working" => .Some(.Blue)
         "Idle" | "Open" => .Some(.Green)
         "In the background" | "Probably open" => .Some(.Teal)
-        "Command line" => .Some(.Teal)
+        "Command line" | "Terminal window" => .Some(.Teal)
         "Claude desktop app" | "ChatGPT desktop app" | "Desktop app" => .Some(.Violet)
         "claude.ai" | "chatgpt.com" | "grok.com" | "gemini.google.com" => .Some(.Sky)
         _ => .None
@@ -94,8 +101,11 @@ pub fn chat_hue(label: str, value: str) -> Option<Hue> {
 }
 
 pub fn chat_way(place: ChatPlace, at_once: bool, bytes: u64) -> ChatWay {
+    if place.tool is .Messenger { return .Paste }
     if place.tool is .Own { return .Start }
     match place.road {
+        .Hand => hand_way(place)
+        .Shell => .Run
         .Relay => if at_once { .Relay } else { .Paste }
         .Web => if (place.tool is .Claude || place.tool is .Grok) && bytes <= CHAT_LINK_WEB { .Fill } else { .Paste }
         .App => if (place.tool is .Grok && place.name != CHAT_GROK_BUILD) || (place.tool is .Antigravity && bytes > CHAT_LINK_WEB) { .Paste } else if place.chat.is_empty() && bytes <= CHAT_LINK_APP { .Fill } else { .Paste }
@@ -105,7 +115,9 @@ pub fn chat_way(place: ChatPlace, at_once: bool, bytes: u64) -> ChatWay {
 
 pub fn chat_verb(way: ChatWay) -> Verb {
     match way {
-        .Relay | .Start => .Send
+        .Relay | .Start | .Run | .Hand => .Send
+        .Insert => .Insert
+        .Copy => .Copy
         .Fill => .Fill
         .Paste => .Paste
     }
@@ -118,6 +130,8 @@ pub fn chat_tool_name(tool: ChatTool) -> str {
         .Grok => "Grok"
         .Gemini => "Gemini"
         .Antigravity => "Antigravity"
+        .Messenger => "Messaging app"
+        .Hand => "Send"
         .Own => "Your command"
     }
 }
@@ -125,6 +139,7 @@ pub fn chat_tool_name(tool: ChatTool) -> str {
 pub fn chat_road_name(place: ChatPlace) -> str {
     if place.tool is .Own { return "in a terminal" }
     if place.road is .Web { return "web" }
+    if place.road is .Hand { return "" }
     if place.road is .App { "app" } else { "command line" }
 }
 
@@ -134,7 +149,7 @@ priv fn chat_site(tool: ChatTool) -> str {
         .Codex => "chatgpt.com"
         .Grok => "grok.com"
         .Gemini => "gemini.google.com"
-        .Antigravity | .Own => ""
+        .Antigravity | .Own | .Messenger | .Hand => ""
     }
 }
 
@@ -146,11 +161,17 @@ pub fn chat_web_places() -> Vec<ChatPlace> {
     out
 }
 
+pub fn chat_shell_place(tool: ChatTool) -> ChatPlace {
+    ChatPlace { id: if tool is .Claude { "ask claude" } else { "ask codex" }, tool, road: .Shell, name: chat_tool_name(tool), folder: "" }
+}
+
 priv fn chat_new_kind(place: ChatPlace) -> str {
     match place.road {
+        .Shell => if place.tool is .Claude { "Command line · claude -p" } else { "Command line · codex exec" }
         .Web => chat_site(place.tool)
         .App => if place.tool is .Codex { "ChatGPT desktop app" } else if place.tool is .Claude { "Claude desktop app" } else { "Desktop app" }
-        .Relay | .Terminal => "Command line"
+        .Relay | .Terminal => "Terminal window"
+        .Hand => hand_detail(place)
     }
 }
 
@@ -165,9 +186,12 @@ pub fn chat_ago(at: i64, wall_s: i64) -> str {
 }
 
 pub fn chat_explained(place: ChatPlace, way: ChatWay) -> str {
+    if place.tool is .Messenger { return "Copy and open ${place.name}. Choose a conversation and paste there." }
     let tool = chat_tool_name(place.tool)
     match way {
+        .Insert | .Copy | .Hand => hand_told(place)
         .Relay => "A small helper Claude passes your message on, then shows the answer here."
+        .Run => "Answers here, without a window. Works in your home folder, and keeps the chat for 15 minutes."
         .Start => if place.tool is .Own { "Your command runs in a terminal with the message." } else if place.state is .Maybe { "Codex may have this chat open already. It opens a second time, in a new terminal." } else { "Sent at once, in a new terminal window${if place.computer.is_empty() { "" } else { " that is connected to ${place.computer}" }}." }
         .Fill => if place.road is .Web { "${chat_site(place.tool)} opens in your browser with your message filled in. You send it there." } else if place.road is .App { "The $tool app opens with your message filled in. Press Enter there to send it." } else { "A terminal opens with your message filled in. Press Enter there to send it." }
         .Paste => if place.road is .Web { "Your message is copied, and ${chat_site(place.tool)} opens in your browser. Paste it there." } else if place.road is .Relay { "Your message is copied. Paste it into the open chat." } else { "Your message is copied and the chat opens. Paste it there." }
@@ -264,26 +288,35 @@ priv fn chat_kind_turn(place: ChatPlace) -> i64 {
         .Grok => 12
         .Gemini => 14
         .Antigravity => 10
+        .Messenger => 18
+        .Hand => hand_turn(place)
         .Own => 16
     }
     far * 2 + kind + (if place.road is .App { 1 } else { 0 }) + (if place.road is .Web { 20 } else { 0 })
 }
 
 priv fn chat_group(place: ChatPlace, first: str, near: Vec<str>) -> i64 {
-    if place.id == first { return 0 }
+    if place.id == first { return -3 }
+    if place.road is .Hand { return hand_group(place) }
     if chat_is_open(place) { return 1 }
-    if near.contains(place.id) { return 2 }
-    if place.tool is .Own { return 3 }
-    if place.chat.is_empty() { 6 } else { 5 }
+    if place.road is .Shell { return 2 }
+    if place.road is .Web { return 3 }
+    if near.contains(place.id) { return 4 }
+    if place.tool is .Own { return 5 }
+    if place.chat.is_empty() { 8 } else { 7 }
 }
 
-priv fn chat_group_name(group: i64, picked: bool) -> str {
-    if group == 0 { return if picked { "Chosen" } else { "Last used" } }
+priv fn chat_group_name(group: i64) -> str {
+    if group == -3 { return CHAT_CHOSEN }
+    if group == -2 { return "On this computer" }
+    if group == -1 { return "Your devices" }
     if group == 1 { return "Open agents" }
-    if group == 2 { return CHAT_NEW }
-    if group == 3 { return "Your own places" }
-    if group == 4 { return "More open agents" }
-    if group == 5 { "Recent chats" } else { "New agent in another folder" }
+    if group == 2 { return CHAT_HERE }
+    if group == 3 { return CHAT_CLOUD }
+    if group == 4 { return CHAT_NEW }
+    if group == 5 { return "Your own places" }
+    if group == 6 { return "More open agents" }
+    if group == 7 { "Recent chats" } else { "New agent in another folder" }
 }
 
 priv fn chat_turn(recent: [str], id: str) -> i64 {
@@ -312,27 +345,14 @@ pub struct ChatRow {
 
 pub fn chat_rows(places: [ChatPlace], pick: str, recent: [str], filter: str, home: str, wall_s: i64, at_once: bool, bytes: u64, picks: bool) -> Vec<ChatRow> {
     let words = std.text.split_whitespace(std.text.lower(filter))
-    let first = pick.clone()
-    let best: i64 = 1_000
-    let open = false
-    for place in places { if chat_is_open(place) { open = true } }
-    if first.is_empty() && !open {
-        for place in places {
-            let turn = chat_turn(recent, place.id)
-            if turn < best {
-                best = turn
-                first = place.id.clone()
-            }
-        }
-    }
     let near = chat_nearest(places)
     let ranked: Vec<(i64, i64, i64, Entry)> = []
     for place in places {
         let detail = chat_detail(place, home, wall_s)
         if !chat_matches(words.view_of(), place, detail) { continue }
         let verb = if picks { Verb.Pick } else { chat_verb(chat_way(place, at_once, bytes)) }
-        let group = chat_group(place, first, near)
-        ranked.push((group, if group == 2 { chat_kind_turn(place) } else { chat_turn(recent, place.id) }, 0 - place.at, chat_entry(place, chat_label(places, place), verb, detail)))
+        let group = chat_group(place, pick, near)
+        ranked.push((group, if group == -2 || (group >= 2 && group <= 4) { chat_kind_turn(place) } else { chat_turn(recent, place.id) }, 0 - place.at, chat_entry(place, chat_label(places, place), verb, detail)))
     }
     ranked.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)).then(a.3.name.cmp(b.3.name)) }
     if words.is_empty() {
@@ -340,12 +360,12 @@ pub fn chat_rows(places: [ChatPlace], pick: str, recent: [str], filter: str, hom
         for i in 0..ranked.len() {
             if ranked[i].0 != 1 { continue }
             shown += 1
-            if shown > CHAT_OPEN_FIRST { ranked[i] = (4, ranked[i].1, ranked[i].2, ranked[i].3.clone()) }
+            if shown > CHAT_OPEN_FIRST { ranked[i] = (6, ranked[i].1, ranked[i].2, ranked[i].3.clone()) }
         }
         ranked.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)).then(a.3.name.cmp(b.3.name)) }
     }
     ranked.truncate(CHAT_ROWS_MAX)
-    [ChatRow { title: chat_group_name(one.0, !pick.is_empty()), hit: Hit { entry: one.3.clone(), score: 0, marks: [] } } for one in ranked]
+    [ChatRow { title: chat_group_name(one.0), hit: Hit { entry: one.3.clone(), score: 0, marks: [] } } for one in ranked]
 }
 
 pub fn chat_offered(rows: [ChatRow], off: [Computer]) -> Vec<ChatRow> {

@@ -107,9 +107,9 @@ fn tripwires_hear(mut d: TripwireDesk, at: Places, news: ChatNews) needs { std.s
     for one in d.told { if one.0 == news.id { name = one.1.clone() } }
     if name.is_empty() { return }
     let bad = match news.word {
-        .Lost { why } => "The message was not delivered. $why"
+        .Lost { why } | .Failed { why } => "The message was not delivered. $why"
         .Held { text } => if text.is_empty() { "It holds the message until you allow it there." } else { text.clone() }
-        .Reached { .. } | .Answer { .. } => ""
+        .Reached { .. } | .Answer { .. } | .Sent => ""
     }
     d.told = [one.clone() for one in d.told if one.0 != news.id]
     if !bad.is_empty() { tripwire_tells(d, at, name, bad) }

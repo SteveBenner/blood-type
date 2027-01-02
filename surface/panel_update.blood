@@ -631,6 +631,9 @@ priv fn panel_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, i
         panel_own_action(mut s, ACTION_INDEX)
     } else if id == "retry" {
         panel_retry(mut s)
+    } else if id.starts_with("more ") {
+        for i in 0..STARTERS_MOST { if id == "more $i" { s.panel.starters_fit = i } }
+        panel_type(mut s, mut cmds, "$STARTERS_WORD ")
     } else if id.starts_with("hint ") {
         panel_type(mut s, mut cmds, id[5u64..id.len()].clone())
     } else if id.starts_with("tone ") {
@@ -781,7 +784,7 @@ priv fn panel_judge(s: blood_type.State, page: Page) -> PanelVerdict {
         .Emoji => .NoEmoji,
         .Clip => if text.is_empty() { .ClipboardEmpty } else { .NoResults },
         .Send => .NoChats,
-        .Prompts | .Agents | .Ring | .Make => .NoAgents,
+        .Prompts | .Agents | .Ring | .Make | .More => .NoAgents,
         .Past => .NoPast,
         .All => if !text.is_empty() { .NoResults } else if s.panel.failure.is_empty() { .Quiet } else { .Unopened },
     }

@@ -1,0 +1,46 @@
+namespace blood_type
+
+pub const HAND_WORD: str = "send:"
+pub const HAND_PASTE: str = "hand paste"
+pub const HAND_COPY: str = "hand copy"
+priv const HAND_DEVICE: str = "hand device "
+
+priv fn hand_made(id: str, name: str) -> ChatPlace { ChatPlace { id: id.clone(), tool: .Hand, road: .Hand, name: name.clone(), folder: "" } }
+
+pub fn hand_paste() -> ChatPlace { hand_made(HAND_PASTE, "Paste into the app you were in") }
+
+pub fn hand_copy() -> ChatPlace { hand_made(HAND_COPY, "Copy") }
+
+pub fn hand_to_device(name: str) -> ChatPlace { hand_made("$HAND_DEVICE$name", name) }
+
+pub fn hand_device(place: ChatPlace) -> str { if place.id.starts_with(HAND_DEVICE) { place.id[HAND_DEVICE.len()..place.id.len()].clone() } else { "" } }
+
+pub fn hands_joined(held: [ChatPlace], found: [ChatPlace]) -> Vec<ChatPlace> {
+    let here = false
+    for place in found { if place.id == HAND_COPY { here = true } }
+    let out: Vec<ChatPlace> = [place.clone() for place in held if hand_device(place).is_empty() != here]
+    for place in found { out.push(place.clone()) }
+    out
+}
+
+pub fn hand_way(place: ChatPlace) -> ChatWay { if place.id == HAND_PASTE { .Insert } else if place.id == HAND_COPY { .Copy } else { .Hand } }
+
+pub fn hand_detail(place: ChatPlace) -> str { if place.id == HAND_PASTE { "At the cursor" } else if place.id == HAND_COPY { "On the clipboard" } else { "Your device, through Angio" } }
+
+pub fn hand_told(place: ChatPlace) -> str {
+    if place.id == HAND_PASTE { return "Your message goes to the cursor in the app you were in. The first time, allow it in the window that your computer opens." }
+    if place.id == HAND_COPY { return "Your message goes on the clipboard." }
+    "Angio sends your message to ${place.name}, where it lands on the clipboard."
+}
+
+pub fn hand_goal(id: str, name: str) -> str { if id == HAND_PASTE { "the app you were in" } else if id == HAND_COPY { "the clipboard" } else { name.clone() } }
+
+pub fn hand_group(place: ChatPlace) -> i64 { if hand_device(place).is_empty() { -2 } else { -1 } }
+
+pub fn hand_turn(place: ChatPlace) -> i64 { if place.id == HAND_PASTE { 0 } else { 1 } }
+
+pub fn hand_wide(raw: str) -> bool {
+    let typed = std.text.trim_start(raw)
+    if typed.len() < HAND_WORD.len() { return false }
+    std.text.lower(typed[0..std.text.floor_char_boundary(typed, HAND_WORD.len())]) == HAND_WORD
+}

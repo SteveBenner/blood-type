@@ -221,6 +221,14 @@ fn carry_choose(mail: Mail, mut s: State, mut h: Held, entry: Entry, choice: Ent
 
 fn carry_message(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, place: ChatPlace, text: str, way: ChatWay) needs { ui.WindowHost, Bell } {
     h.changed = true
+    if way is .Copy || way is .Insert {
+        if !carry_clip(mut r, text) {
+            panel_hear(mut s, Answer.ChatFailed { place: place.clone(), text: text.clone(), why: Trouble.Broken { why: "the message could not be copied" } })
+            return
+        }
+        if way is .Insert { carry_send(mail, mut h, Ask.SendChat { place: place.clone(), text: text.clone(), way, startup: .None }) }
+        return
+    }
     if way is .Paste {
         if !carry_clip(mut r, text) {
             panel_hear(mut s, Answer.ChatFailed { place: place.clone(), text: text.clone(), why: Trouble.Broken { why: "the message could not be copied" } })
@@ -532,7 +540,7 @@ fn carry_answer(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win,
             if !h.starting.is_empty() && !Bell.end_start(h.starting) { note(at, "start_not_ended", []) }
             h.starting = ""
         } else { carry_send(mail, mut h, Ask.RaiseChat { place: place.clone(), holder: holder.clone(), startup: startup.clone() }) }
-        .ChatFailed { place, .. } => if !(place.road is .Relay) {
+        .ChatFailed { place, .. } => if !(place.road is .Relay || place.road is .Shell) {
             if !h.starting.is_empty() && !Bell.end_start(h.starting) { note(at, "start_not_ended", []) }
             h.starting = ""
             reopen = !(s.panel.shown && s.panel.closing_at == 0) && s.shared.now_ns - h.opened_at < REOPEN_NS * 4

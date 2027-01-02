@@ -120,12 +120,7 @@ fn cookie(file: [u8], number: str) -> Vec<u8> {
     []
 }
 
-fn authority(number: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs } {
-    let path = std.sys.Env.var("XAUTHORITY") ?? ""
-    if path.len == 0 {
-        let home = std.sys.Env.var("HOME") ?? ""
-        path = "$home/.Xauthority"
-    }
+fn authority(number: str, path: str) -> Vec<u8> needs { std.sys.Fs } {
     let file = try std.sys.Fs.read_regular_bounded(path, AUTH_FILE_MAX_BYTES)
     match file {
         .Ok(bytes) => cookie(bytes.view_of(), number)
@@ -245,8 +240,8 @@ pub fn Display.close(move d: Display) needs { std.sys.Net } {
     std.sys.Net.close_quiet(move fd)
 }
 
-fn hello(mut d: Display) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
-    let secret = authority(d.number)
+fn hello(mut d: Display, cookies: str) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let secret = authority(d.number, cookies)
     let name = if secret.is_empty() { "" } else { COOKIE_NAME.clone() }
     let out: Vec<u8> = []
     out.push('l')
@@ -273,7 +268,13 @@ fn hello(mut d: Display) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.P
 }
 
 pub fn open() -> Display needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
-    let number = display_number(std.sys.Env.var("DISPLAY") ?? "")?
+    open_at(std.sys.Env.var("DISPLAY") ?? "", cookies_at(std.sys.Env.var("XAUTHORITY") ?? "", std.sys.Env.var("HOME") ?? ""))?
+}
+
+pub fn cookies_at(given: str, home: str) -> str { if given.is_empty() { "$home/.Xauthority" } else { given.clone() } }
+
+pub fn open_at(display: str, cookies: str) -> Display needs { std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let number = display_number(display)?
     let dialed = try std.sys.Unix.connect("/tmp/.X11-unix/X$number")
     match move dialed {
         .Err(e) => fail io_trouble(e)
@@ -284,7 +285,7 @@ pub fn open() -> Display needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.
                 d.close()
                 fail io_trouble(e)
             }
-            let greeted = try hello(mut d)
+            let greeted = try hello(mut d, cookies)
             match greeted {
                 .Ok(_) => move d
                 .Err(e) => {

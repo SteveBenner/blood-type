@@ -4,7 +4,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | | |
 |---|---|
-| Registry for | 0.2.17 |
+| Registry for | 0.2.19 |
 | Last audited | 2027-01-01 |
 | Coverage | Complete |
 | Checked on | Ubuntu 26.04, GNOME Shell on Wayland, in a separate desktop session without a screen, drawn in software. 0.1.5 is also installed and running on one Ubuntu 26.04 laptop, where the shortcut and the index are active |
@@ -13,13 +13,13 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | Build | Deploy | Count | Share |
 |---|---|---:|---:|
-| ✅ Shipped | 🟢 Live | 32 | 47% |
+| ✅ Shipped | 🟢 Live | 32 | 46% |
 | 🟡 Partial | ⚫ No runtime path | 2 | 3% |
 | ⚪ Planned | ⚫ No runtime path | 2 | 3% |
 | 🟡 Partial | 🟢 Live | 1 | 1% |
-| 🟡 Partial | 🔵 Built, not in use yet | 4 | 6% |
-| ✅ Shipped | 🔵 Built, not in use yet | 27 | 40% |
-| All | | 68 | 100% |
+| 🟡 Partial | 🔵 Built, not in use yet | 5 | 7% |
+| ✅ Shipped | 🔵 Built, not in use yet | 27 | 39% |
+| All | | 69 | 100% |
 
 ## 1. Search
 
@@ -64,11 +64,15 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 ### 2.5 · The menu of a result
 **✅ Shipped · 🟢 Live · —** A right click or Shift+F10. Files: open, show in folder, up to four other apps that open the type, open in the terminal, copy the path or the name, hide, and move to the Trash. Folders and apps have their own lists, and an app shows up to five of its own actions. Move to Trash asks for a second press in the same place and never deletes for good. Hide adds a rule that the Index page can switch off. Copying the file itself is missing, because Blood can put only text on the Linux clipboard.
 
-### 2.6 · Send a message to an agent or an AI app
-**🟡 Partial · 🔵 Built, not in use yet · Access** `>` starts a new agent with a message, and the last row of every search sends what was typed. Places are new chats in known project folders, AI apps and web pages, and the user's own commands. A first word such as `grok` narrows the list to that place and is left out of the message; the panel shows the text that is sent. Open agents are not in this list, because `@` reaches them, and a saved prompt can go to them and to recent chats. An open Claude chat takes messages only from another Claude, so BloodType starts a small one that may do nothing but pass messages, compares its text with the typed one, and shows the answer. The preview of a chosen agent shows its state, ID, process, and times, the bar names the one that gets the message, and the list is read again every 5 seconds. When the chosen agent closes, one Enter is held back. When two open agents share a name and the chosen one has no address of its own, the message is refused. Codex does not say which chats are open, so "Probably open" is a guess from the files that its programs hold, and misses some. The desktop apps can only be filled in, and an existing Codex app chat gets the text by the clipboard. BloodType does not send into an open Codex chat on the command line, because delivery there could not be shown to work. A new agent also starts in Antigravity, in an installed Grok app, and on the web pages of Claude Code, Codex, Grok, and Gemini, and only those that the computer can start are listed. Codex and Gemini on the web and Grok Bot offer no way to fill in a text, so the message is copied. Checked on Linux with stand-in programs, and the helper with one real Claude chat. What each website does with a filled-in message follows its documentation or reports by others and was not seen in a signed-in browser. Not run on a real Mac, and Windows has none of it.
+### 2.6 · Send a message to an agent, an AI app, or a messenger
+On Linux, type `> telegram hello` or pick an installed Telegram, Signal, Slack, or Discord entry. BloodType copies the message and opens the app. Choose a conversation and paste there.
+**🟡 Partial · 🔵 Built, not in use yet · Access** `>` starts a new agent with a message, and the last row of every search sends what was typed. Claude Code and Codex come first and run as `claude -p` and `codex exec` in the home folder, with the user's own settings and no added permission; the answer shows in the panel, and a message within 15 minutes continues the chat. The web pages follow in their own group, then new chats in known project folders, desktop apps, and the user's own commands. The order is fixed, because a place used last once pushed the two command line tools down. A first word such as `grok` narrows the list to that place and is left out of the message; the panel shows the text that is sent. Open agents are not in this list, because `@` reaches them, and a saved prompt can go to them and to recent chats. An open Claude chat takes messages only from another Claude, so BloodType starts a small one that may do nothing but pass messages, compares its text with the typed one, and shows the answer. The preview of a chosen agent shows its state, ID, process, and times, the bar names the one that gets the message, and the list is read again every 5 seconds. When the chosen agent closes, one Enter is held back. When two open agents share a name and the chosen one has no address of its own, the message is refused. Codex does not say which chats are open, so "Probably open" is a guess from the files that its programs hold, and misses some. The desktop apps can only be filled in, and an existing Codex app chat gets the text by the clipboard. BloodType does not send into an open Codex chat on the command line, because delivery there could not be shown to work. A new agent also starts in Antigravity, in an installed Grok app, and on the web pages of Claude Code, Codex, Grok, and Gemini, and only those that the computer can start are listed. Codex and Gemini on the web and Grok Bot offer no way to fill in a text, so the message is copied. Checked on Linux with stand-in programs, the helper with one real Claude chat, and the two commands with the real programs outside the panel. What each website does with a filled-in message follows its documentation or reports by others and was not seen in a signed-in browser. Not run on a real Mac, and Windows has none of it.
 
 ### 2.7 · Calculator and unit conversions
 **✅ Shipped · 🔵 Built, not in use yet · —** A calculation or a conversion typed in a normal search is answered by the first row, with no prefix. It is BloodType's own code: numbers of 64 bits, up to 14 digits shown, 6 for a conversion, and 81 units of 12 kinds. Text that only looks like math, such as a date, a phone number, or a year range, is left to the search, and `=` overrules that. Currencies are left out on purpose, because BloodType connects only to GitHub. An answer that does not exist is said in words. Checked on Linux with about 150 inputs and in the panel.
+
+### 2.8 · Send a message anywhere
+**🟡 Partial · 🔵 Built, not in use yet · Access** Send lists every place for a message in one list: paste into the app the user was in, copy, other devices, open agents, and all places of `>`. Devices come from the Angio on this computer, which also delivers, so there is no second pairing and no new connection. Pasting uses the RemoteDesktop portal of the desktop, which asks once; the code comes from Angio. Terminals get Shift+Insert with the message as the selected text, because Ctrl+V means something else there. The list stays empty until the places on this computer are known: in a first version Enter could come too early and sent the text to an agent instead. Checked on Linux with GNOME's real permission window, in a Wayland app, an X11 app, and a terminal. Missing: paste on Windows, and the browser chats that Angio knows. Not checked: a Mac, and a real second device.
 
 ## 3. Previews
 
@@ -137,7 +141,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 **✅ Shipped · 🔵 Built, not in use yet · —** A slider from 50 to 150 percent changes only the text of the bar, the results, the previews, and the menu, apart from the interface size, which changes everything. Rows grow with larger text, so fewer fit, and at large sizes the buttons in the empty bar make room for the search text. The settings window keeps its text, because its pages have a fixed layout. Checked on Linux at 50, 100, and 150 percent.
 
 ### 5.12 · Starter actions
-**✅ Shipped · 🔵 Built, not in use yet · —** A settings page chooses which of seven buttons the empty bar shows. It measures with the code that draws the bar, so its verdict holds for the size, the text size, and the shorter bar beside the results. Too many buttons are allowed: the bar shows the first ones that fit, and the page turns amber and names the others. Before, one button too many hid them all. The order is fixed. Checked on Linux, without a clipboard program.
+**✅ Shipped · 🔵 Built, not in use yet · —** A settings page chooses which of nine buttons the empty bar shows. More, the three dots, keeps its room at the end and lists the actions that are not in the bar, so each one stays within reach. It measures with the code that draws the bar, so its verdict holds for the size, the text size, and the shorter bar beside the results. Too many buttons are allowed: the bar shows the first ones that fit, and the page turns amber and names the others. Before, one button too many hid them all. The order is fixed. Checked on Linux, without a clipboard program.
 
 ## 6. System
 

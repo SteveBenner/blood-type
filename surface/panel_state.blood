@@ -162,6 +162,8 @@ pub struct SendFar {
 
 pub struct SendState {
     far: Vec<SendFar> = []
+    shell: Vec<ChatPlace> = []
+    hands: Vec<ChatPlace> = []
     claude: Vec<ChatPlace> = []
     codex: Vec<ChatPlace> = []
     apps: Vec<ChatPlace> = []
@@ -245,6 +247,7 @@ pub struct PanelState {
     note_seen: bool = false
     send: SendState = SendState {}
     prompts_at: u64 = 0
+    starters_fit: u64 = 0
     typed_at: u64 = 0
     clicks: u32 = 0
     leads: Vec<Row> = []

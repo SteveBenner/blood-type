@@ -31,7 +31,9 @@ pub fn starters_span(act: Act) -> Option<(f32, f32)> {
     }
 }
 
-priv fn starters_advice(s: State, shown: u64) -> str {
+priv fn starters_advice(s: State, fit: StarterFit, over: u64) -> str {
+    let shown = fit.shown
+    if fit.more { return "The More button lists ${if over == 1 { "it" } else { "them" }}. To show more in the bar, turn a button off." }
     if s.shared.settings.results is .Left || s.shared.settings.results is .Right { return "The bar is shorter beside the results. Turn a button off, or show the results below the bar." }
     if s.shared.settings.look.text_scale > 1.0 { return "Turn a button off, or make the text smaller on the Appearance page." }
     if shown == 1 { return "The bar shows only the first one. Turn a button off to make room." }
@@ -39,12 +41,13 @@ priv fn starters_advice(s: State, shown: u64) -> str {
 }
 
 priv fn starters_strip(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, chosen: [Starter], fit: StarterFit) {
-    let over = chosen.len - fit.shown
+    let plain = if fit.more { chosen.len - 1 } else { chosen.len }
+    let over = plain - fit.shown
     let tone = if chosen.is_empty() { k.text_quiet } else if over > 0 { k.warn } else { k.ok }
     let ground = ui.Color.over_srgb(k.control, tone, if chosen.is_empty() { 0.0 } else { 0.16 })
     settings_box(k, mut v, 0.0, 184.0, 672.0, 56.0, ground, tone, if chosen.is_empty() { 0.0 } else { 1.0 }, 6.0)
     settings_icon(k, mut v, "fit glyph", if over > 0 { Glyph.Warn } else { Glyph.Check }, 12.0, 194.0, 16.0, tone)
-    let names = [chosen[i].word.clone() for i in fit.shown..chosen.len]
+    let names = [chosen[i].word.clone() for i in fit.shown..plain]
     let title = if chosen.is_empty() {
         "No button is on."
     } else if over == 0 {
@@ -59,11 +62,11 @@ priv fn starters_strip(s: State, k: Kit, mut v: ui.View<blood_type.Msg>, chosen:
     } else if over == 0 {
         "${std.f32.ceil(fit.used / std.f32.max(1.0, fit.room) * 100.0).to_u64()}% of the room is used."
     } else {
-        starters_advice(s, fit.shown)
+        starters_advice(s, fit, over)
     }
     settings_text(k, mut v, title, .Name, k.text, 36.0, 192.0, 540.0, .Left)
     settings_text(k, mut v, told, .Meta, k.text_quiet, 36.0, 214.0, 620.0, .Left)
-    if !chosen.is_empty() { settings_text(k, mut v, "${fit.shown} of ${chosen.len} shown", .MetaStrong, tone, 560.0, 194.0, 100.0, .Right) }
+    if !chosen.is_empty() { settings_text(k, mut v, "${chosen.len - over} of ${chosen.len} shown", .MetaStrong, tone, 560.0, 194.0, 100.0, .Right) }
 }
 
 priv fn starters_meter(k: Kit, mut v: ui.View<blood_type.Msg>, chosen: [Starter], fit: StarterFit, gap: f32) {
@@ -72,7 +75,7 @@ priv fn starters_meter(k: Kit, mut v: ui.View<blood_type.Msg>, chosen: [Starter]
     let x: f32 = 0.0
     for i in 0..chosen.len {
         let w = fit.widths[i] / whole * 672.0
-        settings_fill(k, mut v, x, 252.0, w, 8.0, if i < fit.shown { k.hue(chosen[i].hue) } else { k.warn }, 4.0)
+        settings_fill(k, mut v, x, 252.0, w, 8.0, if i < fit.shown || chosen[i].id == STARTERS_MORE { k.hue(chosen[i].hue) } else { k.warn }, 4.0)
         x += w + gap / whole * 672.0
     }
     if fit.used > fit.room { settings_fill(k, mut v, fit.room / whole * 672.0 - 1.0, 247.0, 2.0, 18.0, k.text, 1.0) }
@@ -102,10 +105,10 @@ pub fn draw_starters(s: State, k: Kit, mut v: ui.View<blood_type.Msg>) {
         let y = STARTERS_LIST + ix.to_f32() * STARTERS_ROW
         let lit = starter_on(on.view_of(), one.id)
         let out = false
-        for i in fit.shown..chosen.len() { if chosen[i].id == one.id { out = true } }
+        for i in fit.shown..chosen.len() { if chosen[i].id == one.id && one.id != STARTERS_MORE { out = true } }
         let tone = if out { k.warn } else { k.hue(one.hue) }
         settings_fill(k, mut v, 0.0, y + 12.0, 28.0, 28.0, ui.Color.over_srgb(k.control, tone, if lit { 0.22 } else { 0.0 }), 6.0)
-        settings_text(k, mut v, one.mark, .Name, if lit { tone } else { k.text_quiet }, 0.0, y + 16.0, 28.0, .Center)
+        if one.drawn { settings_icon(k, mut v, "mark $ix", row_glyph(one.icon), 6.0, y + 18.0, 16.0, if lit { tone } else { k.text_quiet }) } else { settings_text(k, mut v, one.mark, .Name, if lit { tone } else { k.text_quiet }, 0.0, y + 16.0, 28.0, .Center) }
         settings_text(k, mut v, one.word, .Body, k.text, 44.0, y + 8.0, 300.0, .Left)
         settings_text(k, mut v, one.told, .Meta, k.text_quiet, 44.0, y + 28.0, 440.0, .Left)
         if out { settings_text(k, mut v, "Does not fit", .MetaStrong, k.warn, 500.0, y + 18.0, 120.0, .Right) }

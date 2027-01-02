@@ -62,10 +62,11 @@ fn flight_heard(f: FlightDesk, host: PlateletHost, at: Places, news: ChatNews) n
     if !f.on { return }
     let (kind, text) = match news.word {
         .Answer { text } => ("got", text.clone())
-        .Lost { why } => ("lost", why.clone())
-        .Reached { .. } | .Held { .. } => return
+        .Lost { why } | .Failed { why } => ("lost", why.clone())
+        .Reached { .. } | .Held { .. } | .Sent => return
     }
     let from = ChatPlace { id: news.id.clone(), tool: .Claude, road: .Relay, name: "an agent", folder: "" }
+    for one in [chat_shell_place(.Claude), chat_shell_place(.Codex)] { if one.id == news.id { from = one.clone() } }
     for one in f.seen { if one.id == news.id { from = one.clone() } }
     flight_keep(host, at, [flight_note(kind, from, text)])
 }

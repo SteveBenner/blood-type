@@ -423,8 +423,10 @@ fn desk_give_key_back(place: DeskPlace) needs { std.sys.Fs, std.sys.Process, std
     std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail .Broken { why: "the saved key cannot be removed" } }
 }
 
-pub layer blood_type.Desk.Linux(move env: std.sys.EnvMap): blood_type.Desk needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub layer blood_type.Desk.Linux(move env: std.sys.EnvMap): blood_type.Desk needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let place: DeskPlace = desk_place(env)
+    let seat: blood_type.hands.Seat = blood_type.hands.seat_of(env, place)
+    let pastes: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
     let icons: std.sync.Mutex<Vec<IconSet>> = std.sync.Mutex.new(Vec<IconSet>.new())
     let seen: std.sync.Mutex<Vec<DeskRunning>> = std.sync.Mutex.new(Vec<DeskRunning>.new())
 
@@ -509,6 +511,15 @@ pub layer blood_type.Desk.Linux(move env: std.sys.EnvMap): blood_type.Desk needs
     fn pointer_to_front() fails { Trouble } { fail .Unsupported { what: "moving the pointer" } }
 
     fn can_insert() -> bool { false }
+
+    fn can_paste() -> bool {
+        if std.sync.Mutex.with(pastes, { held => held }) { return true }
+        let can = provide { std.sys.Unix.Live } { blood_type.hands.offered(seat) }
+        std.sync.Mutex.with(pastes, { mut held => held = can })
+        can
+    }
+
+    fn paste(text: str) fails { Trouble } { provide { std.sys.Unix.Live } { blood_type.hands.paste(seat, text)? } }
 
     fn insert(_text: str) fails { Trouble } { fail .Unsupported { what: "inserting text on Linux" } }
 

@@ -1,0 +1,193 @@
+namespace blood_type.hands
+
+const APP_ID: str = "io.github.SteveBenner.BloodType"
+const PORTAL: str = "org.freedesktop.portal.Desktop"
+const PORTAL_PATH: str = "/org/freedesktop/portal/desktop"
+const REMOTE: str = "org.freedesktop.portal.RemoteDesktop"
+const REQUEST_IFACE: str = "org.freedesktop.portal.Request"
+const PROPERTIES: str = "org.freedesktop.DBus.Properties"
+const REGISTRY: str = "org.freedesktop.host.portal.Registry"
+const GRANT_FILE: str = "paste-permission"
+const GRANT_BYTES: u64 = 4_096
+const DIAL_NS: u64 = 1_000_000_000
+const CALL_NS: u64 = 10_000_000_000
+const ASK_NS: u64 = 60_000_000_000
+const SLICE_NS: u64 = 200_000_000
+const ASKED_NS: u64 = 1_500_000_000
+const SETTLE_NS: u64 = 400_000_000
+const SEEN_NS: u64 = 600_000_000
+const SERVE_NS: u64 = 1_500_000_000
+const KEYBOARD: u32 = 1
+const UNTIL_REVOKED: u32 = 2
+const KEY_CONTROL: i32 = 0xffe3
+const KEY_SHIFT: i32 = 0xffe1
+const KEY_V: i32 = 0x76
+const KEY_INSERT: i32 = 0xff63
+const TERMINALS: [str; 9] = ["term", "ptyxis", "console", "kgx", "kitty", "alacritty", "foot", "konsole", "tilix"]
+
+pub struct Seat {
+    pub address: str
+    pub display: str
+    pub cookies: str
+    pub folder: str
+}
+
+pub fn seat_of(env: std.sys.EnvMap, place: blood_type.DeskPlace) -> Seat {
+    Seat { address: env.get("DBUS_SESSION_BUS_ADDRESS") ?? "", display: env.get("DISPLAY") ?? "", cookies: blood_type.x11.cookies_at(env.get("XAUTHORITY") ?? "", env.get("HOME") ?? ""), folder: "${place.data_home}/blood-type" }
+}
+
+fn text(value: str) -> blood_type.dbus.Value { blood_type.dbus.text(value) }
+
+fn object(value: str) -> blood_type.dbus.Value { blood_type.dbus.Value.Path(value.clone()) }
+
+fn number(value: u32) -> blood_type.dbus.Value { blood_type.dbus.Value.Uint32(value) }
+
+fn call(interface: str, member: str) -> blood_type.dbus.Message { blood_type.dbus.method(PORTAL, PORTAL_PATH, interface, member) }
+
+fn version(mut bus: blood_type.dbus.Bus) -> i64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let reply = bus.call(call(PROPERTIES, "Get").with(text(REMOTE)).with(text("version")), CALL_NS)?
+    if reply.kind == blood_type.dbus.ERROR { return 0 }
+    reply.arg(0).as_number()
+}
+
+pub fn offered(seat: Seat) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if seat.display.is_empty() || seat.address.is_empty() { return false }
+    let dialed = try blood_type.dbus.connect(seat.address, DIAL_NS)
+    match move dialed {
+        .Ok(bus) => {
+            let seen = try version(mut bus)
+            bus.close()
+            if seen is .Ok(found) { found >= 1 } else { false }
+        }
+        .Err(_) => false
+    }
+}
+
+fn request_path(bus: blood_type.dbus.Bus, token: str) -> str {
+    "$PORTAL_PATH/request/${bus.name().replace(":", "").replace(".", "_")}/$token"
+}
+
+fn ask(mut bus: blood_type.dbus.Bus, member: str, token: str, move args: Vec<blood_type.dbus.Value>, move options: Vec<blood_type.dbus.Value>, wait_ns: u64) -> blood_type.dbus.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let wanted = request_path(bus, token)
+    options.push(blood_type.dbus.entry("handle_token", text(token)))
+    args.push(blood_type.dbus.dict(move options))
+    let message = call(REMOTE, member)
+    message.body = move args
+    let serial = bus.send(message)?
+    let began = std.sys.Clock.now()
+    loop {
+        let got = bus.pending()?
+        match move got {
+            .Some(m) => {
+                if bus.answer_peer(m)? { continue }
+                if m.kind == blood_type.dbus.ERROR && m.reply_serial == serial { fail blood_type.dbus.refusal(m) }
+                if m.kind == blood_type.dbus.RETURN && m.reply_serial == serial { wanted = m.arg(0).as_text() }
+                if m.kind != blood_type.dbus.SIGNAL || m.interface != REQUEST_IFACE || m.member != "Response" || m.path != wanted { continue }
+                if m.arg(0).as_number() != 0 { fail blood_type.Trouble.Refused { why: "pasting was not allowed" } }
+                return m.arg(1)
+            }
+            .None => {
+                let spent = std.sys.Clock.now() - began
+                if spent >= wait_ns { fail blood_type.Trouble.TimedOut { what: "the permission to paste" } }
+                let _ = blood_type.dbus.wait_readable(bus.raw_fd(), std.num.min(wait_ns - spent, SLICE_NS))?
+            }
+        }
+    }
+}
+
+fn found(results: blood_type.dbus.Value, name: str) -> str { if results.lookup(name) is .Some(value) { value.as_text() } else { "" } }
+
+fn kept_grant(seat: Seat) -> str needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read_regular_bounded("${seat.folder}/$GRANT_FILE", GRANT_BYTES)
+    if read is .Ok(bytes) { std.text.from_utf8_lossy(bytes.view_of()) } else { "" }
+}
+
+fn keep_grant(seat: Seat, grant: str) needs { std.sys.Fs } fails { blood_type.Trouble } {
+    try {
+        std.sys.Fs.make_dir_all(seat.folder)?
+        let file = std.sys.AtomicFile.create("${seat.folder}/$GRANT_FILE", 384)?
+        let wrote = try file.write_all(std.bytes.of_str(grant).view_of())
+        if wrote is .Err(e) {
+            std.sys.AtomicFile.abort(move file)
+            fail e
+        }
+        std.sys.AtomicFile.commit(move file)?
+    } catch { std.sys.IoError { .. } => fail .Refused { why: "the permission to paste could not be kept" } }
+}
+
+fn open_session(mut bus: blood_type.dbus.Bus, seat: Seat) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let _ = bus.call(call(REGISTRY, "Register").with(text(APP_ID)).with(blood_type.dbus.dict([])), CALL_NS)?
+    let newer = version(mut bus)? >= 2
+    let made = ask(mut bus, "CreateSession", "blood_type_h1", [], [blood_type.dbus.entry("session_handle_token", text("blood_type_hand"))], CALL_NS)?
+    let session = found(made, "session_handle")
+    if session.is_empty() { fail .Broken { why: "the desktop opened no session for pasting" } }
+    let devices: Vec<blood_type.dbus.Value> = [blood_type.dbus.entry("types", number(KEYBOARD))]
+    let grant = kept_grant(seat)
+    if newer {
+        devices.push(blood_type.dbus.entry("persist_mode", number(UNTIL_REVOKED)))
+        if !grant.is_empty() { devices.push(blood_type.dbus.entry("restore_token", text(grant))) }
+    }
+    let _ = ask(mut bus, "SelectDevices", "blood_type_h2", [object(session)], move devices, CALL_NS)?
+    let started = try ask(mut bus, "Start", "blood_type_h3", [object(session), text("")], [], ASK_NS)
+    match started {
+        .Ok(results) => {
+            let given = if results.lookup("devices") is .Some(value) { value.as_number() } else { 0 }
+            if given % 2 != 1 { fail .Refused { why: "pasting was not allowed: the desktop gave no keyboard" } }
+            let next = found(results, "restore_token")
+            if !next.is_empty() { keep_grant(seat, next)? }
+        }
+        .Err(why) => {
+            if why is .Refused { .. } && !grant.is_empty() { keep_grant(seat, "")? }
+            fail why
+        }
+    }
+    session
+}
+
+fn key(mut bus: blood_type.dbus.Bus, session: str, symbol: i32, down: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let _ = bus.invoke(call(REMOTE, "NotifyKeyboardKeysym").with(object(session)).with(blood_type.dbus.dict([])).with(blood_type.dbus.Value.Int32(symbol)).with(number(down)), CALL_NS)?
+}
+
+fn chord(mut bus: blood_type.dbus.Bus, session: str, hold: i32, press: i32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let trouble: Option<blood_type.Trouble> = .None
+    for (symbol, down) in [(hold, 1u32), (press, 1u32), (press, 0u32), (hold, 0u32)] {
+        if trouble is .Some(_) && down == 1 { continue }
+        let sent: Result<(), blood_type.Trouble> = try key(mut bus, session, symbol, down)
+        if sent is .Err(why) { if trouble is .None { trouble = .Some(why.clone()) } }
+    }
+    if trouble is .Some(why) { fail why.clone() }
+}
+
+fn is_terminal(class: str) -> bool {
+    for name in TERMINALS { if class.contains(name) { return true } }
+    false
+}
+
+fn press(mut bus: blood_type.dbus.Bus, seat: Seat, session: str, words: str) needs { std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    let class = blood_type.x11.class_away(seat.display, seat.cookies, std.sys.Process.pid())?
+    if !class.is_empty() && !is_terminal(class) {
+        chord(mut bus, session, KEY_CONTROL, KEY_V)?
+        return
+    }
+    let offer = blood_type.x11.offer(seat.display, seat.cookies, words)?
+    let seen: Result<bool, blood_type.Trouble> = try offer.serve(SEEN_NS, false)
+    let sent: Result<(), blood_type.Trouble> = if seen is .Err(why) { .Err(why.clone()) } else { try chord(mut bus, session, KEY_SHIFT, KEY_INSERT) }
+    let served: Result<bool, blood_type.Trouble> = if sent is .Ok(_) { try offer.serve(SERVE_NS, true) } else { .Ok(false) }
+    offer.close()
+    sent?
+    let _ = served?
+}
+
+fn work(mut bus: blood_type.dbus.Bus, seat: Seat, words: str) needs { std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    let began = std.sys.Clock.now()
+    let session = open_session(mut bus, seat)?
+    if std.sys.Clock.now() - began >= ASKED_NS { std.sys.Clock.sleep(std.time.nanos(SETTLE_NS)) }
+    press(mut bus, seat, session, words)?
+}
+
+pub fn paste(seat: Seat, words: str) needs { std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    let bus = blood_type.dbus.connect(seat.address, CALL_NS)?
+    let done: Result<(), blood_type.Trouble> = try work(mut bus, seat, words)
+    bus.close()
+    done?
+}

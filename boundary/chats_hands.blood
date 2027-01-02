@@ -1,0 +1,45 @@
+namespace blood_type
+
+const HANDS_BYTES: u64 = 65_536
+const HANDS_LIST_MS: u64 = 5_000
+const HANDS_SEND_MS: u64 = 20_000
+const HANDS_MAX: u64 = 32
+const HANDS_AWAY: u8 = 3
+
+fn chats_devices_of(text: str) -> Vec<ChatPlace> {
+    let out: Vec<ChatPlace> = []
+    let names: Vec<str> = []
+    for line in std.text.split_views(text, "\n") {
+        if out.len() >= HANDS_MAX { break }
+        let read = try std.json.Value.parse(line.to_owned())
+        let .Ok(body) = move read else { continue }
+        if chats_text(body, "type") != "device" { continue }
+        if body.get_view("this_one") is .Some(own) { if own.as_bool() == .Some(true) { continue } }
+        let name = chats_text(body, "name")
+        if name.is_empty() || names.contains(name) { continue }
+        names.push(name.clone())
+        out.push(hand_to_device(name))
+    }
+    out
+}
+
+fn chats_devices(host: ChatsHost) -> Vec<ChatPlace> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let angio = chats_find(host, "angio")
+    if angio.is_empty() { return [] }
+    let asked: Result<Output, Trouble> = try run_in([angio, "devices", "--json"], host.env.view_of(), HANDS_BYTES, HANDS_LIST_MS, { => false })
+    match asked {
+        .Ok(answer) => if answer.ok() { chats_devices_of(answer.text()) } else { [] }
+        .Err(_) => []
+    }
+}
+
+fn chats_hand(host: ChatsHost, place: ChatPlace, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let device = hand_device(place)
+    if device.is_empty() { fail .Unsupported { what: "sending there" } }
+    let angio = chats_find(host, "angio")
+    if angio.is_empty() { fail .Missing { what: "Angio" } }
+    let answer = run_fed([angio, "add", "--from", "BloodType", "--to", device], host.env.view_of(), host.home, text, HANDS_BYTES, HANDS_SEND_MS, { => false })?
+    if answer.ok() { return }
+    if answer.exit == std.sys.Exit.Code(HANDS_AWAY) { fail .Refused { why: "Angio is not running" } }
+    fail .Refused { why: chats_name(answer.errors, "Angio did not take the message") }
+}

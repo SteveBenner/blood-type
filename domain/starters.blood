@@ -1,5 +1,9 @@
 namespace blood_type
 
+pub const STARTERS_MORE: str = "more"
+pub const STARTERS_WORD: str = "more:"
+pub const STARTERS_MOST: u64 = 16
+
 @derive(std.Eq, std.Show)
 pub struct Starter {
     id: str
@@ -7,25 +11,34 @@ pub struct Starter {
     word: str
     told: str
     hue: Hue
+    icon: str
+    drawn: bool = false
 }
 
 pub fn starters_all() -> Vec<Starter> {
     [
-        Starter { id: "emoji", mark: ":", word: "Emoji", told: "Finds an emoji by its name.", hue: .Pink },
-        Starter { id: "clipboard", mark: ";", word: "Clipboard", told: "Searches what you copied.", hue: .Teal },
-        Starter { id: "message", mark: ">", word: "Message", told: "Starts a new agent with your message.", hue: .Blue },
-        Starter { id: "agents", mark: "@", word: "Agents", told: "Lists the open agents, those that wait for you first.", hue: .Green },
-        Starter { id: "prompts", mark: "#", word: "Prompts", told: "Lists your saved prompts.", hue: .Violet },
-        Starter { id: "history", mark: "!", word: "History", told: "Lists what you typed before.", hue: .Coral },
-        Starter { id: "folders", mark: "/", word: "Folders", told: "Goes through your folders.", hue: .Lime },
+        Starter { id: "emoji", mark: ":", word: "Emoji", told: "Finds an emoji by its name.", hue: .Pink, icon: "emoji" },
+        Starter { id: "clipboard", mark: ";", word: "Clipboard", told: "Searches what you copied.", hue: .Teal, icon: "clipboard" },
+        Starter { id: "message", mark: ">", word: "Message", told: "Starts a new agent with your message.", hue: .Blue, icon: "chat" },
+        Starter { id: "send", mark: "$HAND_WORD ", word: "Send", told: "Sends your message to an app, a device, an agent, or the clipboard.", hue: .Sky, icon: "send", drawn: true },
+        Starter { id: "agents", mark: "@", word: "Agents", told: "Lists the open agents, those that wait for you first.", hue: .Green, icon: "agents" },
+        Starter { id: "prompts", mark: "#", word: "Prompts", told: "Lists your saved prompts.", hue: .Violet, icon: "prompt" },
+        Starter { id: "history", mark: "!", word: "History", told: "Lists what you typed before.", hue: .Coral, icon: "past" },
+        Starter { id: "folders", mark: "/", word: "Folders", told: "Goes through your folders.", hue: .Lime, icon: "folder" },
+        Starter { id: STARTERS_MORE, mark: "$STARTERS_WORD ", word: "More", told: "Lists the actions that the bar does not show.", hue: .Gold, icon: "dots", drawn: true },
     ]
+}
+
+pub fn starters_asked(typed: str) -> bool {
+    if typed.len() < STARTERS_WORD.len() { return false }
+    std.text.lower(typed[0..std.text.floor_char_boundary(typed, STARTERS_WORD.len())]) == STARTERS_WORD
 }
 
 pub fn starters_offered(clips: bool, chats: bool) -> Vec<Starter> {
     let out: Vec<Starter> = []
     for one in starters_all() {
         if one.id == "clipboard" && !clips { continue }
-        if (one.id == "message" || one.id == "agents") && !chats { continue }
+        if (one.id == "message" || one.id == "send" || one.id == "agents") && !chats { continue }
         out.push(one.clone())
     }
     out
@@ -42,9 +55,35 @@ pub fn starters_chosen(chosen: [str], clips: bool, chats: bool) -> Vec<Starter> 
 
 pub fn starters_kept(chosen: [str]) -> Vec<str> { [one.id.clone() for one in starters_all() if starter_on(chosen, one.id)] }
 
+pub fn starters_grown(chosen: [str]) -> Vec<str> { [one.id.clone() for one in starters_all() if one.drawn || starter_on(chosen, one.id)] }
+
 pub fn starters_turned(chosen: [str], id: str) -> Vec<str> {
     let on = starter_on(chosen, id)
     [one.id.clone() for one in starters_all() if (if one.id == id { !on } else { starter_on(chosen, one.id) })]
+}
+
+pub fn starters_rows(chosen: [str], clips: bool, chats: bool, shown: u64, filter: str) -> Vec<Row> {
+    let words = std.text.split_whitespace(std.text.lower(filter))
+    let out: Vec<Row> = []
+    let seat: u64 = 0
+    let left: u64 = 0
+    for one in starters_offered(clips, chats) {
+        if one.id == STARTERS_MORE { continue }
+        if starter_on(chosen, one.id) {
+            seat += 1
+            if seat <= shown { continue }
+        }
+        left += 1
+        let text = std.text.lower("${one.word} ${one.told}")
+        let fits = true
+        for word in words { if !text.contains(word) { fits = false } }
+        if !fits { continue }
+        let key = std.text.trim(one.mark)
+        out.push(Row { note: "Starter action", body: "Typing $key in the empty bar does the same.", ..row_make("starter/${one.id}", one.word, one.told, one.icon, [RowAct { label: "Open", act: RowDo.Fill { text: one.mark.clone() } }]) })
+    }
+    if !out.is_empty() { return out }
+    let none = if left == 0 { row_plain("starter/none", "The bar shows every starter action", "Choose them in Settings, under Starter actions", "dots") } else { row_plain("starter/none", "No starter action matches", "Try another word", "dots") }
+    [Row { note: "Starter action", ..none }]
 }
 
 pub fn starters_listed(names: [str]) -> str {

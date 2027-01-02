@@ -1,0 +1,158 @@
+namespace blood_type.x11
+
+const PRIMARY_ATOM: u32 = 1
+const SELECTION_REQUEST: u8 = 30
+const SELECTION_NOTIFY: u8 = 31
+const INPUT_ONLY: u64 = 2
+const FOCUS_WAIT_NS: u64 = 5_000_000_000
+const FOCUS_POLL_NS: u64 = 10_000_000
+const NAMED_SETTLE_NS: u64 = 40_000_000
+const EMPTY_SETTLE_NS: u64 = 120_000_000
+const SERVE_QUIET_NS: u64 = 300_000_000
+const SEEN_QUIET_NS: u64 = 120_000_000
+
+enum Gave { Nothing, Kinds, Words }
+
+pub linear struct Offer {
+    d: Display
+    window: u32
+    text: Vec<u8>
+}
+
+struct Kinds {
+    targets: u32
+    utf8: u32
+    plain: u32
+}
+
+fn active_class(mut d: Display, active: u32, pid_atom: u32, own: u32) -> Option<(u32, str)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let found = property(mut d, d.screen.root, active)?
+    let window = if found is .Some(value) { get32(value.data.view_of(), 0) } else { 0u32 }
+    if window == 0 { return .Some((0u32, "")) }
+    let owner = try property(mut d, window, pid_atom)
+    if owner is .Ok(.Some(value)) { if get32(value.data.view_of(), 0) == own { return .None } }
+    let named = try property(mut d, window, WM_CLASS_ATOM)
+    let class = if named is .Ok(.Some(value)) { std.text.lower(std.text.from_utf8_lossy(value.data.view_of())) } else { "" }
+    .Some((window, class))
+}
+
+fn watch_away(mut d: Display, own: u32) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let active = atom(mut d, "_NET_ACTIVE_WINDOW")?
+    let pid_atom = atom(mut d, "_NET_WM_PID")?
+    let began = std.sys.Clock.now()
+    let held: Option<(u32, str)> = .None
+    let since = began
+    loop {
+        let seen = active_class(mut d, active, pid_atom, own)?
+        let now = std.sys.Clock.now()
+        if seen != held {
+            held = seen.clone()
+            since = now
+        }
+        if held is .Some(one) {
+            if now - since >= (if one.1.is_empty() { EMPTY_SETTLE_NS } else { NAMED_SETTLE_NS }) { return one.1.clone() }
+        }
+        if now - began >= FOCUS_WAIT_NS { fail blood_type.Trouble.TimedOut { what: "the app you were in" } }
+        std.sys.Clock.sleep(std.time.nanos(FOCUS_POLL_NS))
+    }
+}
+
+pub fn class_away(display: str, cookies: str, own: u32) -> str needs { std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let d = open_at(display, cookies)?
+    let found = try watch_away(mut d, own)
+    d.close()
+    found?
+}
+
+fn own_primary(mut d: Display, window: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let made: Vec<u8> = []
+    put32(mut made, window.to_u64())
+    put32(mut made, d.screen.root.to_u64())
+    put32(mut made, 0)
+    put32(mut made, 0x0001_0001)
+    put16(mut made, 0)
+    put16(mut made, INPUT_ONLY)
+    put32(mut made, 0)
+    put32(mut made, 0)
+    send(mut d, request(1, 0, made))?
+    let owns: Vec<u8> = []
+    put32(mut owns, window.to_u64())
+    put32(mut owns, PRIMARY_ATOM.to_u64())
+    put32(mut owns, 0)
+    send(mut d, request(22, 0, owns))?
+    let asks: Vec<u8> = []
+    put32(mut asks, PRIMARY_ATOM.to_u64())
+    send(mut d, request(23, 0, asks))?
+    let reply = answer(mut d)?
+    if get32(reply.view_of(), 8) != window { fail blood_type.Trouble.Refused { why: "the X server did not take the message" } }
+}
+
+pub fn offer(display: str, cookies: str, text: str) -> Offer needs { std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let d = open_at(display, cookies)?
+    let window = d.screen.id_base + 1
+    let done = try own_primary(mut d, window)
+    match done {
+        .Ok(_) => Offer { d: move d, window, text: std.bytes.of_str(text) }
+        .Err(e) => {
+            d.close()
+            fail e
+        }
+    }
+}
+
+fn serve_one(mut o: Offer, kinds: Kinds, asked: Vec<u8>) -> Gave needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let requestor = get32(asked.view_of(), 12)
+    let target = get32(asked.view_of(), 20)
+    let into = get32(asked.view_of(), 24)
+    if into == 0 { into = target }
+    let gave = true
+    let data = o.text.clone()
+    if target == kinds.targets {
+        let list: Vec<u8> = []
+        for kind in [kinds.targets, kinds.utf8, kinds.plain] { put32(mut list, kind.to_u64()) }
+        change_property(mut o.d, requestor, 0, into, ATOM_ATOM, 32, list.view_of())?
+    } else if target == kinds.utf8 || target == kinds.plain {
+        change_property(mut o.d, requestor, 0, into, target, 8, data.view_of())?
+    } else {
+        gave = false
+    }
+    let told: Vec<u8> = []
+    put32(mut told, requestor.to_u64())
+    put32(mut told, 0)
+    told.push(SELECTION_NOTIFY)
+    told.push(0)
+    put16(mut told, 0)
+    told.push_bytes(asked.view_of()[4..8])
+    put32(mut told, requestor.to_u64())
+    put32(mut told, PRIMARY_ATOM.to_u64())
+    put32(mut told, target.to_u64())
+    put32(mut told, if gave { into.to_u64() } else { 0 })
+    while told.len() < 40 { told.push(0) }
+    send(mut o.d, request(25, 0, told))?
+    if !gave { .Nothing } else if target == kinds.targets { .Kinds } else { .Words }
+}
+
+pub fn Offer.serve(mut o: Offer, wait_ns: u64, words: bool) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let kinds = Kinds { targets: atom(mut o.d, "TARGETS")?, utf8: atom(mut o.d, "UTF8_STRING")?, plain: atom(mut o.d, "text/plain;charset=utf-8")? }
+    let began = std.sys.Clock.now()
+    let quiet = began
+    let served = false
+    loop {
+        let now = std.sys.Clock.now()
+        if now - began >= wait_ns || (served && now - quiet >= (if words { SERVE_QUIET_NS } else { SEEN_QUIET_NS })) { return served }
+        if o.d.inbox.len() < PACKET_BYTES && !blood_type.dbus.wait_readable(o.d.fd.borrow().raw_fd(), FOCUS_POLL_NS * 5)? { continue }
+        let got = packet(mut o.d)?
+        if (got[0] & 0x7f) != SELECTION_REQUEST { continue }
+        match serve_one(mut o, kinds, got)? {
+            .Nothing => {}
+            .Kinds => if !words { served = true }
+            .Words => served = true
+        }
+        quiet = std.sys.Clock.now()
+    }
+}
+
+pub fn Offer.close(move o: Offer) needs { std.sys.Net } {
+    let Offer { d, .. } = move o
+    d.close()
+}

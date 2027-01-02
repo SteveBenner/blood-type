@@ -2,6 +2,30 @@
 
 This project follows semantic versioning.
 
+## [0.2.19] - 2027-01-01
+
+### Added
+- A Send button in the bar, or `send:`. It sends your message to any place BloodType knows: the app you were in, the clipboard, your other devices, an open agent, a new one, a messenger, or a web page. The place you used last comes first.
+- Paste into the app you were in, also on Linux. GNOME asks once for permission.
+- Your other devices, when Angio runs on this computer. Angio delivers the message.
+- A More button, the three dots at the end of the bar. It lists the starter actions that the bar does not show, and Enter opens one.
+- Open an installed messaging app from Send on Linux so you can choose the conversation before pasting the draft.
+
+### Changed
+- Send and More are on at first, and your own choice of buttons gets both once. The Starter actions page turns them off.
+
+## [0.2.18] - 2027-01-01
+
+### Added
+- After `>`, Claude Code and Codex answer right in BloodType. They run as `claude -p` and `codex exec`, in your home folder and with your own settings. A message within 15 minutes continues the same chat.
+
+### Changed
+- The list after `>` has a fixed order: Claude Code, then Codex, then the web pages in a group of their own, then terminal windows and desktop apps.
+
+### Fixed
+- The place you used last, such as a web page, took the top of the list, and the command line tools stood below it among all the others.
+- The list stayed empty while Claude Code was slow to name its open agents.
+
 ## [0.2.17] - 2027-01-01
 
 ### Added

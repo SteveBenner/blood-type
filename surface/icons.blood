@@ -3,7 +3,7 @@ namespace blood_type
 @derive(std.Eq, Copy, std.Show)
 pub enum Glyph {
     Search, Sliders, Folder, File, Text, Code, Picture, Page, App, Action, Emoji, Clipboard,
-    Enter, Close, ChevronDown, ChevronRight, Check, Plus, Reset, Warn, Swap, Working, TypeMark, Update, Flag, Chat, Math, Date, Key, Link, List, Platelet, Port, Timer, Prompt, Pencil, Tripwire, Agents, Past,
+    Enter, Close, ChevronDown, ChevronRight, Check, Plus, Reset, Warn, Swap, Working, TypeMark, Update, Flag, Chat, Math, Date, Key, Link, List, Platelet, Port, Timer, Prompt, Pencil, Tripwire, Agents, Past, Device, Copy, Paste, Send, Dots,
 }
 
 priv fn icons_at(x: f32, y: f32, s: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * s, y * s) }
@@ -155,6 +155,24 @@ priv fn icons_paint(mut c: ui.canvas.Ctx, glyph: Glyph, s: f32, pen: ui.canvas.S
             icons_ring(mut c, s, pen, 8.0, 5.2, 2.7)
             icons_arc(mut c, s, pen, 8.0, 14.2, 5.0, 190.0, 350.0)
         },
+        .Device => {
+            icons_poly(mut c, s, pen, [3.0, 11.0, 3.0, 3.0, 13.0, 3.0, 13.0, 11.0, 3.0, 11.0])
+            icons_line(mut c, s, pen, 1.5, 13.5, 14.5, 13.5)
+        },
+        .Copy => {
+            icons_poly(mut c, s, pen, [5.5, 5.5, 13.5, 5.5, 13.5, 13.5, 5.5, 13.5, 5.5, 5.5])
+            icons_poly(mut c, s, pen, [5.5, 10.5, 2.5, 10.5, 2.5, 2.5, 10.5, 2.5, 10.5, 5.5])
+        },
+        .Paste => {
+            icons_poly(mut c, s, pen, [5.5, 3.5, 3.5, 3.5, 3.5, 14.0, 12.5, 14.0, 12.5, 3.5, 10.5, 3.5])
+            icons_line(mut c, s, pen, 8.0, 2.0, 8.0, 10.0)
+            icons_poly(mut c, s, pen, [5.5, 7.5, 8.0, 10.0, 10.5, 7.5])
+        },
+        .Send => {
+            icons_poly(mut c, s, pen, [2.0, 7.0, 14.0, 2.0, 9.5, 14.0, 7.2, 8.8, 2.0, 7.0])
+            icons_line(mut c, s, pen, 7.2, 8.8, 14.0, 2.0)
+        },
+        .Dots => { for x in [3.5f32, 8.0, 12.5] { icons_ring(mut c, s, pen, x, 8.0, 0.7) } },
         .Past => {
             icons_ring(mut c, s, pen, 8.0, 8.0, 5.8)
             icons_poly(mut c, s, pen, [8.0, 4.6, 8.0, 8.2, 10.4, 9.8])

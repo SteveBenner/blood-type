@@ -314,6 +314,16 @@ pub fn Kit.cap_width(k: Kit, mut v: ui.View<blood_type.Msg>, label: str) -> f32 
     std.f32.max(k.cap_tall(), k.width(mut v, label, .MetaStrong) + k.u(12.0))
 }
 
+pub fn Kit.cap_glyph(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, glyph: Glyph, ink: ui.Color) {
+    let tall = k.cap_tall()
+    let size = tall - k.u(6.0)
+    k.place(mut v, key, ui.Rect.new(0.0, 0.0, tall, tall), ui.Style { bg: .Some(k.raised), radius: k.cap_radius() }) { mut v =>
+        k.place(mut v, "spot", ui.Rect.new((tall - size) / 2.0, (tall - size) / 2.0, size, size), ui.Style {}) { mut v =>
+            k.glyph(mut v, "glyph", glyph, size, ink)
+        }
+    }
+}
+
 pub fn Kit.cap(k: Kit, mut v: ui.View<blood_type.Msg>, key: str, label: str, filled: bool) {
     let width = if filled { k.u(20.0) } else { k.cap_width(mut v, label) }
     let ground = if filled { k.accent } else { k.raised }

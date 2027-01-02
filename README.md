@@ -37,6 +37,8 @@ The command is `blood-type`. BloodType is written in [Blood](https://github.com/
 | `:` | Search emoji. Tab changes the skin tone |
 | `/` or `~` | List a folder |
 | `>` | Write to an agent or an AI app |
+| `send:` | Send a message to an app, a device, an agent, or the clipboard |
+| `more:` | More starter actions |
 | `@` | Open agents, those that wait for you first |
 | `#` | Your saved prompts |
 | `!`, Ctrl+H, or the clock | What you typed before |
@@ -157,16 +159,29 @@ Type `make:` and what you want, such as `make: show my unsaved git work in ~/Pro
 
 Your line goes to that agent, and so do the files of the platelet that you change. Name the folders and programs it should use, because the agent cannot look at your computer.
 
+### Send a message anywhere
+
+Press Send in the empty bar, or type `send:`, and write your message. The list shows every place that can take it, with the one you used last on top:
+
+- **Paste into the app you were in** puts it at the cursor there. The first time, GNOME opens a window named Remote Desktop: turn on Allow Remote Interaction and press Share. BloodType uses this only to press the paste keys. On a Mac, System Events must be allowed for BloodType. Windows has no paste.
+- **Copy** puts it on the clipboard.
+- **Your devices** are the computers paired in [Angio](https://github.com/SteveBenner/angio). Angio must be running here, and the message lands on the clipboard of the other computer.
+- **Open agents**, new agents, messengers, web pages, and your own places work as described below.
+
+Tab searches the list. Your message is on the clipboard before a paste is tried, so nothing is lost when one fails.
+
 ### Send a message to an agent or an AI app
 
 Type `>` and your message, and press Enter to start a new agent with it. The list shows everything on your computer that can start one, and the bar names the one that gets the message. In a normal search, the last row sends what you typed.
+
+Claude Code and Codex come first. They run on the command line, as `claude -p` and `codex exec`, in your home folder and with your own settings, and the answer shows in BloodType. A message within 15 minutes continues the same chat. They can't ask you for a permission there, so what your settings don't allow is refused. The web pages come next, then new terminal windows and desktop apps.
 
 Start with a name to pick the place: `> grok explain this` shows only Grok and sends "explain this". The names are `claude`, `codex`, `chatgpt`, `grok`, `gemini`, `antigravity`, your own places, and your other computers. Any other first word is part of the message. Tab searches the whole list instead, and then your message stays as it is.
 
 To write to an agent that is already open, type `@`, select it, and choose Message it with Ctrl+Enter. A saved prompt can go to open agents and recent chats too.
 
 - An open Claude Code chat gets the message through a small helper Claude that uses your own account, and its answer shows in BloodType. The chat sees it as a message from another session, so it may ask you before it does something.
-- A new agent can start in Claude Code or Codex on the command line, in the Claude or ChatGPT desktop app, in Antigravity, in a Grok app, or on the web pages of Claude Code, Codex, Grok, and Gemini. Only those that your computer can start are listed.
+- A new agent can also start in Claude Code or Codex in a terminal window, in the Claude or ChatGPT desktop app, in Antigravity, in a Grok app, or on the web pages of Claude Code, Codex, Grok, and Gemini. Only those that your computer can start are listed.
 - Claude Code and Grok on the web open with your message filled in. Codex and Gemini on the web take no text from outside, so your message is copied, and you paste it there.
 - The desktop apps open with the message filled in, and you press Enter there. An existing Codex app chat opens with the message copied, for you to paste.
 - Everything else is sent at once in a new terminal window. Send at once, on the Search page of the settings, turns that off.
@@ -224,7 +239,7 @@ The Appearance page of the settings changes the theme, size, opacity, corners, a
 
 ### Choose the buttons in the bar
 
-The empty bar shows a few buttons at its right end. The Starter actions page of the settings turns each one on or off: Emoji, Clipboard, Message, Agents, Prompts, History, and Folders. The page shows your bar as it will look. When you choose more than fit, a strip turns from green to amber and names those that are left out. Smaller text makes room for more.
+The empty bar shows a few buttons at its right end. The Starter actions page of the settings turns each one on or off: Emoji, Clipboard, Message, Send, Agents, Prompts, History, Folders, and More. More is the three dots at the end: it lists the actions that the bar does not show, and Enter opens one. The page shows your bar as it will look. When you choose more than fit, a strip turns from green to amber and names those that are left out. Smaller text makes room for more.
 
 ### The first start on GNOME
 

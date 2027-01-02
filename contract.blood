@@ -1,6 +1,6 @@
 namespace blood_type
 
-pub const VERSION: str = "0.2.17"
+pub const VERSION: str = "0.2.19"
 pub const PAGE_ROWS: u64 = 60
 pub const CHOICE_TERMINAL: str = "blood-type:terminal"
 pub const NAMES_CAP: u64 = 250_000
@@ -35,7 +35,7 @@ pub enum Verb { Open, Switch, Insert, Copy, Run, Send, Fill, Paste, Pick }
 pub enum Alternate { Reveal, CopyPath, CopyName, Trash }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum Mode { All, Emoji, Path, Clip, Send, Prompts, Agents, Ring, Make, Past }
+pub enum Mode { All, Emoji, Path, Clip, Send, Prompts, Agents, Ring, Make, Past, More }
 
 @derive(std.Eq, std.Show)
 pub struct Entry {
@@ -203,7 +203,8 @@ pub struct Settings {
     computers: Vec<Computer> = []
     history: bool = true
     click_opens: bool = false
-    starters: Vec<str> = ["emoji", "clipboard", "message", "agents", "prompts"]
+    starters: Vec<str> = ["emoji", "clipboard", "message", "send", "agents", "prompts", "more"]
+    starters_grown: bool = false
 }
 
 @derive(std.Json, std.Eq, std.Show)
@@ -350,6 +351,8 @@ pub shareable service Desk {
     fn pointer_to_front() fails { Trouble }
     fn can_insert() -> bool
     fn insert(text: str) fails { Trouble }
+    fn can_paste() -> bool
+    fn paste(text: str) fails { Trouble }
     fn start_at_login(on: bool) fails { Trouble }
     fn key_rival(want: Shortcut) -> Option<str>
     fn take_key(want: Shortcut) fails { Trouble }
@@ -393,10 +396,10 @@ pub shareable service ClipSource {
 }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum ChatTool { Claude, Codex, Grok, Gemini, Antigravity, Own }
+pub enum ChatTool { Claude, Codex, Grok, Gemini, Antigravity, Own, Messenger, Hand }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum ChatRoad { Relay, Terminal, App, Web }
+pub enum ChatRoad { Relay, Terminal, App, Web, Shell, Hand }
 
 @derive(std.Eq, Copy, std.Show)
 pub enum ChatState { Saved, Open, Idle, Busy, Answer, Permission, Waiting, Background, Maybe }
@@ -422,7 +425,7 @@ pub struct ChatPlace {
 }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum ChatWay { Relay, Start, Fill, Paste }
+pub enum ChatWay { Relay, Start, Fill, Paste, Run, Insert, Copy, Hand }
 
 @derive(std.Eq, std.Show)
 pub enum ChatWord {
@@ -430,6 +433,8 @@ pub enum ChatWord {
     Answer { text: str }
     Held { text: str }
     Lost { why: str }
+    Failed { why: str }
+    Sent
 }
 
 @derive(std.Eq, std.Show)
@@ -461,6 +466,9 @@ pub struct ChatMaker {
 pub shareable service Chats {
     fn present() -> bool
     fn maker() -> ChatMaker
+    fn shell_places() -> Vec<ChatPlace>
+    fn devices() -> Vec<ChatPlace>
+    fn hand(place: ChatPlace, text: str) fails { Trouble }
     fn claude_places() -> ChatList
     fn claude_open() -> ChatList
     fn app_places() -> Vec<ChatPlace>
@@ -470,6 +478,7 @@ pub shareable service Chats {
     fn far_places(one: Computer) -> ChatList
     fn begin(place: ChatPlace, text: str, way: ChatWay, startup: Option<str>) fails { Trouble }
     fn relay(place: ChatPlace, text: str) fails { Trouble }
+    fn run(place: ChatPlace, text: str) fails { Trouble }
     fn holder(place: ChatPlace, startup: Option<str>) -> ChatHolder fails { Trouble }
     fn relaying() -> bool
     fn hear() -> Vec<ChatNews>
@@ -507,6 +516,9 @@ pub layer ClipSource.None: ClipSource {
 pub layer Chats.None: Chats {
     fn maker() -> ChatMaker { ChatMaker {} }
     fn present() -> bool { false }
+    fn shell_places() -> Vec<ChatPlace> { [] }
+    fn devices() -> Vec<ChatPlace> { [] }
+    fn hand(_place: ChatPlace, _text: str) fails { Trouble } { fail .Unsupported { what: "sending to a device" } }
     fn claude_places() -> ChatList { ChatList {} }
     fn claude_open() -> ChatList { ChatList {} }
     fn app_places() -> Vec<ChatPlace> { [] }
@@ -516,6 +528,7 @@ pub layer Chats.None: Chats {
     fn far_places(_one: Computer) -> ChatList { ChatList {} }
     fn begin(_place: ChatPlace, _text: str, _way: ChatWay, _startup: Option<str>) fails { Trouble } { fail .Unsupported { what: "sending to a chat" } }
     fn relay(_place: ChatPlace, _text: str) fails { Trouble } { fail .Unsupported { what: "sending to a chat" } }
+    fn run(_place: ChatPlace, _text: str) fails { Trouble } { fail .Unsupported { what: "sending to a chat" } }
     fn holder(_place: ChatPlace, _startup: Option<str>) -> ChatHolder fails { Trouble } { fail .Unsupported { what: "going to a chat" } }
     fn relaying() -> bool { false }
     fn hear() -> Vec<ChatNews> { [] }

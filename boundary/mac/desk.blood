@@ -328,6 +328,13 @@ pub layer blood_type.Desk.Mac(move env: std.sys.EnvMap): blood_type.Desk needs {
 
     fn can_insert() -> bool { may_insert(allowed) }
 
+    fn can_paste() -> bool { may_insert(allowed) }
+
+    fn paste(_text: str) fails { blood_type.Trouble } {
+        if !may_insert(allowed) { fail .Refused { why: "System Events is not allowed to paste for BloodType" } }
+        let _ = ran([OSASCRIPT, "-e", "tell application \"System Events\" to keystroke \"v\" using command down"], TOOL_BYTES, TOOL_TIMEOUT_MS)?
+    }
+
     fn insert(text: str) fails { blood_type.Trouble } {
         if !may_insert(allowed) { fail .Refused { why: "System Events is not allowed to type for BloodType" } }
         let _ = ran([OSASCRIPT, "-e", "on run argv", "-e", "set the clipboard to (item 1 of argv)", "-e", "tell application \"System Events\" to keystroke \"v\" using command down", "-e", "end run", "--", text.clone()], TOOL_BYTES, TOOL_TIMEOUT_MS)?

@@ -1,7 +1,7 @@
 schema: bstack.design/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.17
+version: 0.2.19
 surface: launcher panel, preview, emoji grid, settings window, and tray menu
 renderer: "Blood 0.0.26 with its ui package. Native GPU window. No HTML, no CSS, no browser."
 recorded_at: "2026-12-30"
@@ -12,7 +12,7 @@ read_line: "Read: a launcher for one person at a keyboard, doing find and open i
 
 record:
   id: blood-type-surface
-  feature: "BloodType 0.2.17: launcher panel, commands and ready-made searches with their settings page, a welcome page at the first start, history of what was typed, agents on other computers, calculator, platelets and their settings page, saved prompts and their settings page, list of open agents, questions from agents, messages to Claude Code and Codex, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
+  feature: "BloodType 0.2.19: launcher panel, commands and ready-made searches with their settings page, a welcome page at the first start, history of what was typed, agents on other computers, calculator, platelets and their settings page, saved prompts and their settings page, list of open agents, questions from agents, messages to Claude Code and Codex, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
   app: blood-type
   surface: "surface/"
   profile: native-blood-ui
@@ -370,6 +370,8 @@ states:
     folder_mode: {glyph: folder, mode_word: Folders}
     clipboard_mode: {glyph: clipboard, mode_word: Clipboard, exists: "only while ClipSource.present() is true"}
     message_mode: {glyph: chat, mode_word: Message, exists: "only while Chats.present() is true"}
+    send_mode: {glyph: paper plane, mode_word: Send, exists: "only while Chats.present() is true"}
+    more_mode: {glyph: three dots, mode_word: More}
     clear_button: {rest: text_quiet, hover: "row_hover square of 28 with the row radius, glyph in text", pressed: row_pressed}
     mode_hint: {rest: "key cap in raised, word in text_quiet", hover: "word in text", pressed: "types the character into the field"}
     focus: "The field always has the focus while the panel is open. The caret shows it. No ring is drawn."
@@ -527,7 +529,8 @@ settings:
     strip: {rect: [0, 184, 672, 56], radius: 6, glyph: [12, 194, 16], title_y: 192, help_y: 214, count_right: 660, fits: "ok: edge, glyph, and count, over 0.16 of ok on control", over: "the same in warn, with the names of the buttons that do not fit", none: "control, no edge"}
     meter: {rect: [0, 252, 672, 8], radius: 4, parts: "One per chosen button, as wide as its share of the room, in its own hue. Those that do not fit are in warn, after a 2 wide mark at the end of the room"}
     rows: {from: 316, each: 52, key: [0, 12, 28, 28], text_x: 44, tag_right: 620, switch_right: 672, key_color: "the hue of the button while it is on, warn when it does not fit, text_quiet when off"}
-    hues: {Emoji: pink, Clipboard: teal, Message: blue, Agents: green, Prompts: violet, History: coral, Folders: lime}
+    hues: {Emoji: pink, Clipboard: teal, Message: blue, Send: sky, Agents: green, Prompts: violet, History: coral, Folders: lime, More: gold}
+    drawn_keys: {Send: "the paper plane glyph in the key cap", More: "three dots in the key cap, without a word, always last"}
 
   appearance:
     header: {title: Appearance, right: "quiet button: Open panel"}

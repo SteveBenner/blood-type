@@ -948,6 +948,7 @@ priv fn update_act(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) {
             let all = starters_shared(s)
             if ix < all.len() {
                 s.shared.settings.starters = starters_turned(s.shared.settings.starters.view_of(), all[ix].id)
+                s.shared.settings.starters_grown = true
                 update_animate(mut s, act)
                 s.shared.keep_settings()
             }

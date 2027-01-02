@@ -175,7 +175,8 @@ priv fn files_bounded(mut s: blood_type.Settings) {
     s.look.opacity = files_held(s.look.opacity, THEME_OPACITY_MIN, 1.0, 1.0)
     s.look.radius = files_held(s.look.radius, 0.0, THEME_RADIUS_MAX, 12.0)
     s.look.swatches.truncate(FILES_SWATCHES_MAX)
-    s.starters = starters_kept(s.starters.view_of())
+    s.starters = if s.starters_grown { starters_kept(s.starters.view_of()) } else { starters_grown(s.starters.view_of()) }
+    s.starters_grown = true
     files_painted(mut s.look.dark)
     files_painted(mut s.look.light)
     s.look.presets.truncate(FILES_PRESETS_MAX)

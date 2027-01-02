@@ -209,7 +209,7 @@ pub fn Finder.begin(mut f: Finder, query: Query, newest: std.sync.Atomic<u64>) -
             }
         }
         .Path => f.near = finder_folder(mut f, now)
-        .Emoji | .Clip | .Send | .Prompts | .Agents | .Ring | .Make | .Past => {}
+        .Emoji | .Clip | .Send | .Prompts | .Agents | .Ring | .Make | .Past | .More => {}
     }
     true
 }
@@ -231,7 +231,7 @@ pub fn Finder.can_dig(f: Finder) -> bool {
     match f.query.mode {
         .Clip => true
         .All => f.query.text.len() >= DIG_LEAST_LETTERS
-        .Emoji | .Path | .Send | .Prompts | .Agents | .Ring | .Make | .Past => false
+        .Emoji | .Path | .Send | .Prompts | .Agents | .Ring | .Make | .Past | .More => false
     }
 }
 
