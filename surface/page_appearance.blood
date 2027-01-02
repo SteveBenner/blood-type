@@ -382,7 +382,7 @@ priv fn appearance_panel_group(s: State, k: Kit, mut v: ui.View<blood_type.Msg>)
     let size_words = if fit < 1.0 {
         settings_fill_in("This display has room for {percent}%.", "{percent}", "${std.f64.round(look.scale * fit * 100.0).to_u64()}")
     } else {
-        "Or drag a bottom corner of the results."
+        "Everything together. Drag a corner for more room."
     }
     let y2 = next
     let next2 = settings_row(k, mut v, y2, "Interface size", size_words, 340.0)

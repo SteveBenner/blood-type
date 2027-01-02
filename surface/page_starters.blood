@@ -12,7 +12,7 @@ priv fn starters_wide_of(s: State) -> f64 {
     room.bar_wide() / room.shown
 }
 
-priv fn starters_deep(s: State) -> f64 { if s.shared.settings.results is .Left || s.shared.settings.results is .Right { 400.0 } else { 464.0 } }
+priv fn starters_deep(s: State) -> f64 { if s.shared.settings.results is .Left || s.shared.settings.results is .Right { s.shared.sheet().deep } else { s.shared.sheet().deep + 64.0 } }
 
 pub fn starters_prepare(mut s: State) {
     if !s.shared.roles.gradient { return }

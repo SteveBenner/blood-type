@@ -1,7 +1,7 @@
 schema: bstack.design/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.21
+version: 0.2.25
 surface: launcher panel, preview, emoji grid, settings window, and tray menu
 renderer: "Blood 0.0.26 with its ui package. Native GPU window. No HTML, no CSS, no browser."
 recorded_at: "2026-12-30"
@@ -12,7 +12,7 @@ read_line: "Read: a launcher for one person at a keyboard, doing find and open i
 
 record:
   id: blood-type-surface
-  feature: "BloodType 0.2.21: launcher panel, commands and ready-made searches with their settings page, a welcome page at the first start, history of what was typed, agents on other computers, calculator, platelets and their settings page, saved prompts and their settings page, list of open agents, questions from agents, messages to Claude Code and Codex, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
+  feature: "BloodType 0.2.25: launcher panel, commands and ready-made searches with their settings page, a welcome page at the first start, history of what was typed, agents on other computers, calculator, platelets and their settings page, saved prompts and their settings page, list of open agents, questions from agents, messages to Claude Code and Codex, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
   app: blood-type
   surface: "surface/"
   profile: native-blood-ui
@@ -190,11 +190,11 @@ geometry:
     kind: "FloatingPanel, focus Activating, no title bar, on top, clear background"
     size: "The visible area of the display, less 1 point of its height. GNOME can maximize a window that fills the whole area."
     size_why: "The bar, the results on either side of it, and the guide lines are drawn in one window, so moving the bar never moves, opens, or closes a window. A closed window froze the panel for a second on GNOME."
-    strip: {width_with_preview: 880, width_without_preview: 720, height: "the whole window", holds: "the bar and the results with their shadow", clicks: "Only the strip takes the pointer. A press beside it reaches the program below."}
+    strip: {width_with_preview: 880, width_without_preview: 720, height: "the whole window", holds: "the bar and the results with their shadow", clicks: "Only the bar and the visible results take the pointer. A press elsewhere reaches the program below."}
     margin: {left: 40, right: 40, top: 28, bottom: 52}
     margin_why: "The large shadow has blur 32, so it is visible for 40 around the shape. Moved down by 12, that is 28 above and 52 below."
     fixed: "The window keeps one size and place while it is open. Only what is drawn in it changes. Resizing a clear X11 window on each key flickers."
-    clear_area: "A press on the clear part of the strip counts as a press outside and closes BloodType, or only the menu while it is open. A press beside the strip goes to the other program, and BloodType closes because it loses the focus."
+    clear_area: "Only the bar and the visible results take presses. A press on any clear part goes to the other program, and BloodType closes because it loses the focus. While a menu is open, the whole strip takes presses, and one on its clear part closes only the menu."
     place:
       display: "the display that holds the pointer"
       first: "The bar is centered on the visible area, with its top at 20 percent of the visible height"
@@ -255,11 +255,12 @@ geometry:
   gap_field_to_panel: 8
   panel:
     rect: [0, 64, 800, 400]
-    rect_without_preview: [0, 64, 640, "12 + rows * 44 + 36, with 1 to 8 rows"]
+    rect_without_preview: [0, 64, 640, "12 + rows * 44 + 36, at most 400"]
+    free_size: {usual: [800, 400], usual_without_preview: [640, 400], least: [600, 320], least_without_preview: [480, 240], most: "8 from the edges of the screen", by: "dragging a free corner. A double click returns to the usual size", fields: [results_wide, results_deep], follows: "The field, the list, the preview box, the footer, and the gradient take the new size. Rows, text, and gutters do not change. Large pictures, files, and folders fill the larger preview box, and short content stays in its middle. All x and y values in this file are those at the usual size"}
     note: "Below, y is measured from the panel's top."
     edge: {width: 1, side: inside, role: edge}
     list: {rect: [0, 0, 400, 364], inset: 6, rows_visible: 8}
-    divider: {x: 400, from_y: 1, to_y: 364, width: 1, role: hairline, drag: "x from 280 to 500. 11 wide to hit. A handle of 3 by 44 in text_quiet under the pointer, in match_mark while it is held. A double click returns to 400. All x values of the list and the preview in this file are those at 400", share: split}
+    divider: {x: 400, from_y: 1, to_y: 364, width: 1, role: hairline, drag: "x from 280 to 300 before the right edge. 11 wide to hit. A handle of 3 by 44 in text_quiet under the pointer, in match_mark while it is held. A double click returns to the middle. All x values of the list and the preview in this file are those at 400", share: split}
     compactness: {field: look.compact, at_full: {row: 33, heading: 21, cell: 40, menu_item: 21, line_step: "88 percent"}, unchanged: "the bar, the footer, and the frame of the panel"}
     preview: {rect: [401, 0, 399, 364]}
     footer: {rect: [0, 364, 800, 36], line_on_top: {width: 1, role: hairline}}
@@ -277,15 +278,17 @@ geometry:
     box: [418, 18, 364, 276]
     facts_line: [418, 306, 364, 16]
     path_line: [418, 330, 364, 16]
-    note: "18 above the box and 18 below the path line. This frame never changes, whatever the kind or the state."
+    note: "18 above the box and 18 below the path line. This frame changes only with the size of the results, never with the kind or the state."
   footer_parts:
     settings_glyph: {rect: [22, 374, 16, 16], target: [16, 368, 28, 28]}
     note: {x: 54, x_after_glyph: 74, max_width: 412, longer: "cut at the end, with a tooltip"}
     send: {place: "left of the hints, 16 apart", height: 28, ground: selected, glyph: "paper plane, 16, sky", word: Send, caps: [Shift, enter], narrow: "without the caps", exists: "only while the field has text, in the search and after >"}
+    copy_chat: {place: "left of Send and the hints, 16 apart", height: 28, ground: selected, glyph: "two sheets, 16, sky", word: Copy chat, done: "check in ok and Copied, for 1200 ms, same width", exists: "only with a talk in the preview"}
     hints: {right: 782, cap_height: 20, cap_min_width: 20, cap_padding: 6, cap_to_cap: 4, cap_to_word: 8, between: 16}
   emoji:
     cell: 48
     picture: 32
+    in_a_large_grid: "The cell grows in steps of 1 until at most 170 are in view, and the picture is two thirds of it"
     with_preview: {columns: 8, left: 8, first_y: 8}
     without_preview: {columns: 12, left: 32, first_y: 8}
     heading: {height: 28, text_x: 18, text_x_without_preview: 40}
@@ -295,11 +298,11 @@ geometry:
     how: "The visible shape carries the large shadow. A clear shape with the same rectangle and radius, drawn before it, carries the small one. The field and the panel each have both."
     not_tied_to_opacity: true
   growth:
-    with_preview: "The panel is either hidden or 400 high. Nothing grows while you type."
-    without_preview: "Height follows the number of rows, from 1 to 8. It grows at once with the first frame of new rows, over 190 ms with the theme curve. It shrinks only after the text rested for 150 ms, over the same time. The top edge never moves."
+    with_preview: "The panel is either hidden or as high as the user made it, 400 at first. Nothing grows while you type."
+    without_preview: "Height follows the number of rows, from 1 to as many as fit in the chosen height. It grows at once with the first frame of new rows, over 190 ms with the theme curve. It shrinks only after the text rested for 150 ms, over the same time. The top edge never moves."
     hidden_when: "The field is empty. Down shows running and recent there. A failed opening and a problem with the settings show at once."
     above_the_bar: "When the results open above the bar, their lower edge stands still, 8 above the bar, and growth goes up."
-  gradient_span: "One gradient is drawn as one picture over the whole stack of bar and results, so both look cut from one sheet. The picture follows the angle or the center the user chose. Each shape shows its own part of it, rounded as the shape is, at the chosen opacity. With the results beside the bar the sheet is 400 high and as wide as both together."
+  gradient_span: "One gradient is drawn as one picture over the whole stack of bar and results, so both look cut from one sheet. The picture follows the angle or the center the user chose. Each shape shows its own part of it, rounded as the shape is, at the chosen opacity. With the results beside the bar the sheet is as high as the results and as wide as both together. While a corner is dragged the last picture is stretched, and a new one is made when the corner is let go."
 
 type:
   faces:
@@ -434,7 +437,7 @@ states:
       Emoji: "Centered: picture 96 at y 56, name in strong at y 168, keywords in meta at y 192. Below the box, six skin tone cells of 36, 8 apart, centered, when the emoji has tones."
       Action: "Centered: glyph 32 at y 88, name in strong at y 136, what it does in meta at y 160"
       Math: "Glyph 32 at y 56, the question in meta at y 108, the answer in title at y 130, and a note on radians in meta at y 176 when one is needed. The footer offers Tab, Keep going, and Alt+Enter, Copy all. An answer that does not exist has no action word and no footer hints"
-      Chat: "Before a message to an existing chat: name in strong at y 16, what Enter will do in meta on at most 3 lines, then one line of 22 a fact, label at x 16 and value at x 108: status, ID, process, started, last message or last used, model, branch. A new chat or a place of the user's own has no facts and stays centered: glyph 32 at y 72, name at y 120. The list has headings of 28 as in emoji mode: Chosen, Last used, Open agents, Your own places, Recent chats, New chat. The bar says To and the name where other modes show their word. Afterwards the talk: the agent's name on top, then newest part first, You or Answer in meta_strong, text in body, and the state in meta, in the danger role when it failed. Without the preview, the state or the answer stands on the quiet line of the row"
+      Chat: "Before a message to an existing chat: name in strong at y 16, what Enter will do in meta on at most 3 lines, then one line of 22 a fact, label at x 16 and value at x 108: status, ID, process, started, last message or last used, model, branch. A new chat or a place of the user's own has no facts and stays centered: glyph 32 at y 72, name at y 120. The list has headings of 28 as in emoji mode: Chosen, Last used, Open agents, Your own places, Recent chats, New chat. The bar says To and the name where other modes show their word. Afterwards the talk: the agent's name on top, then newest part first, You or Answer in meta_strong, text in body, and the state in meta, in the danger role when it failed. Selected text has a ground of sky at 20 percent, as tall as the line, and 4 wider at a line that goes on. The pointer is a text pointer. The footer then offers Ctrl, C, Copy. Scrolling ends with the last line at the bottom. Without the preview, the state or the answer stands on the quiet line of the row"
       Facts: "Centered: glyph 32 at y 24, sentence in body at y 68. From y 108 up to six rows of 24. Labels end 8 left of the box's center in text_quiet, values start 8 right of it in text."
     failed: "Same place as Facts, with the warn glyph and the reason. The fact rows stay."
     too_large: "Same place as Facts, with the kind glyph and the limit. The fact rows stay."
@@ -463,7 +466,7 @@ keyboard:
   panel:
     - {keys: "Up, Down", does: "Previous or next row. In the grid: previous or next line"}
     - {keys: "Left, Right", does: "In the grid: previous or next emoji. Elsewhere they move the caret"}
-    - {keys: "Page Up, Page Down", does: "7 rows, or 6 grid lines"}
+    - {keys: "Page Up, Page Down", does: "One row or grid line less than fits, 7 and 6 at the usual size"}
     - {keys: "Ctrl+Home, Ctrl+End", does: "First row, or last loaded row"}
     - {keys: "Down on an empty field", does: "Show running and recent"}
     - {keys: Enter, does: "The action word. On a folder: browse it"}
@@ -476,6 +479,7 @@ keyboard:
     - {keys: "Ctrl+Up, Ctrl+Down", does: "Scroll the preview"}
     - {keys: Escape, does: "First press clears the text. With an empty field: close"}
     - {keys: Backspace, does: "At the start of a mode: back to all results"}
+    - {keys: "Ctrl+C", does: "With selected text in a talk: copy it. Otherwise it belongs to the field"}
     - {keys: "Ctrl+Comma", does: "Open settings"}
     - {keys: "Alt+Space", does: "Close, or open again"}
   mac: "Cmd stands for Ctrl, and Option for Alt, in keys and in labels."

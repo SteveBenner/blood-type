@@ -1,23 +1,23 @@
 namespace blood_type
 
-priv fn emoji_grid_picture(s: blood_type.State, entry: Entry) -> Option<ui.ImageId> {
-    let pixels = panel_pixels(s, 32.0)
+priv fn emoji_grid_picture(s: blood_type.State, entry: Entry, cell: f32) -> Option<ui.ImageId> {
+    let pixels = panel_pixels(s, emoji_points_asked(cell))
     s.panel.pictures.nearest(panel_picture_name(entry, pixels), pixels)
 }
 
-priv fn emoji_grid_cell(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, at: u64) {
+priv fn emoji_grid_cell(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, at: u64, cell: f32) {
     let slot = s.panel.slots[at]
     let chosen = at == s.panel.chosen
     let pressed = s.panel.pressed == .Some(at)
     let hovered = s.panel.hover == .Some(at)
     let ground: Option<ui.Color> = if pressed { .Some(k.row_pressed) } else if chosen { .Some(k.selected) } else if hovered { .Some(k.row_hover) } else { .None }
-    let cell = s.shared.cell()
     let size = k.u(cell)
-    let image = emoji_grid_picture(s, s.panel.hits[at].entry)
+    let points = emoji_points(cell)
+    let image = emoji_grid_picture(s, s.panel.hits[at].entry, cell)
     k.placed(mut v, "cell$at", ui.Rect.new(k.u(slot.x), k.u(slot.y), size, size), ui.Style { bg: ground, radius: k.row_radius() }, { mut v =>
         if image is .Some(picture) {
-            let across = k.u(32.0)
-            k.place(mut v, "picture", ui.Rect.new(k.u((cell - 32.0) / 2.0), k.u((cell - 32.0) / 2.0), across, across), ui.Style {}) { mut v =>
+            let across = k.u(points)
+            k.place(mut v, "picture", ui.Rect.new(k.u((cell - points) / 2.0), k.u((cell - points) / 2.0), across, across), ui.Style {}) { mut v =>
                 v.image("image", ui.Size { w: across, h: across }, picture)
             }
         } else {
@@ -38,11 +38,12 @@ pub fn panel_emoji(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) 
             if heading.y + s.shared.heading_tall() <= scroll || heading.y >= scroll + view { continue }
             k.ink(mut v, heading.title, .MetaStrong, k.text_quiet, ui.Rect.new(text_x, k.u(heading.y + 8.0), across - text_x * 2.0, k.u(s.shared.heading_tall() - 12.0)), .Left, .Right)
         }
+        let cell = s.shared.cell()
         for at in 0..s.panel.slots.len() {
             let y = s.panel.slots[at].y
-            if y + s.shared.cell() <= scroll { continue }
+            if y + cell <= scroll { continue }
             if y >= scroll + view { break }
-            emoji_grid_cell(k, s, mut v, at)
+            emoji_grid_cell(k, s, mut v, at, cell)
         }
     }, { mut v => panel_wheel(mut v) })
 }

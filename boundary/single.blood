@@ -2,8 +2,8 @@ namespace blood_type
 
 const SOCKET_MODE: u32 = 0o600
 const SOCKET_BACKLOG: i32 = 8
-const WORD_MAX: u64 = 4_200
-const REPLY_MAX: u64 = 16_384
+const WORD_MAX: u64 = 65_536
+const REPLY_MAX: u64 = 65_536
 const KNOCK_WAIT_NS: u64 = 40_000_000
 const REPLY_WAIT_NS: u64 = 2_000_000_000
 
@@ -16,6 +16,9 @@ pub enum Word {
     Quit
     Ring
     Do { text: str }
+    Places
+    Send { text: str }
+    Load { text: str }
 }
 
 pub linear struct Seat {
@@ -33,12 +36,18 @@ pub fn word_text(word: Word) -> str {
         .Quit => "quit"
         .Ring => "ring"
         .Do { text } => "do $text"
+        .Places => "places"
+        .Send { text } => "send $text"
+        .Load { text } => "load $text"
     }
 }
 
 fn word_from(text: str) -> Option<Word> {
     if text.starts_with("do ") { return .Some(Word.Do { text: text[3..text.len()].clone() }) }
+    if text.starts_with("send ") { return .Some(Word.Send { text: text[5..text.len()].clone() }) }
+    if text.starts_with("load ") { return .Some(Word.Load { text: text[5..text.len()].clone() }) }
     match text {
+        "places" => .Some(.Places)
         "open" => .Some(.Open)
         "toggle" => .Some(.Toggle)
         "settings" => .Some(.Settings)

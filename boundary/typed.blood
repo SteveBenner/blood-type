@@ -25,10 +25,10 @@ fn typed_save(h: PlateletHost, lines: [TypedLine]) needs { std.sys.Fs } fails { 
     files_replace(h.data, typed_store(h), std.bytes.of_str(text).view_of(), "the history of what you typed")?
 }
 
-pub fn typed_keep(h: PlateletHost, text: str, at: i64) needs { std.sys.Fs } fails { Trouble } { typed_save(h, typed_add(typed_list(h), text, at))? }
+pub fn typed_keep(h: PlateletHost, text: str, files: Vec<ParcelFile>, at: i64) needs { std.sys.Fs } fails { Trouble } { typed_save(h, typed_add(typed_list(h), text, files, at))? }
 
 pub fn typed_drop(h: PlateletHost, text: str) -> str needs { std.sys.Fs } fails { Trouble } {
-    typed_save(h, [one.clone() for one in typed_list(h) if one.text != text])?
+    typed_save(h, [one.clone() for one in typed_list(h) if typed_mark(one) != text])?
     "Removed"
 }
 

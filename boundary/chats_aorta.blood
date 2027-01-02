@@ -85,9 +85,13 @@ fn chats_aorta(host: ChatsHost, place: ChatPlace, text: str) -> ChatWord needs {
         argv.push("--at")
         argv.push(AORTA_DOWNLOADS.clone())
     }
-    let asked: Result<Output, Trouble> = try run_fed(argv.view_of(), host.env.view_of(), host.home, text, AORTA_BYTES, AORTA_SEND_MS, { => false })
-    if asked is .Err(.TimedOut { .. }) { return .Held { text: "Aorta did not answer within a minute. The message may have arrived." } }
-    let answer = asked?
+    aorta_word(place, try run_fed(argv.view_of(), host.env.view_of(), host.home, text, AORTA_BYTES, AORTA_SEND_MS, { => false }))?
+}
+
+fn aorta_word(place: ChatPlace, move asked: Result<Output, Trouble>) -> ChatWord fails { Trouble } {
+    if asked is .Err(.TimedOut { .. }) { return .Held { text: "Aorta did not answer in time. The message may have arrived." } }
+    let answer = (move asked)?
+    if answer.stopped { return .Held { text: "BloodType closed before Aorta was done. The message may have arrived." } }
     let detail = aorta_entry(answer.text(), "detail")
     if answer.ok() { return if aorta_entry(answer.text(), "result") == "handed_over" { ChatWord.Told { text: std.text.trim("Handed over to ${place.name}. $detail") } } else { ChatWord.Sent } }
     if answer.exit == std.sys.Exit.Code(AORTA_READY) { return .Held { text: std.text.trim("Ready, but not sent yet. $detail") } }

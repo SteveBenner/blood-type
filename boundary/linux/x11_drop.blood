@@ -1,0 +1,320 @@
+namespace blood_type.x11
+
+const DROP_SPEAKS: u32 = 5
+const DROP_EVENTS: u64 = 0x54
+const DROP_ATTRIBUTES: u64 = 0x2a0a
+const DROP_TURNS: u64 = 512
+const DROP_WORDS: u64 = 65_536
+const BUTTON_DOWN: u8 = 4
+const POINTER_MOVED: u8 = 6
+const POINTER_CAME: u8 = 7
+const SELECTION_LOST: u8 = 29
+
+@derive(Copy)
+struct DropNames {
+    dragged: u32
+    aware: u32
+    enter: u32
+    position: u32
+    leave: u32
+    drop: u32
+    status: u32
+    finished: u32
+    copy: u32
+    uris: u32
+    into: u32
+    clipboard: u32
+    targets: u32
+    files: u32
+    utf8: u32
+}
+
+pub linear struct Catcher {
+    d: Display
+    names: DropNames
+    fixes: u8
+    window: u32
+    later: Vec<Vec<u8>>
+    source: u32
+    spot: blood_type.DropSpot
+    shown: bool
+    over: bool
+    dropping: bool
+    held: Vec<str>
+}
+
+fn drop_names(mut d: Display) -> DropNames needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    DropNames {
+        dragged: atom(mut d, "XdndSelection")?
+        aware: atom(mut d, "XdndAware")?
+        enter: atom(mut d, "XdndEnter")?
+        position: atom(mut d, "XdndPosition")?
+        leave: atom(mut d, "XdndLeave")?
+        drop: atom(mut d, "XdndDrop")?
+        status: atom(mut d, "XdndStatus")?
+        finished: atom(mut d, "XdndFinished")?
+        copy: atom(mut d, "XdndActionCopy")?
+        uris: atom(mut d, "text/uri-list")?
+        into: atom(mut d, "BLOOD_TYPE_DROP")?
+        clipboard: atom(mut d, "CLIPBOARD")?
+        targets: atom(mut d, "TARGETS")?
+        files: atom(mut d, "x-special/gnome-copied-files")?
+        utf8: atom(mut d, "UTF8_STRING")?
+    }
+}
+
+fn drop_window(mut d: Display, names: DropNames) -> u32 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    if d.screen.clear == 0 { fail blood_type.Trouble.Unsupported { what: "clear windows" } }
+    let window = d.screen.id_base | 1
+    let colors = d.screen.id_base | 2
+    let map: Vec<u8> = []
+    for word in [colors, d.screen.root, d.screen.clear] { put32(mut map, word.to_u64()) }
+    send(mut d, request(78, 0, map))?
+    let body: Vec<u8> = []
+    put32(mut body, window.to_u64())
+    put32(mut body, d.screen.root.to_u64())
+    for word in [0u64, 0u64, 1u64, 1u64, 0u64, 1u64] { put16(mut body, word) }
+    put32(mut body, d.screen.clear.to_u64())
+    put32(mut body, DROP_ATTRIBUTES)
+    for word in [0u64, 0u64, 1u64, DROP_EVENTS, colors.to_u64()] { put32(mut body, word) }
+    send(mut d, request(1, 32, body))?
+    let speaks: Vec<u8> = []
+    put32(mut speaks, DROP_SPEAKS.to_u64())
+    change_property(mut d, window, 0, names.aware, ATOM_ATOM, 32, speaks.view_of())?
+    sync(mut d)?
+    window
+}
+
+fn drop_listen(mut d: Display, names: DropNames) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let name: Vec<u8> = []
+    put16(mut name, 6)
+    put16(mut name, 0)
+    name.push_bytes(std.bytes.of_str("XFIXES"))
+    send(mut d, request(98, 0, name))?
+    let found = answer(mut d)?
+    if found[8] == 0 { fail blood_type.Trouble.Unsupported { what: "news about dragged files" } }
+    let speaks: Vec<u8> = []
+    put32(mut speaks, 2)
+    put32(mut speaks, 0)
+    send(mut d, request(found[9], 0, speaks))?
+    let _ = answer(mut d)?
+    let body: Vec<u8> = []
+    put32(mut body, d.screen.root.to_u64())
+    put32(mut body, names.dragged.to_u64())
+    put32(mut body, 7)
+    send(mut d, request(found[9], 2, body))?
+    sync(mut d)?
+    found[10]
+}
+
+fn drop_ready(mut d: Display) -> (DropNames, u32, u8) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let names = drop_names(mut d)?
+    let window = drop_window(mut d, names)?
+    (names, window, drop_listen(mut d, names)?)
+}
+
+pub fn catcher() -> Catcher needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let d = open()?
+    let made = try drop_ready(mut d)
+    match made {
+        .Ok(ready) => Catcher { d: move d, names: ready.0, fixes: ready.2, window: ready.1, later: [], source: 0, spot: blood_type.DropSpot { x: 0, y: 0, wide: 1, tall: 1 }, shown: false, over: false, dropping: false, held: [] }
+        .Err(e) => {
+            d.close()
+            fail e
+        }
+    }
+}
+
+pub fn Catcher.fd(c: Catcher) -> i32 { c.d.fd.borrow().raw_fd() }
+
+pub fn Catcher.close(move c: Catcher) needs { std.sys.Net } {
+    let Catcher { d, .. } = move c
+    d.close()
+}
+
+fn Catcher.hide(mut c: Catcher) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    c.over = false
+    if !c.shown { return }
+    c.shown = false
+    let body: Vec<u8> = []
+    put32(mut body, c.window.to_u64())
+    send(mut c.d, request(10, 0, body))?
+}
+
+pub fn Catcher.cover(mut c: Catcher, want: Option<blood_type.DropSpot>) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let .Some(spot) = want else {
+        if !c.dropping { c.hide()? }
+        return
+    }
+    if c.shown && spot == c.spot { return }
+    c.spot = spot
+    let body: Vec<u8> = []
+    put32(mut body, c.window.to_u64())
+    put16(mut body, 0x4f)
+    put16(mut body, 0)
+    for word in [(spot.x.to_i64() & 0xffff_ffff).to_u64(), (spot.y.to_i64() & 0xffff_ffff).to_u64(), std.num.max(spot.wide, 1u32).to_u64(), std.num.max(spot.tall, 1u32).to_u64(), 0u64] { put32(mut body, word) }
+    send(mut c.d, request(12, 0, body))?
+    if c.shown { return }
+    c.shown = true
+    let show: Vec<u8> = []
+    put32(mut show, c.window.to_u64())
+    send(mut c.d, request(8, 0, show))?
+}
+
+fn Catcher.reply(mut c: Catcher, bytes: Vec<u8>) -> Vec<u8> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    send(mut c.d, bytes)?
+    for _ in 0..4_096u64 {
+        let got = packet(mut c.d)?
+        if got[0] == 0 { continue }
+        if got[0] == 1 { return got }
+        c.later.push(got)
+    }
+    fail broken("too many events before a reply")
+}
+
+fn Catcher.say(mut c: Catcher, kind: u32, words: [u32]) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    if c.source == 0 { return }
+    let data: Vec<u8> = []
+    put32(mut data, c.window.to_u64())
+    for word in words { put32(mut data, word.to_u64()) }
+    send_event(mut c.d, c.source, 0, client_message(c.source, kind, 32, data.view_of()))?
+}
+
+fn drop_paths(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in std.text.split_views(text, "\n") {
+        let uri = std.text.trim(line.to_owned())
+        if uri.is_empty() || uri.starts_with("#") { continue }
+        let .Some(path) = blood_type.file_of_uri(uri) else { return [] }
+        if out.len() < blood_type.PARCEL_MAX { out.push(path) }
+    }
+    out
+}
+
+fn Catcher.read(mut c: Catcher) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let body: Vec<u8> = []
+    put32(mut body, c.window.to_u64())
+    put32(mut body, c.names.into.to_u64())
+    put32(mut body, 0)
+    put32(mut body, 0)
+    put32(mut body, DROP_WORDS)
+    let got = c.reply(request(20, 1, body))?
+    let size = get32(got.view_of(), 16).to_u64() * (got[1].to_u64() / 8)
+    if got[1] != 8 || get32(got.view_of(), 12) != 0 || PACKET_BYTES + size > got.len() { return [] }
+    drop_paths(std.text.from_utf8_lossy(got.view_of()[PACKET_BYTES..PACKET_BYTES + size]))
+}
+
+fn Catcher.heard(mut c: Catcher, got: [u8]) -> Option<blood_type.DropNews> needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let kind = get32(got, 8)
+    if kind == c.names.enter || kind == c.names.position {
+        c.source = get32(got, 12)
+        if kind == c.names.enter { return .None }
+        c.say(c.names.status, [if c.dropping { 2u32 } else { 3u32 }, 0u32, 0u32, c.names.copy])?
+        if c.over { return .None }
+        c.over = true
+        return .Some(blood_type.DropNews.Over)
+    }
+    if kind == c.names.leave {
+        if c.dropping || !c.over { return .None }
+        c.over = false
+        return .Some(blood_type.DropNews.Left)
+    }
+    if kind == c.names.drop {
+        c.source = get32(got, 12)
+        c.dropping = true
+        let body: Vec<u8> = []
+        for word in [c.window, c.names.dragged, c.names.uris, c.names.into, get32(got, 20)] { put32(mut body, word.to_u64()) }
+        send(mut c.d, request(24, 0, body))?
+    }
+    .None
+}
+
+fn Catcher.came(mut c: Catcher, got: [u8]) -> blood_type.DropNews needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let paths: Vec<str> = if get32(got, 20) == 0 { [] } else { c.read()? }
+    let took = if paths.is_empty() { 0u32 } else { 1u32 }
+    c.say(c.names.finished, [took, if took == 1 { c.names.copy } else { 0u32 }])?
+    c.dropping = false
+    c.source = 0
+    c.hide()?
+    if paths.is_empty() { .Unread } else { .Dropped { paths } }
+}
+
+fn Catcher.serve(mut c: Catcher, asked: [u8]) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let requestor = get32(asked, 12)
+    let chosen = get32(asked, 16)
+    let target = get32(asked, 20)
+    let into = get32(asked, 24)
+    if into == 0 { into = target }
+    let uris = [blood_type.file_uri(path) for path in c.held]
+    let gave = chosen == c.names.clipboard && !c.held.is_empty()
+    let text = ""
+    if target == c.names.uris { text = "${std.text.join(uris, "\r\n")}\r\n" } else if target == c.names.files { text = "copy\n${std.text.join(uris, "\n")}" } else if target == c.names.utf8 { text = std.text.join(c.held, "\n") } else if target != c.names.targets { gave = false }
+    if gave && target == c.names.targets {
+        let list: Vec<u8> = []
+        for kind in [c.names.targets, c.names.files, c.names.uris, c.names.utf8] { put32(mut list, kind.to_u64()) }
+        change_property(mut c.d, requestor, 0, into, ATOM_ATOM, 32, list.view_of())?
+    } else if gave {
+        change_property(mut c.d, requestor, 0, into, target, 8, std.bytes.of_str(text).view_of())?
+    }
+    let told: Vec<u8> = []
+    told.push(SELECTION_NOTIFY)
+    told.push(0)
+    put16(mut told, 0)
+    told.push_bytes(asked[4..8])
+    for word in [requestor, chosen, target, if gave { into } else { 0u32 }] { put32(mut told, word.to_u64()) }
+    while told.len() < PACKET_BYTES { told.push(0) }
+    send_event(mut c.d, requestor, 0, told)?
+}
+
+pub fn Catcher.offer(mut c: Catcher, paths: Vec<str>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let owns: Vec<u8> = []
+    for word in [c.window, c.names.clipboard, 0u32] { put32(mut owns, word.to_u64()) }
+    send(mut c.d, request(22, 0, owns))?
+    let asks: Vec<u8> = []
+    put32(mut asks, c.names.clipboard.to_u64())
+    let got = c.reply(request(23, 0, asks))?
+    if get32(got.view_of(), 8) != c.window { return false }
+    c.held = paths.clone()
+    true
+}
+
+fn Catcher.step(mut c: Catcher, got: [u8]) -> Option<blood_type.DropNews> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let kind = got[0] & 0x7f
+    if kind == c.fixes {
+        if get32(got, 12) != c.names.dragged { return .None }
+        return .Some(if get32(got, 8) == 0 { blood_type.DropNews.Ended } else { blood_type.DropNews.Began })
+    }
+    match kind {
+        CLIENT_MESSAGE => c.heard(got)?
+        SELECTION_NOTIFY => if c.dropping { .Some(c.came(got)?) } else { .None }
+        SELECTION_REQUEST => {
+            c.serve(got)?
+            .None
+        }
+        SELECTION_LOST => {
+            if get32(got, 12) == c.names.clipboard { c.held = [] }
+            .None
+        }
+        BUTTON_DOWN | POINTER_MOVED | POINTER_CAME => {
+            if !c.shown || c.dropping { return .None }
+            c.hide()?
+            .Some(.Ended)
+        }
+        _ => .None
+    }
+}
+
+pub fn Catcher.turn(mut c: Catcher) -> Vec<blood_type.DropNews> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let out: Vec<blood_type.DropNews> = []
+    for _ in 0..DROP_TURNS {
+        let got: Vec<u8> = []
+        if !c.later.is_empty() {
+            got = c.later[0].clone()
+            c.later = [c.later[i].clone() for i in 1u64..c.later.len()]
+        } else if c.d.inbox.len() >= PACKET_BYTES || blood_type.dbus.wait_readable(c.d.fd.borrow().raw_fd(), 0)? {
+            got = packet(mut c.d)?
+        } else { break }
+        if c.step(got.view_of())? is .Some(news) { out.push(news.clone()) }
+    }
+    out
+}

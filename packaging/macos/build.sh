@@ -32,6 +32,20 @@ plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.pl
 plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 
+part="$contents/PlugIns/BloodTypeFinder.appex"
+mkdir -p "$part/Contents/MacOS"
+xcrun swiftc -O -parse-as-library -application-extension -module-name BloodTypeFinder -target arm64-apple-macos15.0 \
+  -framework FinderSync -framework AppKit -Xlinker -e -Xlinker _NSExtensionMain \
+  "$here/finder/FinderMenu.swift" -o "$part/Contents/MacOS/BloodTypeFinder"
+cp "$here/finder/Info.plist" "$part/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$version" "$part/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$version" "$part/Contents/Info.plist"
+plutil -lint "$part/Contents/Info.plist"
+mkdir -p "$contents/Resources/file-manager"
+cp "$package/packaging/file-manager/macos.sh" "$contents/Resources/file-manager/macos.sh"
+ditto "$package/skills" "$contents/Resources/skills"
+codesign --force --sign - --entitlements "$here/finder/BloodTypeFinder.entitlements" "$part"
+
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict --deep "$app"
 echo "Built $app, version $version"

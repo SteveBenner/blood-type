@@ -1,0 +1,70 @@
+namespace blood_type.drops
+
+linear struct Held { catcher: Option<blood_type.x11.Catcher> }
+
+fn Held.keep(mut h: Held, move catcher: blood_type.x11.Catcher, well: bool) needs { std.sys.Net } {
+    if !well {
+        catcher.close()
+        return
+    }
+    let empty = std.mem.replace(mut h.catcher, .Some(move catcher))
+    if move empty is .Some(old) { old.close() }
+}
+
+fn Held.turn(mut h: Held) -> Vec<blood_type.DropNews> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let taken = std.mem.replace(mut h.catcher, .None)
+    if move taken is .Some(catcher) {
+        let heard: Result<Vec<blood_type.DropNews>, blood_type.Trouble> = try catcher.turn()
+        h.keep(move catcher, heard is .Ok(_))
+        return match heard {
+            .Ok(news) => news.clone()
+            .Err(_) => [blood_type.DropNews.Ended]
+        }
+    }
+    []
+}
+
+fn Held.cover(mut h: Held, spot: Option<blood_type.DropSpot>) needs { std.sys.Net, std.sys.Poll } {
+    let taken = std.mem.replace(mut h.catcher, .None)
+    if move taken is .Some(catcher) {
+        let done: Result<(), blood_type.Trouble> = try catcher.cover(spot)
+        h.keep(move catcher, done is .Ok(_))
+    }
+}
+
+fn Held.offer(mut h: Held, paths: Vec<str>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let taken = std.mem.replace(mut h.catcher, .None)
+    if move taken is .Some(catcher) {
+        let done: Result<bool, blood_type.Trouble> = try catcher.offer(paths)
+        h.keep(move catcher, done is .Ok(_))
+        return done is .Ok(true)
+    }
+    false
+}
+
+fn opened() -> std.sync.Mutex<Held> needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let made = try blood_type.x11.catcher()
+    std.sync.Mutex.new(match move made {
+        .Ok(catcher) => Held { catcher: .Some(move catcher) }
+        .Err(_) => Held { catcher: .None }
+    })
+}
+
+fn closed(move held: std.sync.Mutex<Held>) needs { std.sys.Net } {
+    let h = std.sync.Mutex.into_inner(move held)
+    let Held { catcher } = move h
+    if move catcher is .Some(one) { one.close() }
+}
+
+pub layer blood_type.Drops.X11: blood_type.Drops needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let held: std.sync.Mutex<Held> = opened()
+    defer closed(move held)
+
+    fn wake_fd() -> i32 { held.with { mut h => match h.catcher { .Some(catcher) => catcher.fd(), .None => -1 } } }
+
+    fn drain() -> Vec<blood_type.DropNews> { held.with { mut h => h.turn() } }
+
+    fn cover(spot: Option<blood_type.DropSpot>) { held.with { mut h => h.cover(spot) } }
+
+    fn offer(paths: Vec<str>) -> bool { held.with { mut h => h.offer(paths) } }
+}

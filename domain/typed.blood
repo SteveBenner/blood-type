@@ -10,16 +10,26 @@ pub struct TypedLine {
     text: str
     at: i64
     times: u64 = 1
+    files: Vec<ParcelFile> = []
 }
 
-pub fn typed_add(lines: [TypedLine], text: str, at: i64) -> Vec<TypedLine> {
-    let times: u64 = 1
-    for one in lines { if one.text == text { times = one.times + 1 } }
-    let out: Vec<TypedLine> = [TypedLine { text: text.clone(), at, times }]
+pub fn typed_mark(one: TypedLine) -> str {
+    let parts: Vec<str> = []
+    for file in one.files { parts.push("${file.path} ${file.name}") }
+    parts.push(one.text.clone())
+    std.text.join(parts, "\n")
+}
+
+pub fn typed_add(lines: [TypedLine], text: str, files: Vec<ParcelFile>, at: i64) -> Vec<TypedLine> {
+    let made = TypedLine { text: text.clone(), at, files: files.clone() }
+    let mark = typed_mark(made)
+    for one in lines { if typed_mark(one) == mark { made.times = one.times + 1 } }
+    let out: Vec<TypedLine> = [made]
     let size = text.len()
     for one in lines {
-        if one.text == text || out.len() >= TYPED_MAX { continue }
-        size += one.text.len()
+        let old = typed_mark(one)
+        if old == mark || out.len() >= TYPED_MAX { continue }
+        size += old.len()
         if size > TYPED_ALL { break }
         out.push(one.clone())
     }
@@ -37,7 +47,17 @@ priv fn typed_kind(text: str) -> (str, str) {
     ("Search", "search")
 }
 
+priv fn typed_parcel(one: TypedLine, wall_s: i64) -> Row {
+    let parts: Vec<str> = ["Sent", chat_ago(one.at, wall_s)]
+    if !one.text.is_empty() { parts.push(platelet_cut(std.text.join(std.text.split_whitespace(one.text), " "), 120)) }
+    let mark = typed_mark(one)
+    let paths = std.text.join([file.path.clone() for file in one.files], "\n")
+    let drop = RowDo.Run { platelet: TYPED_ID, step: "drop", input: "", row: mark.clone(), ends: false }
+    Row { body: if one.text.is_empty() { paths.clone() } else { "$paths\n\n${one.text}" }, note: "File", ..row_make("typed/$mark", parcel_label(one.files.view_of()), std.text.join(parts, " · "), if one.files.len() == 1 && one.files[0].folder { "folder" } else { "file" }, [RowAct { label: "Use again", act: RowDo.Parcel { files: one.files.clone(), text: one.text.clone() } }, RowAct { label: "Show in folder", act: RowDo.Reveal { path: one.files[0].path.clone() } }, RowAct { label: "Remove", act: drop }]) }
+}
+
 priv fn typed_row(one: TypedLine, wall_s: i64) -> Row {
+    if !one.files.is_empty() { return typed_parcel(one, wall_s) }
     let (kind, icon) = typed_kind(one.text)
     let said = if one.text.starts_with(">") || hand_wide(one.text) { chat_text(one.text) } else { one.text.clone() }
     let shown = platelet_cut(std.text.join(std.text.split_whitespace(said), " "), 200)
@@ -51,7 +71,7 @@ pub fn typed_rows(lines: [TypedLine], filter: str, wall_s: i64, on: bool) -> Vec
     let words = std.text.split_whitespace(std.text.lower(filter))
     let out: Vec<Row> = []
     for one in lines {
-        let low = std.text.lower(one.text)
+        let low = std.text.lower(typed_mark(one))
         let fits = true
         for word in words { if !low.contains(word) { fits = false } }
         if fits { out.push(typed_row(one, wall_s)) }

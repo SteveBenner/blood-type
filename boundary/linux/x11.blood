@@ -7,6 +7,12 @@ const AUTH_FILE_MAX_BYTES: u64 = 65_536
 const WINDOWS_MAX: u64 = 1_024
 const PROPERTY_MAX_WORDS: u32 = 4_096
 const NAME_MAX_BYTES: u64 = 256
+const KEEP_STEP_MS: i64 = 15
+const KEEP_CLOSE_TURNS: u64 = 100
+const KEEP_SETTLE_MS: i64 = 60
+const KEEP_REPLY_TURNS: u64 = 40
+const KEEP_LEAD_MS: u64 = 10_000
+const HEARD_MAX_BYTES: u64 = 2_048
 const COOKIE_NAME: str = "MIT-MAGIC-COOKIE-1"
 const ATOM_ATOM: u32 = 4
 const CARDINAL_ATOM: u32 = 6
@@ -33,6 +39,7 @@ pub struct X11Window {
 struct Screen {
     root: u32
     id_base: u32
+    clear: u32 = 0
 }
 
 pub linear struct Display {
@@ -264,7 +271,24 @@ fn hello(mut d: Display, cookies: str) needs { std.sys.Fs, std.sys.Net, std.sys.
     let formats = rest[21].to_u64()
     let screen = 32 + (vendor + 3) / 4 * 4 + formats * 8
     if rest[20] == 0 || screen + 4 > rest.len() { fail broken("a server without a screen") }
-    d.screen = Screen { root: get32(rest.view_of(), screen), id_base: get32(rest.view_of(), 4) }
+    d.screen = Screen { root: get32(rest.view_of(), screen), id_base: get32(rest.view_of(), 4), clear: clear_visual(rest.view_of(), screen) }
+}
+
+fn clear_visual(data: [u8], screen: u64) -> u32 {
+    if screen + 40 > data.len() { return 0 }
+    let at = screen + 40
+    for _ in 0..data[screen + 39].to_u64() {
+        if at + 8 > data.len() { return 0 }
+        let count = get16(data, at + 2).to_u64()
+        if data[at] == 32 {
+            for i in 0..count {
+                let one = at + 8 + i * 24
+                if one + 8 <= data.len() && data[one + 4] == 4 { return get32(data, one) }
+            }
+        }
+        at += 8 + count * 24
+    }
+    0
 }
 
 pub fn open() -> Display needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
@@ -351,7 +375,7 @@ fn strip_on(mut d: Display, window: u32, strip: blood_type.Strip) needs { std.sy
     put32(mut body, window.to_u64())
     put32(mut body, 0)
     put16(mut body, strip.x.to_u64())
-    put16(mut body, 0)
+    put16(mut body, strip.y.to_u64())
     put16(mut body, strip.wide.to_u64())
     put16(mut body, strip.tall.to_u64())
     send(mut d, request(found[9], 1, body))?
@@ -382,13 +406,15 @@ fn client_message(window: u32, kind: u32, format: u8, data: [u8]) -> Vec<u8> {
     event
 }
 
-fn send_event(mut d: Display, destination: u32, mask: u32, event: Vec<u8>) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+fn event_request(destination: u32, mask: u32, event: Vec<u8>) -> Vec<u8> {
     let body: Vec<u8> = []
     put32(mut body, destination.to_u64())
     put32(mut body, mask.to_u64())
     body.push_bytes(event.view_of())
-    send(mut d, request(25, 0, body))?
+    request(25, 0, body)
 }
+
+fn send_event(mut d: Display, destination: u32, mask: u32, event: Vec<u8>) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } { send(mut d, event_request(destination, mask, event))? }
 
 fn helper_window(mut d: Display) -> u32 needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
     let id = d.screen.id_base | 1
@@ -430,19 +456,132 @@ fn quoted(value: str) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+fn startup_new(id: str, name: str, time: u32) -> str { "new: ID=$id NAME=\"${quoted(name)}\" SCREEN=0 TIMESTAMP=$time" }
+
+fn startup_gone(id: str) -> str { "remove: ID=\"${quoted(id)}\"" }
+
+struct StartupKinds { first: u32, later: u32 }
+
+fn startup_kinds(mut d: Display) -> StartupKinds needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    StartupKinds { first: atom(mut d, "_NET_STARTUP_INFO_BEGIN")?, later: atom(mut d, "_NET_STARTUP_INFO")? }
+}
+
 fn startup_say(mut d: Display, window: u32, message: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
-    let first = atom(mut d, "_NET_STARTUP_INFO_BEGIN")?
-    let later = atom(mut d, "_NET_STARTUP_INFO")?
+    let kinds = startup_kinds(mut d)?
+    startup_tell(mut d, window, kinds, message)?
+    sync(mut d)?
+}
+
+fn startup_tell(mut d: Display, window: u32, kinds: StartupKinds, message: str) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    send(mut d, startup_events(d.screen.root, window, kinds, message))?
+}
+
+fn startup_events(root: u32, window: u32, kinds: StartupKinds, message: str) -> Vec<u8> {
+    let out: Vec<u8> = []
     let bytes = std.bytes.of_str(message)
     bytes.push(0)
     let at: u64 = 0
     while at < bytes.len() {
         let stop = std.num.min(at + 20, bytes.len())
-        let kind = if at == 0 { first } else { later }
-        send_event(mut d, d.screen.root, PROPERTY_CHANGE_MASK, client_message(window, kind, 8, bytes.view_of()[at..stop]))?
+        let kind = if at == 0 { kinds.first } else { kinds.later }
+        out.push_bytes(event_request(root, PROPERTY_CHANGE_MASK, client_message(window, kind, 8, bytes.view_of()[at..stop])).view_of())
         at = stop
     }
-    sync(mut d)?
+    out
+}
+
+struct Heard { window: u32, bytes: Vec<u8> }
+
+fn heard_end(mut heard: Vec<Heard>, kinds: StartupKinds, event: [u8], id: str) -> bool {
+    let window = get32(event, 4)
+    let kind = get32(event, 8)
+    if event[1] != 8 || (kind != kinds.first && kind != kinds.later) { return false }
+    if kind == kinds.first { heard.retain { one => one.window != window } }
+    let at = heard.len()
+    for i in 0..heard.len() { if heard[i].window == window { at = i } }
+    if at == heard.len() {
+        if kind != kinds.first || heard.len() >= WINDOWS_MAX { return false }
+        heard.push(Heard { window, bytes: [] })
+    }
+    let whole = false
+    for i in 12..PACKET_BYTES {
+        if event[i] == 0 {
+            whole = true
+            break
+        }
+        heard[at].bytes.push(event[i])
+    }
+    if !whole && heard[at].bytes.len() < HEARD_MAX_BYTES { return false }
+    let said = std.text.from_utf8_lossy(heard[at].bytes.view_of())
+    heard.retain { one => one.window != window }
+    said.starts_with("remove:") && said.contains(id)
+}
+
+fn listen_root(mut d: Display) needs { std.sys.Net, std.sys.Poll } fails { blood_type.Trouble } {
+    let body: Vec<u8> = []
+    put32(mut body, d.screen.root.to_u64())
+    put32(mut body, 0x800)
+    put32(mut body, PROPERTY_CHANGE_MASK.to_u64())
+    send(mut d, request(2, 0, body))?
+}
+
+struct Turn { time: u32, ends: u64 }
+
+fn keep_turn(mut d: Display, window: u32, kinds: StartupKinds, mut heard: Vec<Heard>, id: str) -> Turn needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let none: Vec<u8> = []
+    change_property(mut d, window, 2, WM_NAME_ATOM, STRING_ATOM, 8, none.view_of())?
+    let ends: u64 = 0
+    for _ in 0..65_536u64 {
+        let got = packet(mut d)?
+        if got[0] == 0 { fail broken("error ${got[1]}") }
+        let kind = got[0] & 0x7f
+        let whose = get32(got.view_of(), 4)
+        if kind == CLIENT_MESSAGE && whose != window && heard_end(mut heard, kinds, got.view_of(), id) { ends += 1 }
+        if kind == PROPERTY_NOTIFY && whose == window { return Turn { time: get32(got.view_of(), 12), ends } }
+    }
+    fail broken("too many events before the time")
+}
+
+fn active_window(mut d: Display, name: u32) -> u32 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let held = property(mut d, d.screen.root, name)?
+    if held is .Some(found) {
+        if found.data.len() >= 4 { return get32(found.data.view_of(), 0) }
+    }
+    0
+}
+
+fn keep_on(mut d: Display, id: str, name: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let window = helper_window(mut d)?
+    let kinds = startup_kinds(mut d)?
+    let active = atom(mut d, "_NET_ACTIVE_WINDOW")?
+    let front = active_window(mut d, active)?
+    for _ in 0..KEEP_CLOSE_TURNS {
+        if front == 0 || active_window(mut d, active)? != front { break }
+        std.sys.Clock.sleep(std.time.millis(KEEP_STEP_MS))
+    }
+    std.sys.Clock.sleep(std.time.millis(KEEP_SETTLE_MS))
+    listen_root(mut d)?
+    let heard: Vec<Heard> = []
+    startup_tell(mut d, window, kinds, startup_gone(id))?
+    for _ in 0..KEEP_REPLY_TURNS {
+        let turn = keep_turn(mut d, window, kinds, mut heard, id)?
+        if turn.ends > 0 {
+            let until = ((turn.time.to_u64() + KEEP_LEAD_MS) & 0xFFFF_FFFF).to_u32()
+            startup_say(mut d, window, startup_new(id, name, until))?
+            return
+        }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+}
+
+pub fn startup_keep(id: str, name: str) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let d = open()?
+    let done = try keep_on(mut d, id, name)
+    d.close()
+    match done {
+        .Ok(_) => {}
+        .Err(e) => fail e
+    }
 }
 
 fn begin_on(mut d: Display, name: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
@@ -450,15 +589,20 @@ fn begin_on(mut d: Display, name: str) -> str needs { std.sys.Net, std.sys.Poll,
     let time = server_time(mut d, window)?
     let own = std.sys.Process.pid()
     let now = std.sys.Clock.now()
-    let id = "blood-type-$own-${now}_TIME$time"
-    let label = quoted(name)
-    startup_say(mut d, window, "new: ID=$id NAME=\"$label\" SCREEN=0 TIMESTAMP=$time")?
+    let id = "blood-type-$own-$now"
+    startup_say(mut d, window, startup_new(id, name, time))?
     id
 }
 
-pub fn startup_begin(name: str) -> Option<str> needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
-    if (std.sys.Env.var("DISPLAY") ?? "").len == 0 { return .None }
-    let d = open()?
+pub struct Door { display: str, authority: str, home: str }
+
+fn door() -> Door needs { std.sys.Env } {
+    Door { display: std.sys.Env.var("DISPLAY") ?? "", authority: std.sys.Env.var("XAUTHORITY") ?? "", home: std.sys.Env.var("HOME") ?? "" }
+}
+
+pub fn startup_begin_at(at: Door, name: str) -> Option<str> needs { std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } {
+    if at.display.is_empty() { return .None }
+    let d = open_at(at.display, cookies_at(at.authority, at.home))?
     let made = try begin_on(mut d, name)
     d.close()
     match made {
@@ -467,15 +611,16 @@ pub fn startup_begin(name: str) -> Option<str> needs { std.sys.Unix, std.sys.Env
     }
 }
 
+pub fn startup_begin(name: str) -> Option<str> needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { blood_type.Trouble } { startup_begin_at(door(), name)? }
+
 fn end_on(mut d: Display, id: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
     let window = helper_window(mut d)?
-    let label = quoted(id)
-    startup_say(mut d, window, "remove: ID=\"$label\"")?
+    startup_say(mut d, window, startup_gone(id))?
 }
 
-pub fn startup_end(id: str) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
-    if (std.sys.Env.var("DISPLAY") ?? "").len == 0 { return }
-    let d = open()?
+pub fn startup_end_at(at: Door, id: str) needs { std.sys.Unix, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    if at.display.is_empty() { return }
+    let d = open_at(at.display, cookies_at(at.authority, at.home))?
     let done = try end_on(mut d, id)
     d.close()
     match done {
@@ -483,6 +628,8 @@ pub fn startup_end(id: str) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.s
         .Err(e) => fail e
     }
 }
+
+pub fn startup_end(id: str) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } { startup_end_at(door(), id)? }
 
 fn activate_on(mut d: Display, window: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
     let helper = helper_window(mut d)?

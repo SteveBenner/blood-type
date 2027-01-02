@@ -37,8 +37,8 @@ fn far_see(mut one: FarHeld, at: Places, full: bool, rest: u64) needs { Chats, s
         return
     }
     one.saved_at = one.looked_at
-    one.opened = [place.clone() for place in list.places if place.road is .Relay]
-    one.saved = [place.clone() for place in list.places if !(place.road is .Relay)]
+    one.opened = [place.clone() for place in list.places if place.road is .Relay || chat_is_asleep(place)]
+    one.saved = [place.clone() for place in list.places if !(place.road is .Relay || chat_is_asleep(place))]
 }
 
 fn far_tell(mail: Mail, d: FarDesk) {

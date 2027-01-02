@@ -1,0 +1,118 @@
+namespace blood_type
+
+@derive(std.Eq, Copy)
+pub struct TalkSpot {
+    said: u64
+    byte: u64
+}
+
+@derive(std.Eq, Copy)
+pub struct TalkHit {
+    said: u64
+    near: u64
+    on: u64
+}
+
+@derive(std.Eq, Copy)
+pub enum TalkUnit { Letter, Word, Line }
+
+@derive(Copy)
+pub struct TalkSpan {
+    first: TalkSpot
+    last: TalkSpot
+}
+
+pub struct TalkPick {
+    id: str
+    unit: TalkUnit
+    from: TalkSpan
+    to: TalkSpan
+    held: bool = true
+    edge: i64 = 0
+    serial: u64 = 0
+    ahead: Vec<TalkHit> = []
+}
+
+pub fn talk_before(one: TalkSpot, other: TalkSpot) -> bool {
+    one.said > other.said || (one.said == other.said && one.byte < other.byte)
+}
+
+pub fn talk_unit(clicks: u32) -> TalkUnit {
+    if clicks >= 3u32 { .Line } else if clicks == 2u32 { .Word } else { .Letter }
+}
+
+priv fn talk_line(text: str, at: u64) -> (u64, u64) {
+    let bytes: [u8] = text
+    let first = std.num.min(at, bytes.len)
+    let last = first
+    while first > 0u64 && bytes[first - 1u64] != 10u8 { first -= 1u64 }
+    while last < bytes.len && bytes[last] != 10u8 { last += 1u64 }
+    (first, last)
+}
+
+pub fn talk_reach(text: str, hit: TalkHit, unit: TalkUnit) -> TalkSpan {
+    let (first, last) = match unit {
+        .Letter => (hit.near, hit.near),
+        .Line => talk_line(text, hit.on),
+        .Word => {
+            let (from, to) = talk_line(text, hit.on)
+            let bytes: [u8] = text
+            let (low, high) = ui.edit_run(bytes, from, to - from, hit.on - from)
+            (from + low, from + high)
+        },
+    }
+    TalkSpan { first: TalkSpot { said: hit.said, byte: first }, last: TalkSpot { said: hit.said, byte: last } }
+}
+
+pub fn TalkPick.span(p: TalkPick) -> TalkSpan {
+    TalkSpan {
+        first: if talk_before(p.to.first, p.from.first) { p.to.first } else { p.from.first }
+        last: if talk_before(p.from.last, p.to.last) { p.to.last } else { p.from.last }
+    }
+}
+
+pub fn TalkPick.empty(p: TalkPick) -> bool {
+    let span = p.span()
+    span.first == span.last
+}
+
+priv fn talk_who(talk: SendTalk, mine: bool) -> str { if mine { "You" } else { talk.name.clone() } }
+
+priv fn talk_joined(parts: Vec<str>) -> str {
+    let out = ""
+    for part in parts {
+        if !out.is_empty() { out.push("\n\n") }
+        out.push(part)
+    }
+    out
+}
+
+pub fn talk_picked(talk: SendTalk, pick: TalkPick) -> str {
+    if pick.id != talk.id || pick.empty() { return "" }
+    let span = pick.span()
+    let texts: Vec<str> = []
+    let named: Vec<str> = []
+    let at = std.num.min(span.first.said + 1u64, talk.said.len())
+    while at > span.last.said {
+        at -= 1u64
+        let one = talk.said[at].clone()
+        let from = if at == span.first.said { std.num.min(span.first.byte, one.text.len()) } else { 0u64 }
+        let to = if at == span.last.said { std.num.min(span.last.byte, one.text.len()) } else { one.text.len() }
+        if from >= to { continue }
+        let part: str = one.text[from..to].clone()
+        named.push("${talk_who(talk, one.mine)}:\n$part")
+        texts.push(part)
+    }
+    if texts.len() == 1u64 { return texts[0].clone() }
+    talk_joined(named)
+}
+
+pub fn talk_whole(talk: SendTalk) -> str {
+    let parts: Vec<str> = []
+    for one in talk.said {
+        let part = "${talk_who(talk, one.mine)}:\n${one.text}"
+        if one.bad && !one.state.is_empty() { part.push("\n(${one.state})") }
+        parts.push(part)
+    }
+    talk_joined(parts)
+}

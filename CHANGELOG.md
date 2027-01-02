@@ -2,6 +2,48 @@
 
 This project follows semantic versioning.
 
+## [0.2.25] - 2027-01-02
+
+### Added
+- Drag files and folders onto the bar. They show as a chip beside your message. Click its name, or press F2, to change the name that the copy arrives under. Your own file keeps its name. Then choose the place and press Enter.
+- People, devices, and other computers get a copy of the file. An agent on this computer gets a reference to where it is, and an agent on another of your computers gets a copy in Downloads there. For web pages and messengers, the file goes on the clipboard, ready to paste.
+- After the send, BloodType forgets where the file is, except in the history of what you typed, which can load it again.
+- "Send via BloodType" in the right-click menu of Files on Ubuntu and of Finder on a Mac, with a submenu of every place that can take the file. Scripts add it and take it out again. A script for Windows is included, but has never been run there.
+- `blood-type places`, `blood-type send`, and `blood-type load`, for scripts and agents, and a skill that teaches an agent to set up the menu.
+
+### Changed
+- The bar comes back by itself when you start to drag a file within ten seconds after it closed.
+- Only the bar and its results take clicks. A click on the clear area below the bar now reaches the window behind it.
+
+## [0.2.24] - 2027-01-01
+
+### Fixed
+- Linux: everything that BloodType opens or sends to another app now comes straight to the front: web searches such as Google, AI chats on the web, Telegram and the other messengers, terminals, files, and folders. Before, GNOME often showed a message such as "Firefox is ready" instead, mostly when the app was already open and took a moment to answer.
+- Linux: files and folders that open in GNOME's own apps, such as Text Editor and Files, come to the front as well.
+- Linux: pages and folders opened from the settings, and Show in folder, come to the front as well.
+
+## [0.2.23] - 2027-01-01
+
+### Added
+- Text in a talk can be selected. Drag over it, double-click a word, or click three times for a whole line, then press Ctrl+C, or Cmd+C on a Mac. The copy has the original text, without the line breaks of the preview.
+- A Copy chat button at the bottom right copies the whole talk at once, oldest message first, with who wrote what.
+
+### Fixed
+- Long addresses in a talk were cut off. They now go on in the next line, and code keeps its indentation.
+- With large text or a narrow preview, the end of a long answer could not be reached by scrolling.
+- Scrolling a preview slowly on a touchpad did nothing.
+
+## [0.2.22] - 2027-01-01
+
+### Changed
+- Dragging a bottom corner of the results now sets their width and height, up to the edge of the screen. Before, it made everything larger or smaller, which Interface size on the Appearance page still does. A double click on a corner brings back the usual size.
+- Pictures, PDF pages, texts, and folder lists fill the larger preview.
+- The line between the results and the preview has more room to move when the results are wider.
+
+### Fixed
+- A paused agent, one that Claude Code lists although its program is not running, could be chosen but not reached: "No agent named … is reachable". It now opens in a terminal with your message.
+- With a high Compactness, the last result that was partly visible was missing from the list.
+
 ## [0.2.21] - 2027-01-01
 
 ### Added

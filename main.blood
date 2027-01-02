@@ -6,6 +6,8 @@ const WRONG_USE: u8 = 2
 const NOT_RUNNING: u8 = 3
 const DO_MAX: u64 = 4_000
 const DO_TRIES: u64 = 50
+const SEND_TRIES: u64 = 200
+const PARCEL_ORDER_MAX: u64 = 65_000
 const DO_PAUSE_MS: i64 = 100
 
 const HELP: str = "BloodType ${VERSION}: find and open apps, files, folders, and emoji.
@@ -14,6 +16,9 @@ blood-type             Start BloodType in the background, or open the panel when
 blood-type toggle      Open or close the panel, and start BloodType when it does not run
 blood-type settings    Open the settings
 blood-type do          Run one of your commands, such as: blood-type do yt cats
+blood-type places      Print the places that BloodType can send to as JSON
+blood-type send        Send files: blood-type send --to PLACE [--text MESSAGE] FILE...
+blood-type load        Open the panel with files loaded: blood-type load FILE...
 blood-type status      Print the state as JSON
 blood-type quit        Stop BloodType
 blood-type platelet    Check, list, and try platelets, the plugins of BloodType
@@ -50,7 +55,7 @@ fn ask_only(at: Places, word: Word) -> u8 needs { std.sys.Unix, std.sys.Net, std
     try {
         match ask_running(at, word)? {
             .Said { text } => {
-                if word is .Status { return say(text) }
+                if word is .Status || word is .Places { return say(text) }
                 DONE
             }
             .NotRunning => {
@@ -67,10 +72,14 @@ fn do_command(at: Places, words: [str]) -> u8 needs { std.sys.Env, std.sys.Proce
         std.sys.Stdio.eprintln(HELP)
         return WRONG_USE
     }
+    ask_until(at, Word.Do { text }, DO_TRIES, "BloodType did not read its commands in time")
+}
+
+fn ask_until(at: Places, word: Word, tries: u64, late: str) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
     try {
         let said = COMMAND_WAIT
-        for _ in 0..DO_TRIES {
-            match ask_running(at, Word.Do { text: text.clone() })? {
+        for _ in 0..tries {
+            match ask_running(at, word.clone())? {
                 .Said { text: reply } => said = reply.clone()
                 .NotRunning => start_and_say(at, .None)?
             }
@@ -78,9 +87,35 @@ fn do_command(at: Places, words: [str]) -> u8 needs { std.sys.Env, std.sys.Proce
             std.sys.Clock.sleep(std.time.millis(DO_PAUSE_MS))
         }
         if said == "ok" { return DONE }
-        std.sys.Stdio.eprintln("blood-type: ${if said == COMMAND_WAIT { "BloodType did not read its commands in time" } else { said }}")
+        std.sys.Stdio.eprintln("blood-type: ${if said == COMMAND_WAIT { late } else { said }}")
         FAILED
     } catch { why => say_trouble(why) }
+}
+
+fn parcel_command(at: Places, words: [str], loads: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    let order = ParcelOrder {}
+    let i: u64 = 0
+    while i < words.len() {
+        let word = words[i].clone()
+        if !loads && (word == "--to" || word == "--text") && i + 1 < words.len() {
+            if word == "--to" { order.to = words[i + 1].clone() } else { order.text = words[i + 1].clone() }
+            i += 2
+            continue
+        }
+        let full = if word.starts_with("/") { word } else { "${std.sys.Fs.resolve(".") ?? ""}/$word" }
+        order.files.push(full)
+        i += 1
+    }
+    if order.files.is_empty() || order.files.len() > PARCEL_MAX || (!loads && order.to.is_empty()) {
+        std.sys.Stdio.eprintln(HELP)
+        return WRONG_USE
+    }
+    let text = std.json.encode(order)
+    if text.len() > PARCEL_ORDER_MAX {
+        std.sys.Stdio.eprintln("blood-type: these are too many files at once. Send their folder instead.")
+        return FAILED
+    }
+    ask_until(at, if loads { Word.Load { text } } else { Word.Send { text } }, SEND_TRIES, "BloodType did not find its places in time")
 }
 
 fn run_here(at: Places, opened: bool) -> u8 needs { ui.WindowHost, blood_type.mac.Door, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
@@ -120,7 +155,7 @@ fn on_linux(at: Places, seat: Seat, env: std.sys.EnvMap, host: PlateletHost, han
     let thumbs = env.clone()
     let setup = env.clone()
     let chats = env.clone()
-    provide { Desk.Linux(move desk), FileIndex.LocalSearch(move index), Drives.Linux(move home), Thumbs.Freedesktop(move thumbs), Setup.Linux(move setup), Bell.Linux, ClipSource.None, Chats.Local(move chats, false) } { live(at, seat, host, hands)? }
+    provide { Desk.Linux(move desk), FileIndex.LocalSearch(move index), Drives.Linux(move home), Thumbs.Freedesktop(move thumbs), Setup.Linux(move setup), Bell.Linux, Drops.X11, ClipSource.None, Chats.Local(move chats, false) } { live(at, seat, host, hands)? }
 }
 
 fn on_mac(at: Places, seat: Seat, env: std.sys.EnvMap, opened: bool, host: PlateletHost, hands: ChatsHost) needs { std.sys.Random, ui.WindowHost, blood_type.mac.Door, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
@@ -132,7 +167,7 @@ fn on_mac(at: Places, seat: Seat, env: std.sys.EnvMap, opened: bool, host: Plate
     let (ring, heard) = std.sys.Unix.pair_nonblocking() catch { e => fail Trouble.Broken { why: "the line for opening the app cannot be made: ${e.kind.message()}" } }
     if opened { let _ = try std.sys.Net.send(ring, "a") }
     let chats = env.clone()
-    provide { Desk.Mac(move desk), FileIndex.Spotlight(move index), Drives.Mac(move home), Thumbs.QuickLook(move thumbs), Setup.Mac(move setup), Bell.Mac(move heard, move ring), ClipSource.None, Chats.Local(move chats, true) } { live(at, seat, host, hands)? }
+    provide { Desk.Mac(move desk), FileIndex.Spotlight(move index), Drives.Mac(move home), Thumbs.QuickLook(move thumbs), Setup.Mac(move setup), Bell.Mac(move heard, move ring), Drops.Mac, ClipSource.None, Chats.Local(move chats, true) } { live(at, seat, host, hands)? }
 }
 
 fn on_windows(at: Places, seat: Seat, env: std.sys.EnvMap, host: PlateletHost, hands: ChatsHost) needs { std.sys.Random, ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { Trouble } {
@@ -143,7 +178,7 @@ fn on_windows(at: Places, seat: Seat, env: std.sys.EnvMap, host: PlateletHost, h
     let bell = env.clone()
     let root = blood_type.win.windows_root(env)
     let home = at.home.clone()
-    provide { blood_type.win.PowerShell.Live(move root), Desk.Win(move desk), FileIndex.WindowsSearch(move index), Drives.Folders(move home), Thumbs.WinShell(move thumbs), Setup.Windows(move setup), Bell.Win(move bell), ClipSource.None, Chats.None } { live(at, seat, host, hands)? }
+    provide { blood_type.win.PowerShell.Live(move root), Desk.Win(move desk), FileIndex.WindowsSearch(move index), Drives.Folders(move home), Thumbs.WinShell(move thumbs), Setup.Windows(move setup), Bell.Win(move bell), Drops.None, ClipSource.None, Chats.None } { live(at, seat, host, hands)? }
 }
 
 fn take_over_and_say(at: Places) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
@@ -175,10 +210,18 @@ fn obey(args: [str]) -> u8 needs { ui.WindowHost, blood_type.mac.Door, std.sys.E
     if first == LIST_COMMAND { return if args.len() == 2 { walk_and_say(args[1]) } else { WRONG_USE } }
     if first == PROBE_COMMAND { return if args.len() == 2 { probe_and_say(args[1]) } else { WRONG_USE } }
     if first == TAKE_OVER_COMMAND { return take_over_and_say(places()) }
+    if first == KEEP_FOCUS_COMMAND {
+        if args.len() != 3 { return WRONG_USE }
+        return try {
+            blood_type.x11.startup_keep(args[1], args[2])?
+            DONE
+        } catch { why => say_trouble(why) }
+    }
     if first == "platelet" { return platelet_command_line(places(), args[1..args.len()]) }
     if first == "mcp" && args.len() == 1 { return agent_server(agent_places(places())) }
     if first == "scene" { return scene_command(args[1..args.len()]) }
     if first == "do" { return do_command(places(), args[1..args.len()]) }
+    if first == "send" || first == "load" { return parcel_command(places(), args[1..args.len()], first == "load") }
     if args.len() > 1 {
         std.sys.Stdio.eprintln(HELP)
         return WRONG_USE
@@ -190,6 +233,7 @@ fn obey(args: [str]) -> u8 needs { ui.WindowHost, blood_type.mac.Door, std.sys.E
         "toggle" => show(places(), .Toggle, false)
         "settings" => show(places(), .Settings, false)
         "status" => ask_only(places(), .Status)
+        "places" => ask_only(places(), .Places)
         "quit" => ask_only(places(), .Quit)
         "run" => run_here(places(), false)
         _ => {

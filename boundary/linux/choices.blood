@@ -105,7 +105,7 @@ fn choices_act(place: DeskPlace, entry: Entry, choice: Entry, startup: Option<st
     fail .Missing { what: "this action of the app" }
 }
 
-fn desk_choose(place: DeskPlace, entry: Entry, choice: Entry, startup: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+fn desk_choose(place: DeskPlace, entry: Entry, choice: Entry, startup: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
     if !entry.path.starts_with("/") { fail .Refused { why: "not a full path" } }
     if entry.kind is .App {
         choices_act(place, entry, choice, startup)?
@@ -118,6 +118,7 @@ fn desk_choose(place: DeskPlace, entry: Entry, choice: Entry, startup: Option<st
         desk_launch([linux_tool(CHOICES_TERMINAL), "--dir=${choices_folder(entry)}"], desk_env(place, startup), "starting the terminal", "the terminal did not start")?
         return
     }
+    if focus_entry(choice.path, file_uri(entry.path), startup) { return }
     desk_launch([linux_tool("gio"), "launch", choice.path.clone(), entry.path.clone()], desk_env(place, startup), "starting the app", "the app did not start")?
 }
 

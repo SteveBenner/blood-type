@@ -1,0 +1,123 @@
+namespace blood_type
+
+pub fn parcel_held(s: blood_type.State) -> bool { !s.panel.files.is_empty() }
+
+pub fn parcel_take(mut s: blood_type.State, files: Vec<ParcelFile>, text: str) {
+    parcel_name_done(mut s)
+    s.panel.files = parcel_joined(s.panel.files.view_of(), files.view_of())
+    s.panel.send.seeking = false
+    s.panel.send.message = ""
+    s.panel.send.prompt = ""
+    s.panel.send.fresh = false
+    s.panel.send.drafted = ""
+    s.panel.send.whole = true
+    s.panel.ring_write = ""
+    row_fill(mut s, if text.is_empty() { chat_text(s.panel.field.value) } else { text })
+}
+
+pub fn parcel_leave(mut s: blood_type.State) {
+    let text = s.panel.field.value.clone()
+    s.panel.files = []
+    s.panel.naming = false
+    s.panel.send.whole = false
+    row_fill(mut s, text)
+}
+
+pub fn parcel_name_start(mut s: blood_type.State) {
+    if s.panel.files.len() != 1 || s.panel.naming { return }
+    let name = s.panel.files[0].name.clone()
+    s.panel.naming = true
+    s.panel.namer = ui.TextField {}
+    s.panel.namer.set(name)
+    s.panel.namer.select(0u64, if s.panel.files[0].folder { name.len() } else { parcel_stem(name) })
+}
+
+pub fn parcel_name_done(mut s: blood_type.State) {
+    if !s.panel.naming { return }
+    s.panel.naming = false
+    if s.panel.files.len() != 1 { return }
+    s.panel.files[0].name = parcel_name(s.panel.namer.value, s.panel.files[0].path)
+    if s.panel.mode is .Send { send_find(mut s) }
+}
+
+pub fn parcel_go(mut s: blood_type.State, place: ChatPlace, files: Vec<ParcelFile>, text: str) -> ChatWay {
+    let full = parcel_text(files.view_of(), text, [])
+    let way = parcel_way(place, s.shared.settings.send_at_once, full, text)
+    chat_used(mut s.shared.settings.recent_chats, place.id)
+    s.shared.keep_settings()
+    if s.shared.settings.history { s.shared.ask(Ask.KeepTyped { text: text.clone(), files: files.clone() }) }
+    let shows = way is .Relay || way is .Run || way is .Hand
+    if shows { send_say(mut s, place, parcel_said(files.view_of(), text)) }
+    if parcel_rides(place) {
+        s.shared.ask(Ask.SendParcel { place: place.clone(), files: files.clone(), text: text.clone(), way })
+    } else if shows {
+        s.shared.ask(Ask.SendChat { place: place.clone(), text: full, way, startup: .None })
+    } else {
+        s.shared.wish(Wish.Send { place: place.clone(), text: full, way })
+    }
+    way
+}
+
+pub fn parcel_failed(mut s: blood_type.State, place: ChatPlace, files: Vec<ParcelFile>, text: str, why: Trouble) {
+    let empty = s.panel.files.is_empty()
+    send_failed(mut s, place, text, why)
+    if !s.panel.shown || s.panel.closing_at != 0u64 || !empty { return }
+    let said = s.panel.failure.clone()
+    parcel_take(mut s, files, text)
+    s.panel.send.pick = place.id.clone()
+    s.panel.hits = []
+    panel_find(mut s)
+    s.panel.failure = said
+    panel_resize(mut s)
+}
+
+pub fn parcel_spot(s: blood_type.State) -> DropSpot {
+    let spot = s.shared.spot
+    let points = s.shared.panel_scale() * s.panel.backing.to_f64()
+    let left = spot.left
+    let right = spot.left + spot.bar
+    let top = spot.top
+    let bottom = spot.top + 56.0
+    let deep = s.panel.height.to_f64()
+    if deep > 0.0 {
+        left = std.f64.min(left, spot.sheet_left)
+        right = std.f64.max(right, spot.sheet_left + s.shared.sheet_wide().to_f64())
+        top = std.f64.min(top, if spot.up { spot.sheet_edge - deep } else { spot.sheet_edge })
+        bottom = std.f64.max(bottom, if spot.up { spot.sheet_edge } else { spot.sheet_edge + deep })
+    }
+    let edge = s.panel.backing.to_f64()
+    DropSpot {
+        x: std.f64.round(spot.x * edge + left * points).to_i32()
+        y: std.f64.round(spot.y * edge + top * points).to_i32()
+        wide: std.f64.round((right - left) * points).to_u32()
+        tall: std.f64.round((bottom - top) * points).to_u32()
+    }
+}
+
+pub fn parcel_chip_wide(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, wide: f32) -> f32 {
+    if s.panel.files.is_empty() { return 0.0 }
+    let most = (wide - k.u(200.0)) * 0.55
+    if s.panel.naming { return most }
+    std.f32.min(most, k.width(mut v, parcel_label(s.panel.files.view_of()), .Name) + k.u(64.0) + 1.0)
+}
+
+pub fn draw_parcel_chip(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, x: f32, wide: f32) {
+    let tall = std.f32.min(k.u(k.grown(32.0)), k.u(44.0))
+    let top = (k.u(56.0) - tall) / 2.0
+    let one = s.panel.files.len() == 1u64
+    let rim = if s.panel.naming { k.match_mark } else { k.edge }
+    k.place(mut v, "chipback", ui.Rect.new(x, top, wide, tall), ui.Style { bg: .Some(k.raised), radius: k.u(8.0), border_w: k.u(1.0), border: .Some(rim) }) { mut _ => }
+    let glyph: Glyph = if !one { .Copy } else if s.panel.files[0].folder { .Folder } else { panel_file_glyph(s.panel.files[0].name) }
+    k.place(mut v, "chipglyph", ui.Rect.new(x + k.u(10.0), (k.u(56.0) - k.u(16.0)) / 2.0, k.u(16.0), k.u(16.0)), ui.Style {}) { mut v =>
+        k.glyph(mut v, "glyph", glyph, k.u(16.0), k.hue(.Sky))
+    }
+    if s.panel.naming { return }
+    panel_button(k, s, mut v, "chipname", "file name", ui.Rect.new(x + k.u(30.0), top, wide - k.u(60.0), tall), .None) { mut v, _ =>
+        k.ink(mut v, parcel_label(s.panel.files.view_of()), .Name, k.text, ui.Rect.new(k.u(4.0), (tall - k.line(.Name)) / 2.0, wide - k.u(64.0), k.line(.Name)), .Left, .Middle)
+    }
+    panel_button(k, s, mut v, "chipdrop", "file drop", ui.Rect.new(x + wide - k.u(28.0), (k.u(56.0) - k.u(24.0)) / 2.0, k.u(24.0), k.u(24.0)), .None) { mut v, over =>
+        k.place(mut v, "spot", ui.Rect.new(k.u(5.0), k.u(5.0), k.u(14.0), k.u(14.0)), ui.Style {}) { mut v =>
+            k.glyph(mut v, "glyph", .Close, k.u(14.0), if over { k.text } else { k.text_quiet })
+        }
+    }
+}

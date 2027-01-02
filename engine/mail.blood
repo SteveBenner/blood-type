@@ -21,6 +21,8 @@ pub struct Mail {
     forge: std.sync.Channel<Ask>
     far: std.sync.Channel<Ask>
     order: std.sync.Channel<Ask>
+    parcel: std.sync.Channel<Ask>
+    courier: std.sync.Channel<Ask>
     answers: std.sync.Channel<Answer>
     ring: std.os.Fd
     heard: std.os.Fd
@@ -53,6 +55,8 @@ pub fn Mail.open() -> Mail needs { std.sys.Unix } fails { Trouble } {
         forge: std.sync.Channel.new<Ask>(ASKS_MAX)
         far: std.sync.Channel.new<Ask>(ASKS_MAX)
         order: std.sync.Channel.new<Ask>(ASKS_MAX)
+        parcel: std.sync.Channel.new<Ask>(ASKS_MAX)
+        courier: std.sync.Channel.new<Ask>(ASKS_MAX)
         answers: std.sync.Channel.new<Answer>(ANSWERS_MAX)
         ring: move ring
         heard: move heard
@@ -99,6 +103,8 @@ pub fn Mail.ask(m: Mail, move ask: Ask) -> Option<Ask> {
         .Forge => m.forge.try_send(move ask)
         .Far => m.far.try_send(move ask)
         .Order => m.order.try_send(move ask)
+        .Parcel => m.parcel.try_send(move ask)
+        .Courier => m.courier.try_send(move ask)
     }
     match move sent {
         .Ok(_) => .None
@@ -167,11 +173,13 @@ pub fn Mail.close_asks(m: Mail) {
     m.forge.close()
     m.far.close()
     m.order.close()
+    m.parcel.close()
+    m.courier.close()
     m.answers.close()
 }
 
 pub fn Mail.shut(move m: Mail) needs { std.sys.Net } {
-    let Mail { search, deep, look, icon, system, index, drive, release, chat, platelet, typing, errand, forge, far, order, answers, ring, heard, newest_query, newest_look, newest_glob, newest_count, newest_drives, newest_release, forge_halt, lanes_left, closing } = m
+    let Mail { search, deep, look, icon, system, index, drive, release, chat, platelet, typing, errand, forge, far, order, parcel, courier, answers, ring, heard, newest_query, newest_look, newest_glob, newest_count, newest_drives, newest_release, forge_halt, lanes_left, closing } = m
     search.release()
     deep.release()
     look.release()
@@ -187,6 +195,8 @@ pub fn Mail.shut(move m: Mail) needs { std.sys.Net } {
     forge.release()
     far.release()
     order.release()
+    parcel.release()
+    courier.release()
     answers.release()
     std.sys.Net.close_quiet(move ring)
     std.sys.Net.close_quiet(move heard)

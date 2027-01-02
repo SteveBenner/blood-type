@@ -1,6 +1,7 @@
 namespace blood_type
 
 priv const SETTINGS_SCALE_LEAST: f64 = 0.8
+priv const EMOJI_SHOWN_MAX: u64 = 170
 
 @derive(std.Eq, Copy, std.Show)
 pub enum Win { Panel, Settings }
@@ -13,6 +14,7 @@ pub enum Msg {
     MailCame
     BellRang
     KnockCame
+    DropsCame
     HotKey
     Minute
     Frame
@@ -24,6 +26,7 @@ pub struct Wires {
     mail: i32 = -1
     bell: i32 = -1
     knock: i32 = -1
+    drops: i32 = -1
 }
 
 pub enum Wish {
@@ -33,6 +36,7 @@ pub enum Wish {
     Bind { want: Shortcut }
     Send { place: ChatPlace, text: str, way: ChatWay }
     Visit { place: ChatPlace }
+    Copy { text: str, said: str }
     StopCount
     StopRelease
     Quit
@@ -89,6 +93,10 @@ pub struct State {
     mail_due: bool = false
     bell_due: bool = false
     knock_due: bool = false
+    drops_due: bool = false
+    drag_on: bool = false
+    drag_until: u64 = 0
+    drag_rest: u64 = 0
     hot_key_due: bool = false
     minute_due: bool = false
     quit_due: bool = false
@@ -123,13 +131,44 @@ pub fn Shared.row_tall(s: Shared) -> f32 { kit_row_tall(s.settings.look.text_sca
 
 pub fn Shared.heading_tall(s: Shared) -> f32 { kit_heading_tall(s.settings.look.text_scale.to_f32(), s.settings.look.compact.to_f32()) }
 
-pub fn Shared.cell(s: Shared) -> f32 { std.f32.round(48.0 - 8.0 * s.settings.look.compact.to_f32()) }
+pub fn Shared.grid_columns(s: Shared, cell: f32) -> u64 { ((s.list_wide() - (if s.settings.show_preview { 16.0 } else { 64.0 })) / cell).to_u64() }
 
-pub fn Shared.list_wide(s: Shared) -> f32 { if s.settings.show_preview { std.f32.round(PANEL_BOTH * s.settings.split.to_f32()) } else { 640.0 } }
+pub fn Shared.cell(s: Shared) -> f32 {
+    let cell = std.f32.round(48.0 - 8.0 * s.settings.look.compact.to_f32())
+    let across = s.list_wide() - (if s.settings.show_preview { 16.0 } else { 64.0 })
+    let view = s.body()
+    while (across / cell).to_u64() * (std.f32.ceil(view / cell).to_u64() + 1u64) > EMOJI_SHOWN_MAX { cell += 1.0 }
+    cell
+}
 
-pub fn Shared.preview_wide(s: Shared) -> f32 { PANEL_BOTH - (if s.settings.show_preview { s.list_wide() } else { PANEL_BOTH / 2.0 }) - 36.0 }
+pub fn emoji_points(cell: f32) -> f32 { if cell <= 48.0 { 32.0 } else { std.f32.round(cell * 2.0 / 3.0) } }
 
-pub fn Shared.room(s: Shared) -> Room { Room { area: s.area, from_top: s.from_top, preview: s.settings.show_preview, side: s.settings.results, shown: s.panel_scale() } }
+pub fn emoji_points_asked(cell: f32) -> f32 { std.f32.ceil(emoji_points(cell) / 16.0) * 16.0 }
+
+pub fn Shared.sheet(s: Shared) -> Sheet {
+    sheet_kept(Sheet { wide: s.settings.results_wide, deep: s.settings.results_deep }, s.settings.show_preview, s.settings.results, s.panel_scale(), s.area)
+}
+
+pub fn Shared.sheet_wide(s: Shared) -> f32 { s.sheet().wide.to_f32() }
+
+pub fn Shared.sheet_deep(s: Shared) -> f32 { s.sheet().deep.to_f32() }
+
+pub fn Shared.body(s: Shared) -> f32 { s.sheet_deep() - 36.0 }
+
+pub fn Shared.list_wide(s: Shared) -> f32 {
+    let wide = s.sheet().wide
+    if !s.settings.show_preview { return wide.to_f32() }
+    std.f64.clamp(std.f64.round(wide * s.settings.split), PANEL_LIST_LEAST, wide - PANEL_REST_LEAST).to_f32()
+}
+
+pub fn Shared.preview_wide(s: Shared) -> f32 {
+    let wide = s.sheet_wide()
+    wide - (if s.settings.show_preview { s.list_wide() } else { wide / 2.0 }) - 36.0
+}
+
+pub fn Shared.preview_tall(s: Shared) -> f32 { s.sheet_deep() - 124.0 }
+
+pub fn Shared.room(s: Shared) -> Room { Room { area: s.area, from_top: s.from_top, sheet: s.sheet(), side: s.settings.results, shown: s.panel_scale() } }
 
 priv fn Shared.settings_size(s: Shared) -> f64 { std.num.max(s.settings.look.scale, SETTINGS_SCALE_LEAST) }
 

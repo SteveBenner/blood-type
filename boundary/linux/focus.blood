@@ -1,0 +1,84 @@
+namespace blood_type
+
+pub const KEEP_FOCUS_COMMAND: str = "keep-focus"
+
+pub fn focus_kept(made: Option<str>, name: str) -> Option<str> needs { std.sys.Process } {
+    let .Some(id) = made else { return .None }
+    let own: Result<str, std.sys.IoError> = try std.sys.Process.self_path()
+    if own is .Ok(program) {
+        let cmd = std.sys.command(program)
+        for word in [KEEP_FOCUS_COMMAND.clone(), id.clone(), name.clone()] { std.sys.arg(mut cmd, word) }
+        let options = std.sys.SpawnOptions {
+            stdin: std.sys.StdinMode.Null
+            stdout: std.sys.Stream.Null
+            stderr: std.sys.Stream.Null
+            own_group: true
+            reset_sigpipe: true
+            detached: true
+        }
+        let started = try std.sys.spawn_io(cmd, options)
+        if move started is .Ok(child) {
+            if std.sys.IoChild.detach(move child) is .Err(refused) {
+                let std.sys.IoDetachError { child: held, error: _ } = move refused
+                std.sys.IoChild.abort(move held)
+            }
+        }
+    }
+    .Some(id.clone())
+}
+
+fn focus_usual(kind: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for line in std.text.split_views(choices_said([linux_tool("gio"), "mime", kind.clone()]), "\n") {
+        if line.starts_with("\t") || line.starts_with(" ") { continue }
+        let words = std.text.split_whitespace(line.to_owned())
+        if words.len() == 0 { continue }
+        let id = words[words.len() - 1].clone()
+        if id.ends_with(".desktop") && !id.contains("/") { return id }
+    }
+    ""
+}
+
+fn focus_kind(target: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if target.starts_with("/") { return choices_type(Entry { kind: .File, id: "", name: "", detail: "", path: target.clone(), icon: "", words: "" }) }
+    let colon = target.find(":") ?? 0
+    if colon == 0 { "" } else { "x-scheme-handler/${std.text.lower(target[0..colon])}" }
+}
+
+pub fn focus_target(roots: [str], target: str, startup: Option<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let kind = focus_kind(target)
+    if kind.is_empty() { return false }
+    let id = focus_usual(kind)
+    if id.is_empty() { return false }
+    for root in roots {
+        let path = "$root/applications/$id"
+        if std.sys.Fs.exists(path) ?? false { return focus_entry(path, if target.starts_with("/") { file_uri(target) } else { target.clone() }, startup) }
+    }
+    false
+}
+
+pub fn focus_entry(path: str, uri: str, startup: Option<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let none: Vec<str> = []
+    let .Some(app) = desktop_read(path_base(path), path, none.view_of()) else { return false }
+    desk_asks(app, uri, startup)
+}
+
+fn focus_door(env: std.sys.EnvMap) -> blood_type.x11.Door {
+    blood_type.x11.Door { display: env.get("DISPLAY") ?? "", authority: env.get("XAUTHORITY") ?? "", home: env.get("HOME") ?? "" }
+}
+
+fn focus_begin(env: std.sys.EnvMap, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } {
+    let made = try { provide { std.sys.Unix.Live } { blood_type.x11.startup_begin_at(focus_door(env), name)? } }
+    match move made {
+        .Ok(id) => focus_kept(id, name)
+        .Err(_) => .None
+    }
+}
+
+fn focus_settle(env: std.sys.EnvMap, own: Option<str>, done: Result<(), Trouble>) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let .Err(why) = done else { return }
+    if own is .Some(id) {
+        let ended: Result<(), Trouble> = try { provide { std.sys.Unix.Live } { blood_type.x11.startup_end_at(focus_door(env), id)? } }
+        if ended is .Err(more) { fail .Broken { why: "${trouble_sentence(why)}. GNOME still waits for the app: ${trouble_sentence(more)}" } }
+    }
+    fail why.clone()
+}

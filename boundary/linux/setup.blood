@@ -18,7 +18,7 @@ fn setup_distribution() -> str needs { std.sys.Fs } {
     "Linux"
 }
 
-pub layer blood_type.Setup.Linux(move env: std.sys.EnvMap): blood_type.Setup needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub layer blood_type.Setup.Linux(move env: std.sys.EnvMap): blood_type.Setup needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     fn allowed() -> bool { setup_allowed(env) }
 
     fn system() -> str { "linux-x64" }
@@ -56,6 +56,11 @@ pub layer blood_type.Setup.Linux(move env: std.sys.EnvMap): blood_type.Setup nee
     fn begin_again() fails { Trouble } { setup_start([setup_own_program(env), TAKE_OVER_COMMAND], setup_env(env))? }
 
     fn open_page(address: str) fails { Trouble } {
-        desk_launch([linux_tool("gio"), "open", address.clone()], desk_env(desk_place(env), .None), "opening the page", "no browser opened the page")?
+        let own = focus_begin(env, path_base(address))
+        let done: Result<(), Trouble> = try {
+            let place = desk_place(env)
+            if !focus_target(desk_roots(place).view_of(), address, own) { desk_launch([linux_tool("gio"), "open", address.clone()], desk_env(place, own), "opening the page", "no app opened it")? }
+        }
+        focus_settle(env, own, done)?
     }
 }

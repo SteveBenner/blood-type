@@ -192,13 +192,15 @@ pub fn chat_explained(place: ChatPlace, way: ChatWay) -> str {
         .Insert | .Copy | .Hand => hand_told(place)
         .Relay => "A small helper Claude passes your message on, then shows the answer here."
         .Run => "Answers here, without a window. Works in your home folder, and keeps the chat for 15 minutes."
-        .Start => if place.tool is .Own { "Your command runs in a terminal with the message." } else if place.state is .Maybe { "Codex may have this chat open already. It opens a second time, in a new terminal." } else { "Sent at once, in a new terminal window${if place.computer.is_empty() { "" } else { " that is connected to ${place.computer}" }}." }
+        .Start => if place.tool is .Own { "Your command runs in a terminal with the message." } else if place.state is .Maybe { "Codex may have this chat open already. It opens a second time, in a new terminal." } else if chat_is_asleep(place) { "This agent is paused. It opens in a new terminal window${if place.computer.is_empty() { "" } else { " that is connected to ${place.computer}" }}, and your message is sent there." } else { "Sent at once, in a new terminal window${if place.computer.is_empty() { "" } else { " that is connected to ${place.computer}" }}." }
         .Fill => if place.road is .Web { "${chat_site(place.tool)} opens in your browser with your message filled in. You send it there." } else if place.road is .App { "The $tool app opens with your message filled in. Press Enter there to send it." } else { "A terminal opens with your message filled in. Press Enter there to send it." }
         .Paste => if place.road is .Web { "Your message is copied, and ${chat_site(place.tool)} opens in your browser. Paste it there." } else if place.road is .Relay { "Your message is copied. Paste it into the open chat." } else { "Your message is copied and the chat opens. Paste it there." }
     }
 }
 
 pub fn chat_is_open(place: ChatPlace) -> bool { !(place.state is .Saved) }
+
+pub fn chat_is_asleep(place: ChatPlace) -> bool { place.tool is .Claude && place.road is .Terminal && chat_is_open(place) }
 
 pub fn chat_short(place: ChatPlace) -> str {
     if place.tool is .Own || place.chat.len() <= 8 { return place.chat.clone() }

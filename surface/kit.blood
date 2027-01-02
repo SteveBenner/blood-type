@@ -54,6 +54,7 @@ pub struct Kit {
     compact: f32
     preview_x: f32
     preview_wide: f32
+    preview_tall: f32
     platform: Platform
 }
 
@@ -123,6 +124,7 @@ pub fn kit_from(r: Roles, scale: f64, text: f64, compact: f64, platform: Platfor
         compact: compact.to_f32()
         preview_x: 418.0
         preview_wide: 364.0
+        preview_tall: 276.0
         platform: platform
     }
 }
@@ -131,6 +133,7 @@ pub fn Kit.panel(s: blood_type.Shared) -> Kit {
     let k = kit_from(s.roles, s.panel_scale(), s.settings.look.text_scale, s.settings.look.compact, s.platform)
     k.preview_x = s.list_wide() + 18.0
     k.preview_wide = s.preview_wide()
+    k.preview_tall = s.preview_tall()
     k
 }
 

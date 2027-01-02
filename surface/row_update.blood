@@ -88,6 +88,7 @@ pub fn row_do(mut s: blood_type.State, entry: Entry, act: RowDo) {
         },
         .Reveal { path } => panel_ask(mut s, Entry { kind: .File, path: path.clone(), ..entry.clone() }, .Reveal),
         .Fill { text } => row_fill(mut s, text),
+        .Parcel { files, text } => s.shared.ask(Ask.LookParcel { files: files.clone(), text: text.clone(), to: "" }),
         .Again => {
             s.panel.holding = true
             panel_find(mut s)

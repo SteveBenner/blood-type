@@ -532,7 +532,7 @@ pub layer blood_type.Bell.Linux: blood_type.Bell needs { std.sys.Unix, std.sys.E
     fn begin_start(name: str) -> Option<str> {
         let made = try blood_type.x11.startup_begin(name)
         match move made {
-            .Ok(id) => id
+            .Ok(id) => blood_type.focus_kept(id, name)
             .Err(_) => .None
         }
     }

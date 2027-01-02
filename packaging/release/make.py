@@ -15,7 +15,9 @@ import tarfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 KINDS = {"Added": "added", "Changed": "changed", "Fixed": "fixed", "Removed": "removed", "Security": "fixed"}
 LINUX_FILES = ["packaging/linux/install.sh", "packaging/linux/io.github.SteveBenner.BloodType.desktop",
-               "packaging/linux/io.github.SteveBenner.BloodType.svg", "THIRD-PARTY.md", "LICENSE", "README.md"]
+               "packaging/linux/io.github.SteveBenner.BloodType.svg", "packaging/file-manager/ubuntu.sh",
+               "packaging/file-manager/send_via_bloodtype.py", "docs/file-manager-menu.md", "skills/blood-type/SKILL.md",
+               "THIRD-PARTY.md", "LICENSE", "README.md"]
 
 
 def versions_after(version, since):

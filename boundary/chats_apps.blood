@@ -110,7 +110,7 @@ fn chats_web_link(tool: ChatTool, text: str) -> str {
 
 fn chats_with(address: str, key: str, text: str) -> str { if text.is_empty() { address.clone() } else { "$address?$key=${chats_coded(text)}" } }
 
-fn chats_open_app(host: ChatsHost, place: ChatPlace, text: str, startup: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+fn chats_open_app(host: ChatsHost, place: ChatPlace, text: str, startup: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
     if place.tool is .Antigravity {
         chats_link(host, chats_with(CHATS_ANTIGRAVITY, "prompt", text), startup, "the Antigravity app")?
         return
@@ -121,6 +121,7 @@ fn chats_open_app(host: ChatsHost, place: ChatPlace, text: str, startup: Option<
     }
     let path = place.id[CHATS_GROK_APP.len()..place.id.len()].clone()
     if !chats_there(path) { fail .Missing { what: "the ${place.name} app" } }
+    if !host.mac && focus_entry(path, "", startup) { return }
     let argv: Vec<str> = if host.mac { ["/usr/bin/open", path] } else { [linux_tool("gio"), "launch", path] }
     chats_launch(host, argv.view_of(), startup, "starting the ${place.name} app", "the ${place.name} app did not start")?
 }

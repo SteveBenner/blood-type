@@ -270,7 +270,7 @@ priv fn scene_named(name: str, mut s: blood_type.State) -> bool {
         panel_update_scroll(mut s, 1900.0)
         s.panel.asked_more = true
         s.panel.more_since = SCENE_NOW - panel_ns(400u64)
-        s.panel.scroll = panel_content(s) - PANEL_BODY
+        s.panel.scroll = panel_content(s) - s.shared.body()
         s.panel.chosen = 57u64
         s.panel.scrolled_at = SCENE_NOW
     } else if name == "results-no-preview" {

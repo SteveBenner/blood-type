@@ -1,0 +1,180 @@
+namespace blood_type.mac
+
+const DRAG_BOARD: str = "Apple CFPasteboard drag"
+const DRAG_URL: str = "public.file-url"
+const DRAG_OVER: str = "blood-type-drag-over"
+const DRAG_LEFT: str = "blood-type-drag-left"
+const DRAG_LET_GO: str = "blood-type-drag-let-go"
+const TEXT_UTF8_OLD: u64 = 4
+const PATH_BYTES: u64 = 4_096
+
+@derive(Copy)
+struct Dragging {
+    window: u64
+    count: u64
+    looked: bool
+    on: bool
+    over: bool
+}
+
+fn mac_read(text: u64) -> str needs { Door } {
+    let size = mac_send(text, "lengthOfBytesUsingEncoding:", TEXT_UTF8_OLD)
+    let from = mac_send(text, "UTF8String", 0)
+    if size == 0 || size > PATH_BYTES || from == 0 { return "" }
+    let out: Vec<u8> = []
+    for _ in 0..size { out.push(0) }
+    let _ = Door.copy(mut out, from, size)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn drag_mark(window: u64, mark: str) needs { Door } {
+    if std.os.target_os() != 1 { return }
+    let text = mac_text(mark)
+    let _ = mac_send(window, "setIdentifier:", text)
+    if text != 0 { Door.release(text) }
+}
+
+@c_fn("blood_type_drag_over")
+fn drag_over(window: u64, _word: u64, _drag: u64) -> u64 needs { Door } {
+    drag_mark(window, DRAG_OVER)
+    1
+}
+
+@c_fn("blood_type_drag_left")
+fn drag_left(window: u64, _word: u64, _drag: u64) -> u64 needs { Door } {
+    drag_mark(window, DRAG_LEFT)
+    0
+}
+
+@c_fn("blood_type_drag_let_go")
+fn drag_let_go(window: u64, _word: u64, _drag: u64) -> u64 needs { Door } {
+    drag_mark(window, DRAG_LET_GO)
+    1
+}
+
+fn drag_method(class: u64, word: str, work: std.ffi.CFn<fn(u64, u64, u64) -> u64>, shape: str) needs { Door } {
+    let _ = Door.method_add(class, Door.word_named("$word\0"), work, "$shape\0")
+}
+
+fn drag_panel() -> u64 needs { Door } {
+    let class = mac_class("UiPanel")
+    let windows = mac_send(mac_send(mac_class("NSApplication"), "sharedApplication", 0), "windows", 0)
+    let count = std.num.min(mac_send(windows, "count", 0), WINDOWS_MAX)
+    for i in 0..count {
+        let window = mac_send(windows, "objectAtIndex:", i)
+        if mac_yes(mac_send(window, "isKindOfClass:", class)) { return window }
+    }
+    0
+}
+
+fn mac_list(things: [u64]) -> u64 needs { Door } {
+    let list = mac_send(mac_class("NSMutableArray"), "array", 0)
+    for thing in things { if thing != 0 { let _ = mac_send(list, "addObject:", thing) } }
+    list
+}
+
+fn drag_kinds() -> u64 needs { Door } {
+    let url = mac_text(DRAG_URL)
+    let list = mac_list([url])
+    Door.release(url)
+    list
+}
+
+fn drag_ready() -> u64 needs { Door } {
+    let window = drag_panel()
+    if window == 0 { return 0 }
+    let class = mac_class("UiPanel")
+    drag_method(class, "draggingEntered:", Door.drag_over(), "Q@:@")
+    drag_method(class, "draggingUpdated:", Door.drag_over(), "Q@:@")
+    drag_method(class, "draggingExited:", Door.drag_left(), "v@:@")
+    drag_method(class, "prepareForDragOperation:", Door.drag_over(), "B@:@")
+    drag_method(class, "performDragOperation:", Door.drag_let_go(), "B@:@")
+    let _ = mac_send(window, "registerForDraggedTypes:", drag_kinds())
+    window
+}
+
+fn drag_board() -> u64 needs { Door } {
+    let name = mac_text(DRAG_BOARD)
+    let board = mac_send(mac_class("NSPasteboard"), "pasteboardWithName:", name)
+    Door.release(name)
+    board
+}
+
+fn drag_paths(board: u64) -> Vec<str> needs { Door } {
+    let kind = mac_text(DRAG_URL)
+    let list = mac_send(board, "pasteboardItems", 0)
+    let out: Vec<str> = []
+    for i in 0..std.num.min(mac_send(list, "count", 0), blood_type.PARCEL_MAX) {
+        let text = mac_send(mac_send(list, "objectAtIndex:", i), "stringForType:", kind)
+        if text == 0 { continue }
+        let url = mac_send(mac_class("NSURL"), "URLWithString:", text)
+        let path = mac_read(mac_send(mac_send(url, "filePathURL", 0), "path", 0))
+        if path.starts_with("/") { out.push(path) }
+    }
+    Door.release(kind)
+    out
+}
+
+fn drag_news(held: Dragging) -> (Dragging, Vec<blood_type.DropNews>) needs { Door } {
+    let now = held
+    let news: Vec<blood_type.DropNews> = []
+    if now.window == 0 { now.window = drag_ready() }
+    if now.window == 0 { return (now, news) }
+    let board = drag_board()
+    let count = mac_send(board, "changeCount", 0)
+    let pressed = mac_send(mac_class("NSEvent"), "pressedMouseButtons", 0) & 1 == 1
+    let begins = now.looked && !now.on && pressed && count != now.count && mac_send(board, "availableTypeFromArray:", drag_kinds()) != 0
+    now.count = if begins || !now.looked || !pressed { count } else { now.count }
+    now.looked = true
+    if begins {
+        now.on = true
+        news.push(.Began)
+    }
+    let mark = mac_read(mac_send(now.window, "identifier", 0))
+    if mark == DRAG_LET_GO {
+        drag_mark(now.window, DRAG_LEFT)
+        let paths = drag_paths(board)
+        now.on = false
+        now.over = false
+        news.push(if paths.is_empty() { blood_type.DropNews.Unread } else { blood_type.DropNews.Dropped { paths } })
+        return (now, news)
+    }
+    let over = mark == DRAG_OVER && pressed
+    if over != now.over { news.push(if over { blood_type.DropNews.Over } else { blood_type.DropNews.Left }) }
+    now.over = over
+    if now.on && !pressed && mark != DRAG_OVER {
+        now.on = false
+        news.push(.Ended)
+    }
+    (now, news)
+}
+
+fn give_files(paths: Vec<str>) -> bool needs { Door } {
+    let urls: Vec<u64> = []
+    for path in paths {
+        let text = mac_text(path)
+        urls.push(mac_send(mac_class("NSURL"), "fileURLWithPath:", text))
+        Door.release(text)
+    }
+    let board = mac_send(mac_class("NSPasteboard"), "generalPasteboard", 0)
+    let _ = mac_send(board, "clearContents", 0)
+    mac_yes(mac_send(board, "writeObjects:", mac_list(urls.view_of())))
+}
+
+pub layer blood_type.Drops.Mac: blood_type.Drops needs { Door } {
+    let held: std.sync.Mutex<Dragging> = std.sync.Mutex.new(Dragging { window: 0, count: 0, looked: false, on: false, over: false })
+
+    fn wake_fd() -> i32 { -1 }
+
+    fn drain() -> Vec<blood_type.DropNews> {
+        if std.os.target_os() != 1 { return [] }
+        let before = std.sync.Mutex.with(held, { h => h.clone() })
+        let (now, news) = drag_news(before)
+        std.sync.Mutex.with(held, { mut h => h = now })
+        news
+    }
+
+    fn cover(_spot: Option<blood_type.DropSpot>) {}
+
+    fn offer(paths: Vec<str>) -> bool { std.os.target_os() == 1 && give_files(paths) }
+}

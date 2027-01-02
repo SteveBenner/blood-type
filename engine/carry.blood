@@ -12,6 +12,9 @@ const FOLLOW_NS: u64 = 120_000_000_000
 const KEYBOARD_NS: u64 = 60_000_000
 const KEYBOARD_TRIES: u64 = 8
 const KEY_HELD_NS: u64 = 1_000_000_000
+const DRAG_RETURN_NS: u64 = 10_000_000_000
+const DRAG_SETTLE_NS: u64 = 1_500_000_000
+const DRAG_REST_NS: u64 = 8_000_000_000
 const RELEASE_NS: u64 = 3_600_000_000_000
 const RELEASE_SPREAD_NS: u64 = 300_000_000_000
 
@@ -35,17 +38,33 @@ pub struct Held {
     changed: bool = false
     leaving: bool = false
     release_at: u64 = 0
+    closed_at: u64 = 0
+    drag_at: u64 = 0
+    brought: bool = false
+    telling: Vec<str> = []
 }
 
-fn carry_strip(s: State, mut h: Held, at: Places) needs { Bell, std.sys.Fs, std.sys.Clock } {
-    if !h.dressed || !panel_visible(s) || grab_moves(s) || pull_moves(s) { return }
+fn carry_column(s: State) -> Strip {
     let points = s.shared.panel_scale() * s.panel.backing.to_f64()
     let spot = s.shared.spot
-    let want = Strip {
+    Strip {
         x: std.f64.round(spot.strip * points).to_u32()
         wide: std.f64.round(spot.strip_wide * points).to_u32()
         tall: std.f64.round(spot.tall * points).to_u32()
     }
+}
+
+fn carry_around(s: State) -> Strip {
+    let edge = s.panel.backing.to_f64()
+    let around = parcel_spot(s)
+    let x = std.num.max(around.x - std.f64.round(s.shared.spot.x * edge).to_i32(), 0i32)
+    let y = std.num.max(around.y - std.f64.round(s.shared.spot.y * edge).to_i32(), 0i32)
+    Strip { x: x.to_u32(), y: y.to_u32(), wide: around.wide, tall: around.tall }
+}
+
+fn carry_strip(s: State, mut h: Held, at: Places) needs { Bell, std.sys.Fs, std.sys.Clock } {
+    if !h.dressed || !panel_visible(s) || grab_moves(s) || pull_moves(s) { return }
+    let want = if s.panel.menu is .Some(_) { carry_column(s) } else { carry_around(s) }
     if want == h.strip { return }
     h.strip = want
     if !Bell.catch_clicks(want) { note(at, "clicks_not_limited", [("strip", "$want")]) }
@@ -245,6 +264,137 @@ fn carry_message(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win
     carry_send(mail, mut h, Ask.SendChat { place: place.clone(), text: text.clone(), way, startup })
 }
 
+fn carry_told(mail: Mail, mut h: Held, id: str, title: str, text: str) {
+    if !h.telling.contains(id) { return }
+    h.telling = [one.clone() for one in h.telling if one != id]
+    carry_send(mail, mut h, Ask.Tell { title: title.clone(), text: platelet_cut(text, 400) })
+}
+
+fn carry_sent(mail: Mail, s: State, mut h: Held, place: ChatPlace, way: ChatWay) {
+    let name = place.name.clone()
+    if way is .Paste || parcel_clips(place) { carry_told(mail, mut h, place.id, "Ready to paste into $name", "$name is open. Paste the file there.") } else if way is .Fill { carry_told(mail, mut h, place.id, "Ready in $name", "$name is open with the place of the file filled in. Send it there.") } else if way is .Start { carry_told(mail, mut h, place.id, "Sent to $name", "It opened with the place of the file.") }
+}
+
+fn carry_news(mail: Mail, s: State, mut h: Held, news: ChatNews) {
+    let name = news.id.clone()
+    for place in send_every(s) { if place.id == news.id { name = place.name.clone() } }
+    let (title, text) = match news.word {
+        .Reached { .. } | .Sent => ("Sent to $name", "It arrived.")
+        .Told { text } => ("Sent to $name", text.clone())
+        .Answer { text } => ("$name answered", text.clone())
+        .Held { text } => ("Look at $name", if text.is_empty() { "It holds the message until you allow it there." } else { text.clone() })
+        .Lost { why } | .Failed { why } => ("Not sent to $name", why.clone())
+    }
+    carry_told(mail, mut h, news.id, title, text)
+}
+
+fn carry_ready(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, place: ChatPlace, paths: Vec<str>, text: str, way: ChatWay) needs { ui.WindowHost, Bell, Drops } {
+    if paths.is_empty() {
+        if way is .Relay || way is .Run { carry_send(mail, mut h, Ask.SendChat { place: place.clone(), text: text.clone(), way, startup: .None }) } else { carry_message(mail, mut s, mut h, mut r, place, text, way) }
+        return
+    }
+    if !Drops.offer(paths) {
+        let why = Trouble.Broken { why: "the file could not be put on the clipboard" }
+        carry_told(mail, mut h, place.id, "Not sent to ${place.name}", trouble_sentence(why))
+        panel_hear(mut s, Answer.ChatFailed { place: place.clone(), text: text.clone(), why })
+        return
+    }
+    if way is .Copy {
+        carry_told(mail, mut h, place.id, "Copied", "Paste it where you want it.")
+        panel_say(mut s, "Copied")
+        return
+    }
+    h.opened_at = s.shared.now_ns
+    let startup = Bell.begin_start(place.name)
+    h.starting = startup.clone() ?? ""
+    carry_send(mail, mut h, Ask.SendChat { place: place.clone(), text: text.clone(), way, startup })
+}
+
+fn carry_seen(mail: Mail, mut s: State, mut h: Held, files: Vec<ParcelFile>, text: str, to: str, trouble: str) {
+    if to.is_empty() {
+        if files.is_empty() {
+            s.panel.failure = trouble.clone()
+            panel_resize(mut s)
+        } else { parcel_take(mut s, files, text) }
+        return
+    }
+    for place in send_every(s) {
+        if place.id != to { continue }
+        h.telling.push(to.clone())
+        if !trouble.is_empty() || !parcel_fits(place, files.view_of()) {
+            carry_told(mail, mut h, to, "Not sent to ${place.name}", if trouble.is_empty() { "${place.name} takes single files up to 64 MB." } else { trouble.clone() })
+            return
+        }
+        let way = parcel_go(mut s, place, files, text)
+        if way is .Run { carry_send(mail, mut h, Ask.Tell { title: "${place.name} is on it", text: "Its answer comes as a message here and in the bar." }) }
+        return
+    }
+    carry_send(mail, mut h, Ask.Tell { title: "Not sent", text: "This place is gone. Open the menu again." })
+}
+
+fn carry_drag_back(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Clock } {
+    if s.panel.shown && s.panel.closing_at == 0 { return }
+    if h.was_open { h.closed_at = s.shared.now_ns }
+    if h.closed_at == 0 || s.shared.now_ns > h.closed_at + DRAG_RETURN_NS { return }
+    let files = s.panel.files.clone()
+    let text = s.panel.field.value.clone()
+    carry_show(mail, mut s, mut h, mut r)
+    s.keyboard_at = 0
+    h.brought = true
+    if !files.is_empty() { parcel_take(mut s, files, text) } else if !text.is_empty() { row_fill(mut s, text) }
+}
+
+fn carry_drag_over(mut s: State, mut h: Held) needs { Drops } {
+    h.drag_at = 0
+    s.drag_on = false
+    s.drag_rest = s.shared.now_ns + DRAG_SETTLE_NS
+    s.panel.dragging = false
+    Drops.cover(.None)
+    if h.brought && s.panel.files.is_empty() { panel_close(mut s) }
+    h.brought = false
+    h.changed = true
+}
+
+fn carry_drops(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, Drops, std.sys.Clock } {
+    for news in Drops.drain() {
+        h.changed = true
+        if h.drag_at > 0 { h.drag_at = s.shared.now_ns }
+        match news {
+            .Began => if s.shared.chats && !s.settings.welcome {
+                h.drag_at = s.shared.now_ns
+                s.drag_on = true
+                carry_drag_back(mail, mut s, mut h, mut r)
+            }
+            .Over => s.panel.dragging = true
+            .Left => s.panel.dragging = false
+            .Ended => if h.drag_at > 0 { carry_drag_over(mut s, mut h) }
+            .Unread => {
+                h.brought = false
+                carry_drag_over(mut s, mut h)
+                s.panel.failure = "This cannot be dropped here. BloodType takes files and folders."
+                panel_resize(mut s)
+            }
+            .Dropped { paths } => {
+                h.brought = false
+                carry_drag_over(mut s, mut h)
+                s.shared.ask(Ask.LookParcel { files: [ParcelFile { path: path.clone() } for path in paths], text: "", to: "" })
+                s.had_focus = false
+                s.keyboard_tries = 0
+                s.keyboard_at = if s.shared.platform is .Linux { s.shared.now_ns } else { 0 }
+            }
+        }
+    }
+    if h.drag_at == 0 { return }
+    if s.shared.now_ns > h.drag_at + DRAG_REST_NS {
+        carry_drag_over(mut s, mut h)
+    } else if s.panel.shown && s.panel.closing_at == 0 { Drops.cover(.Some(parcel_spot(s))) }
+}
+
+fn carry_order_of(text: str) -> ParcelOrder {
+    let read: Option<ParcelOrder> = try std.json.decode_bytes(std.bytes.of_str(text).view_of())
+    read ?? ParcelOrder {}
+}
+
 fn carry_far(mail: Mail, s: State, mut h: Held) {
     if !s.shared.chats { return }
     let watch = !platelet_among(s.shared.settings.platelets_off, FLIGHT_ID)
@@ -278,6 +428,10 @@ fn carry_wishes(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win,
                 .Open { entry, verb, query } => carry_open(mail, mut s, mut h, mut r, entry, verb, query)
                 .Choose { entry, choice, query } => carry_choose(mail, mut s, mut h, entry, choice, query)
                 .Bind { want } => carry_bind(mail, mut s, mut h, mut r, want)
+                .Copy { text, said } => {
+                    if carry_clip(mut r, text) { panel_say(mut s, said) } else { s.panel.failure = "The text could not be copied." }
+                    h.changed = true
+                }
                 .StopCount => mail.stop_count()
                 .StopRelease => mail.stop_release()
                 .Quit => h.leaving = true
@@ -385,6 +539,18 @@ fn carry_word(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, M
         .Status => {}
         .Ring => carry_send(mail, mut h, .FindRings)
         .Quit => h.leaving = true
+        .Places => send_ask(mut s, std.num.max(s.shared.now_ns, 1u64))
+        .Send { text } => {
+            let order = carry_order_of(text)
+            let known = false
+            for place in send_every(s) { if place.id == order.to { known = true } }
+            if known { s.shared.ask(Ask.LookParcel { files: [ParcelFile { path: path.clone() } for path in order.files], text: order.text.clone(), to: order.to.clone() }) } else { send_ask(mut s, std.num.max(s.shared.now_ns, 1u64)) }
+        }
+        .Load { text } => {
+            if !s.panel.shown || s.panel.closing_at != 0 { carry_show(mail, mut s, mut h, mut r) }
+            let order = carry_order_of(text)
+            s.shared.ask(Ask.LookParcel { files: [ParcelFile { path: path.clone() } for path in order.files], text: order.text.clone(), to: "" })
+        }
         .Do { text } => if command_reply(s.shared.commands_seen, s.shared.commands, searches_on(s.shared.searches, s.shared.settings.searches_on), text) == "ok" { carry_typed_order(mail, s, mut h, mut r, text) }
     }
 }
@@ -437,9 +603,19 @@ fn carry_knocks(mail: Mail, seat: Seat, mut s: State, mut h: Held, mut r: ui.app
     let own = s.shared.commands.clone()
     let on = searches_on(s.shared.searches, s.shared.settings.searches_on)
     let seen = s.shared.commands_seen
+    let places = send_every(s)
+    let settled = s.panel.send.settled
+    let spots = std.json.encode(parcel_spots(places.view_of(), s.shared.settings.recent_chats.view_of(), s.shared.places.home, s.wall_s, settled))
     let heard: Result<Option<Word>, Trouble> = try seat.hear({ word => match word {
         .Status => reply.clone()
         .Do { text } => command_reply(seen, own, on, text)
+        .Places => spots.clone()
+        .Send { text } => {
+            let to = carry_order_of(text).to
+            let known = false
+            for place in places { if place.id == to { known = true } }
+            if known { "ok" } else if settled { "BloodType does not know the place $to" } else { COMMAND_WAIT }
+        }
         _ => "ok"
     } })
     match heard {
@@ -524,7 +700,7 @@ fn carry_opened(mail: Mail, mut s: State, mut h: Held, entry: Entry, query: str)
     if s.shared.settings.pointer_follows && !(s.shared.platform is .Linux) { carry_send(mail, mut h, .FollowPointer) }
 }
 
-fn carry_answer(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, answer: Answer, at: Places) needs { ui.WindowHost, Bell, std.sys.Fs, std.sys.Clock } {
+fn carry_answer(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, answer: Answer, at: Places) needs { ui.WindowHost, Bell, Drops, std.sys.Fs, std.sys.Clock } {
     let far = false
     let reopen = false
     match answer {
@@ -540,7 +716,16 @@ fn carry_answer(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win,
             if !h.starting.is_empty() && !Bell.end_start(h.starting) { note(at, "start_not_ended", []) }
             h.starting = ""
         } else { carry_send(mail, mut h, Ask.RaiseChat { place: place.clone(), holder: holder.clone(), startup: startup.clone() }) }
-        .ChatFailed { place, .. } => if !(place.road is .Relay || place.road is .Shell) {
+        .ParcelSeen { files, text, to, trouble } => carry_seen(mail, mut s, mut h, files, text, to, trouble)
+        .ParcelReady { place, paths, text, way } => carry_ready(mail, mut s, mut h, mut r, place, paths, text, way)
+        .ParcelFailed { place, why, .. } => carry_told(mail, mut h, place.id, "Not sent to ${place.name}", trouble_sentence(why))
+        .ChatSent { place, way } => carry_sent(mail, s, mut h, place, way)
+        .ChatHeard { news } => carry_news(mail, s, mut h, news)
+        .ChatFailed { place, why, .. } => if h.telling.contains(place.id) {
+            if !h.starting.is_empty() && !Bell.end_start(h.starting) { note(at, "start_not_ended", []) }
+            h.starting = ""
+            carry_told(mail, mut h, place.id, "Not sent to ${place.name}", trouble_sentence(why))
+        } else if !(place.road is .Relay || place.road is .Shell) {
             if !h.starting.is_empty() && !Bell.end_start(h.starting) { note(at, "start_not_ended", []) }
             h.starting = ""
             reopen = !(s.panel.shown && s.panel.closing_at == 0) && s.shared.now_ns - h.opened_at < REOPEN_NS * 4
@@ -630,14 +815,23 @@ fn carry_minute(mail: Mail, s: State, mut h: Held) {
     carry_drives(mail, s, mut h, false, false)
 }
 
-fn carry_closed(mail: Mail, s: State, mut h: Held) needs { Bell } {
+fn carry_closed(mail: Mail, mut s: State, mut h: Held) needs { Bell } {
     if !h.was_open && s.panel.shown { carry_send(mail, mut h, Ask.Windows { classes: Bell.shown_windows() }) }
     if h.was_open && !s.panel.shown {
         carry_send(mail, mut h, .RefreshApps)
         carry_send(mail, mut h, .ScanPlatelets)
         if s.shared.now_ns - h.reported_at > REPORT_NS { carry_send(mail, mut h, .Report) }
     }
+    if h.was_open && !s.panel.shown {
+        h.closed_at = s.shared.now_ns
+        s.drag_until = s.shared.now_ns + DRAG_RETURN_NS
+    }
     h.was_open = s.panel.shown
+}
+
+fn carry_pointer(s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    if !s.panel.shown { return }
+    let _ = r.with_window(.Panel) { mut w => let _ = w.set_cursor(if s.panel.over == "talk" { ui.PointerCursor.Text } else { ui.PointerCursor.Default }) }
 }
 
 fn carry_pictures(mut s: State, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
@@ -668,7 +862,7 @@ pub fn carry_first(mail: Mail, mut s: State, mut h: Held) needs { ui.WindowHost 
     s.bell_due = true
 }
 
-pub fn carry(mail: Mail, seat: Seat, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, at: Places) needs { ui.WindowHost, Bell, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+pub fn carry(mail: Mail, seat: Seat, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>, at: Places) needs { ui.WindowHost, Bell, Drops, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
     s.shared.now_ns = ui.WindowHost.now_ns()
     h.changed = false
     if !h.dressed { h.dressed = Bell.dress(PANEL_TITLE) }
@@ -687,6 +881,10 @@ pub fn carry(mail: Mail, seat: Seat, mut s: State, mut h: Held, mut r: ui.app.Ru
     if s.bell_due {
         s.bell_due = false
         carry_bell(mail, mut s, mut h, mut r, at)
+    }
+    if s.drops_due || h.drag_at > 0 {
+        s.drops_due = false
+        carry_drops(mail, mut s, mut h, mut r)
     }
     if s.hot_key_due {
         s.hot_key_due = false
@@ -712,9 +910,12 @@ pub fn carry(mail: Mail, seat: Seat, mut s: State, mut h: Held, mut r: ui.app.Ru
         }
         carry_wishes(mail, mut s, mut h, mut r)
     }
-    carry_closed(mail, s, mut h)
+    carry_closed(mail, mut s, mut h)
+    carry_strip(s, mut h, at)
     carry_pictures(mut s, mut r)
+    carry_pointer(s, mut r)
     s.wires.bell = Bell.wake_fd()
+    s.wires.drops = Drops.wake_fd()
     if h.dropped > 0 {
         note(at, "asks_dropped", [("count", "${h.dropped}")])
         h.dropped = 0

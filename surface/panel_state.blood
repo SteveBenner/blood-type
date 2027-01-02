@@ -2,6 +2,8 @@ namespace blood_type
 
 pub enum PanelMsg {
     Edit { change: ui.FieldChange }
+    EditName { change: ui.FieldChange }
+    Rename
     Act
     Line { by: i64 }
     Side { by: i64 }
@@ -39,12 +41,18 @@ pub enum PanelMsg {
     MenuOver { at: u64 }
     MenuPick { at: u64, inside: bool }
     BarMenu { x: f32, y: f32 }
-    Pull { right: bool, x: f32, y: f32 }
+    Pull { right: bool, x: f32, y: f32, clicks: u32 }
     Pulled { right: bool, x: f32, y: f32 }
     PullEnd
     Split { x: f32, clicks: u32 }
     SplitMove { x: f32 }
     SplitEnd
+    TalkPress { hit: TalkHit, clicks: u32, from: u64 }
+    TalkWheel { dy: f32, from: u64, last: u64 }
+    TalkDrag { hit: TalkHit, edge: i64, ahead: Vec<TalkHit> }
+    TalkDrop
+    TalkTick { serial: u64 }
+    TalkCopy
 }
 
 @derive(Copy)
@@ -68,6 +76,7 @@ pub struct PanelPull {
     from_x: f32
     from_y: f32
     corner: Bar
+    tall: f64
     pull: Pull
     moves: bool = false
 }
@@ -254,11 +263,18 @@ pub struct PanelState {
     grab: Option<PanelGrab> = .None
     pull: Option<PanelPull> = .None
     split: Option<PanelSplit> = .None
+    talk: Option<TalkPick> = .None
+    talk_serial: u64 = 0
+    wheel_rest: f32 = 0.0
     menu: Option<PanelMenu> = .None
     menu_serial: u64 = 0
     failure: str = ""
     note_seen: bool = false
     send: SendState = SendState {}
+    files: Vec<ParcelFile> = []
+    naming: bool = false
+    namer: ui.TextField = ui.TextField {}
+    dragging: bool = false
     prompts_at: u64 = 0
     starters_fit: u64 = 0
     typed_at: u64 = 0

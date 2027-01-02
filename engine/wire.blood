@@ -51,8 +51,11 @@ pub enum Ask {
     KnowFar { seen: Vec<FarSeen> }
     NameFar { seen: Vec<FarSeen> }
     FindTyped
-    KeepTyped { text: str }
+    KeepTyped { text: str, files: Vec<ParcelFile> }
     SendChat { place: ChatPlace, text: str, way: ChatWay, startup: Option<str> }
+    LookParcel { files: Vec<ParcelFile>, text: str, to: str }
+    SendParcel { place: ChatPlace, files: Vec<ParcelFile>, text: str, way: ChatWay }
+    Tell { title: str, text: str }
     FindRows { text: str, serial: u64 }
     TypeRows { platelet: Platelet, step: str, input: str, serial: u64 }
     RunRow { platelet: str, step: str, input: str, row: str, serial: u64 }
@@ -117,6 +120,9 @@ pub enum Answer {
     ChatSent { place: ChatPlace, way: ChatWay }
     ChatFailed { place: ChatPlace, text: str, why: Trouble }
     ChatHeard { news: ChatNews }
+    ParcelSeen { files: Vec<ParcelFile>, text: str, to: str, trouble: str }
+    ParcelReady { place: ChatPlace, paths: Vec<str>, text: str, way: ChatWay }
+    ParcelFailed { place: ChatPlace, files: Vec<ParcelFile>, text: str, why: Trouble }
     RowsFound { serial: u64, rows: Vec<Row>, bare: bool }
     RowRan { serial: u64, done: str, trouble: str, again: bool, fill: str }
     ChatHeld { place: ChatPlace, holder: ChatHolder, startup: Option<str> }
@@ -138,7 +144,7 @@ pub enum Answer {
 }
 
 @derive(std.Eq, Copy, std.Show)
-pub enum Lane { Search, Deep, Look, Icon, System, Index, Drive, Release, Chat, Platelet, Typing, Errand, Forge, Far, Order }
+pub enum Lane { Search, Deep, Look, Icon, System, Index, Drive, Release, Chat, Platelet, Typing, Errand, Forge, Far, Order, Parcel, Courier }
 
 pub fn lane_of(ask: Ask) -> Lane {
     match ask {
@@ -156,6 +162,8 @@ pub fn lane_of(ask: Ask) -> Lane {
         .FindFar | .FindComputers | .TuneFar { .. } => .Far
         .Forge { .. } | .StopForge => .Forge
         .RunOrder { .. } => .Order
+        .LookParcel { .. } | .Tell { .. } => .Parcel
+        .SendParcel { .. } => .Courier
         .RunRow { platelet, .. } => if platelet == "timer" || platelet == TYPED_ID { .Platelet } else if platelet == "tripwires" || platelet == FLIGHT_ID { .Chat } else { .Errand }
     }
 }

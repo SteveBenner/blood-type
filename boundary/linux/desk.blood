@@ -222,7 +222,9 @@ fn desk_env(place: DeskPlace, startup: Option<str>) -> Vec<str> {
     env
 }
 
-fn desk_activate(app: DesktopApp, startup: Option<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn desk_activate(app: DesktopApp, startup: Option<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { desk_asks(app, "", startup) }
+
+fn desk_asks(app: DesktopApp, uri: str, startup: Option<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let bus = desk_bus_name(app.id)
     if !app.dbus || !bus.contains(".") { return false }
     let object = "/${bus.replace(".", "/").replace("-", "_")}"
@@ -230,9 +232,15 @@ fn desk_activate(app: DesktopApp, startup: Option<str>) -> bool needs { std.sys.
     if startup is .Some(id) {
         data = "{'desktop-startup-id': <${gvariant_text(id)}>, 'activation-token': <${gvariant_text(id)}>}"
     }
-    let asked: Result<Output, Trouble> = try run(
-        [linux_tool("gdbus"), "call", "--session", "--dest", bus, "--object-path", object, "--method", "org.freedesktop.Application.Activate", data],
-        DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })
+    let argv: Vec<str> = [linux_tool("gdbus"), "call", "--session", "--dest", bus, "--object-path", object, "--method"]
+    if uri.is_empty() {
+        argv.push("org.freedesktop.Application.Activate")
+    } else {
+        argv.push("org.freedesktop.Application.Open")
+        argv.push("[${gvariant_text(uri)}]")
+    }
+    argv.push(data)
+    let asked: Result<Output, Trouble> = try run(argv.view_of(), DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })
     match asked {
         .Ok(answer) => answer.ok()
         .Err(_) => false
@@ -258,22 +266,18 @@ fn desk_open(place: DeskPlace, entry: Entry, verb: Verb, startup: Option<str>) n
     if !there { fail .Missing { what: "the entry to open" } }
     match entry.kind {
         .App => {
-            if verb == Verb.Switch {
-                if desktop_read(entry.id, entry.path, place.locales.view_of()) is .Some(app) {
-                    if desk_activate(app, startup) { return }
-                }
-            }
+            if focus_entry(entry.path, "", startup) { return }
             desk_launch([linux_tool("gio"), "launch", entry.path.clone()], desk_env(place, startup), "starting the app", "the app did not start")?
         }
-        .Folder | .File => desk_launch([linux_tool("gio"), "open", entry.path.clone()], desk_env(place, startup), "opening", "no app opens it, or that app did not start")?
+        .Folder | .File => if !focus_target(desk_roots(place).view_of(), entry.path, startup) { desk_launch([linux_tool("gio"), "open", entry.path.clone()], desk_env(place, startup), "opening", "no app opens it, or that app did not start")? }
         .Emoji | .Action | .Clip | .Chat | .Math | .Row => fail .Unsupported { what: "opening this kind of entry" }
     }
 }
 
-fn desk_reveal(place: DeskPlace, entry: Entry) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+fn desk_reveal(place: DeskPlace, entry: Entry, startup: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
     if !entry.path.starts_with("/") { fail .Refused { why: "not a full path" } }
     let asked: Result<Output, Trouble> = try run(
-        [linux_tool("gdbus"), "call", "--session", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1", "--method", "org.freedesktop.FileManager1.ShowItems", "[${gvariant_text(file_uri(entry.path))}]", "''"],
+        [linux_tool("gdbus"), "call", "--session", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1", "--method", "org.freedesktop.FileManager1.ShowItems", "[${gvariant_text(file_uri(entry.path))}]", gvariant_text(startup ?? "")],
         DESK_TOOL_BYTES, DESK_TOOL_MS, { => false })
     if asked is .Ok(answer) {
         if answer.ok() { return }
@@ -281,7 +285,8 @@ fn desk_reveal(place: DeskPlace, entry: Entry) needs { std.sys.Fs, std.sys.Proce
     let name = path_base(entry.path)
     let folder = entry.path[0..entry.path.len() - name.len() - 1].clone()
     if folder == "" { folder = "/" }
-    desk_launch([linux_tool("gio"), "open", folder], desk_env(place, .None), "showing the folder", "no file manager opened the folder")?
+    if focus_target(desk_roots(place).view_of(), folder, startup) { return }
+    desk_launch([linux_tool("gio"), "open", folder], desk_env(place, startup), "showing the folder", "no file manager opened the folder")?
 }
 
 fn desk_quoted(program: str) -> str {
@@ -491,12 +496,22 @@ pub layer blood_type.Desk.Linux(move env: std.sys.EnvMap): blood_type.Desk needs
     }
 
     fn open(entry: Entry, verb: Verb, startup: Option<str>) fails { Trouble } {
-        desk_open(place, entry, verb, startup)?
+        if startup is .Some(_) {
+            desk_open(place, entry, verb, startup)?
+            return
+        }
+        let own = focus_begin(env, entry.name)
+        let done: Result<(), Trouble> = try desk_open(place, entry, verb, own)
+        focus_settle(env, own, done)?
     }
 
     fn alternate(entry: Entry, act: Alternate) fails { Trouble } {
         match act {
-            .Reveal => desk_reveal(place, entry)?
+            .Reveal => {
+                let own = focus_begin(env, path_base(entry.path))
+                let done: Result<(), Trouble> = try desk_reveal(place, entry, own)
+                focus_settle(env, own, done)?
+            }
             .Trash => desk_trash(place, entry)?
             .CopyPath | .CopyName => fail .Unsupported { what: "copying from the desktop layer" }
         }

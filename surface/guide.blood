@@ -4,6 +4,7 @@ priv const GRAB_POINTS: f32 = 4.0
 priv const CORNER: f32 = 20.0
 priv const CORNER_OUT: f32 = 6.0
 priv const SPLIT_REACH: f32 = 5.0
+priv const PULL_SHORT: f64 = 12.0
 
 pub fn grab_moves(s: blood_type.State) -> bool {
     match s.panel.grab {
@@ -69,14 +70,17 @@ pub fn split_start(mut s: blood_type.State, x: f32, clicks: u32) -> bool {
         s.shared.keep_settings()
         return true
     }
-    s.panel.split = .Some(PanelSplit { from_x: x, share: s.shared.settings.split })
+    let share = s.shared.list_wide().to_f64() / s.shared.sheet().wide
+    s.shared.settings.split = share
+    s.panel.split = .Some(PanelSplit { from_x: x, share: share })
     false
 }
 
 pub fn split_drag(mut s: blood_type.State, x: f32) {
     let .Some(held) = s.panel.split else { return }
-    let along = (x - held.from_x).to_f64() / (s.shared.panel_scale() * PANEL_BOTH.to_f64())
-    s.shared.settings.split = std.f64.clamp(held.share + along, PANEL_SPLIT_MIN, PANEL_SPLIT_MAX)
+    let wide = s.shared.sheet().wide
+    let along = (x - held.from_x).to_f64() / (s.shared.panel_scale() * wide)
+    s.shared.settings.split = std.f64.clamp(held.share + along, PANEL_LIST_LEAST / wide, 1.0 - PANEL_REST_LEAST / wide)
 }
 
 pub fn split_drop(mut s: blood_type.State) -> bool {
@@ -102,13 +106,14 @@ priv fn split_listen(mut v: ui.View<blood_type.Msg>) {
 
 pub fn draw_divider(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     let at = s.shared.list_wide()
+    let body = s.shared.body()
     let held = s.panel.split is .Some(_)
     let lit = held || s.panel.over == "divider"
-    k.placed(mut v, "divider", ui.Rect.new(k.u(at - SPLIT_REACH), k.u(1.0), k.u(SPLIT_REACH * 2.0 + 1.0), k.u(PANEL_BODY - 1.0)), ui.Style {}, { mut v =>
-        k.fill(mut v, ui.Rect.new(k.u(SPLIT_REACH), 0.0, k.u(1.0), k.u(PANEL_BODY - 1.0)), k.hairline, 0.0)
+    k.placed(mut v, "divider", ui.Rect.new(k.u(at - SPLIT_REACH), k.u(1.0), k.u(SPLIT_REACH * 2.0 + 1.0), k.u(body - 1.0)), ui.Style {}, { mut v =>
+        k.fill(mut v, ui.Rect.new(k.u(SPLIT_REACH), 0.0, k.u(1.0), k.u(body - 1.0)), k.hairline, 0.0)
         if lit {
             let ink = if held { k.match_mark } else { k.text_quiet }
-            k.fill(mut v, ui.Rect.new(k.u(SPLIT_REACH - 1.0), k.u(PANEL_BODY / 2.0 - 22.0), k.u(3.0), k.u(44.0)), ink, k.u(1.5))
+            k.fill(mut v, ui.Rect.new(k.u(SPLIT_REACH - 1.0), k.u(body / 2.0 - 22.0), k.u(3.0), k.u(44.0)), ink, k.u(1.5))
         }
     }, { mut v => split_listen(mut v) })
 }
@@ -120,12 +125,28 @@ pub fn pull_moves(s: blood_type.State) -> bool {
     }
 }
 
-pub fn pull_start(mut s: blood_type.State, right: bool, x: f32, y: f32) {
+pub fn pull_start(mut s: blood_type.State, right: bool, x: f32, y: f32, clicks: u32) -> bool {
     let room = s.shared.room()
     let bar = room.bar_of(s.shared.spot)
+    let pull = room.pull(bar, right)
+    if clicks >= 2u32 {
+        s.panel.pull = .None
+        s.shared.settings.results_wide = 0.0
+        s.shared.settings.results_deep = 0.0
+        pull_land(mut s, pull)
+        return true
+    }
     let tall = panel_drawn_height(s).to_f64()
-    let pull = Pull { share: room.share(bar), y: bar.y, up: s.shared.spot.up, right, tall }
-    s.panel.pull = .Some(PanelPull { from_x: x, from_y: y, corner: room.corner(bar, right, tall), pull })
+    s.panel.pull = .Some(PanelPull { from_x: x, from_y: y, corner: room.corner(bar, right, tall), tall, pull })
+    false
+}
+
+priv fn pull_land(mut s: blood_type.State, pull: Pull) {
+    let room = s.shared.room()
+    let bar = room.held(pull)
+    s.shared.spot = room.spot(bar)
+    s.shared.settings.place = room.place(bar)
+    s.shared.keep_settings()
 }
 
 pub fn pull_drag(mut s: blood_type.State, x: f32, y: f32) {
@@ -134,20 +155,22 @@ pub fn pull_drag(mut s: blood_type.State, x: f32, y: f32) {
     let dy = y - held.from_y
     if !held.moves && dx * dx + dy * dy < GRAB_POINTS * GRAB_POINTS { return }
     let to = Bar { x: held.corner.x + dx.to_f64(), y: held.corner.y + dy.to_f64() }
-    s.shared.settings.look.scale = s.shared.room().pulled(held.pull, to, THEME_SCALE_MIN, THEME_SCALE_MAX)
-    s.shared.fit()
+    let preview = s.shared.settings.show_preview
+    let next = s.shared.room().pulled(held.pull, to, preview)
+    let short = !preview && held.tall < held.pull.sheet.deep
+    let deep = if short && next.deep + PULL_SHORT >= held.tall { std.num.max(next.deep, held.pull.sheet.deep) } else { next.deep }
+    s.shared.settings.results_wide = if next.wide == sheet_width(preview) { 0.0 } else { next.wide }
+    s.shared.settings.results_deep = if deep == SHEET_DEEP { 0.0 } else { deep }
     let room = s.shared.room()
-    s.shared.spot = room.spot(room.settled(room.shared(held.pull.share, held.pull.y)))
+    s.shared.spot = room.spot(room.held(held.pull))
     s.panel.pull = .Some(PanelPull { moves: true, ..held })
 }
 
 pub fn pull_drop(mut s: blood_type.State) -> bool {
-    let moved = pull_moves(s)
+    let .Some(held) = s.panel.pull else { return false }
     s.panel.pull = .None
-    if !moved { return false }
-    let room = s.shared.room()
-    s.shared.settings.place = room.place(room.bar_of(s.shared.spot))
-    s.shared.keep_settings()
+    if !held.moves { return false }
+    pull_land(mut s, held.pull)
     true
 }
 
@@ -156,7 +179,7 @@ priv fn pull_listen(mut v: ui.View<blood_type.Msg>, right: bool, id: str) {
     let name = id.clone()
     v.on_input_masked(mask) { move e =>
         match e.kind {
-            .Down { button, .. } => if button is .Left { panel_send(.Pull { right: right, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass },
+            .Down { button, clicks } => if button is .Left { panel_send(.Pull { right: right, x: e.rect.x + e.x, y: e.rect.y + e.y, clicks: clicks }) } else { .Pass },
             .Move => panel_send(.Pulled { right: right, x: e.rect.x + e.x, y: e.rect.y + e.y }),
             .Up { .. } | .Cancel => panel_send(.PullEnd),
             .Leave => panel_send(.Out { id: name.clone() }),
@@ -166,18 +189,21 @@ priv fn pull_listen(mut v: ui.View<blood_type.Msg>, right: bool, id: str) {
 }
 
 pub fn draw_corners(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, sheet: ui.Rect) {
+    let up = s.shared.spot.up
     for right in [false, true] {
         let id = if right { "corner right" } else { "corner left" }
         let held = if s.panel.pull is .Some(held) { held.pull.right == right } else { s.panel.over == id }
         let x = if right { sheet.x + sheet.w - k.u(CORNER - CORNER_OUT) } else { sheet.x - k.u(CORNER_OUT) }
-        k.placed(mut v, id, ui.Rect.new(x, sheet.y + sheet.h - k.u(CORNER - CORNER_OUT), k.u(CORNER), k.u(CORNER)), ui.Style {}, { mut v =>
+        let y = if up { sheet.y - k.u(CORNER_OUT) } else { sheet.y + sheet.h - k.u(CORNER - CORNER_OUT) }
+        k.placed(mut v, id, ui.Rect.new(x, y, k.u(CORNER), k.u(CORNER)), ui.Style {}, { mut v =>
             if held {
                 let dots: [PanelSlot; 3] = [PanelSlot { x: 5.0, y: 12.0 }, PanelSlot { x: 8.0, y: 8.0 }, PanelSlot { x: 12.0, y: 5.0 }]
                 for dot in dots {
                     let away = dot.x
                     let rise = dot.y
                     let across = if right { CORNER - CORNER_OUT - away } else { CORNER_OUT + away }
-                    k.fill(mut v, ui.Rect.new(k.u(across - 1.0), k.u(CORNER - CORNER_OUT - rise - 1.0), k.u(2.0), k.u(2.0)), k.text_quiet, k.u(1.0))
+                    let down = if up { CORNER_OUT + rise } else { CORNER - CORNER_OUT - rise }
+                    k.fill(mut v, ui.Rect.new(k.u(across - 1.0), k.u(down - 1.0), k.u(2.0), k.u(2.0)), k.text_quiet, k.u(1.0))
                 }
             }
         }, { mut v => pull_listen(mut v, right, id) })

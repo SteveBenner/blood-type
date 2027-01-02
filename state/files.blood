@@ -175,6 +175,8 @@ priv fn files_bounded(mut s: blood_type.Settings) {
     s.look.text_scale = files_held(s.look.text_scale, THEME_TEXT_MIN, THEME_TEXT_MAX, 1.0)
     s.look.compact = files_held(s.look.compact, 0.0, 1.0, 0.0)
     s.split = files_held(s.split, PANEL_SPLIT_MIN, PANEL_SPLIT_MAX, 0.5)
+    s.results_wide = files_held(s.results_wide, 0.0, PANEL_SIZE_MAX, 0.0)
+    s.results_deep = files_held(s.results_deep, 0.0, PANEL_SIZE_MAX, 0.0)
     s.commands_folded.truncate(FILES_FOLDED_MAX)
     s.look.opacity = files_held(s.look.opacity, THEME_OPACITY_MIN, 1.0, 1.0)
     s.look.radius = files_held(s.look.radius, 0.0, THEME_RADIUS_MAX, 12.0)

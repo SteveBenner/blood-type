@@ -50,6 +50,14 @@ pub shareable extern service Door {
     fn word_named(@ptr name: [u8]) -> u64 = "sel_registerName"
     @target(os: "macos")
     fn send(target: u64, word: u64, with: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos")
+    fn method_add(class: u64, word: u64, work: std.ffi.CFn<fn(u64, u64, u64) -> u64>, @ptr shape: [u8]) -> u8 = "class_addMethod"
+    @c_symbol("blood_type_drag_over")
+    fn drag_over() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @c_symbol("blood_type_drag_left")
+    fn drag_left() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @c_symbol("blood_type_drag_let_go")
+    fn drag_let_go() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
     fn copy(@ptr mut into: [u8], from: u64, count: u64) -> u64 = "memcpy"
     fn ring(line: i32, @ptr byte: [u8], count: u64) -> i64 = "write"
 }

@@ -4,8 +4,8 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | | |
 |---|---|
-| Registry for | 0.2.21 |
-| Last audited | 2027-01-01 |
+| Registry for | 0.2.25 |
+| Last audited | 2027-01-02 |
 | Coverage | Complete |
 | Checked on | Ubuntu 26.04, GNOME Shell on Wayland, in a separate desktop session without a screen, drawn in software. 0.1.5 is also installed and running on one Ubuntu 26.04 laptop, where the shortcut and the index are active |
 
@@ -13,13 +13,13 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | Build | Deploy | Count | Share |
 |---|---|---:|---:|
-| ✅ Shipped | 🟢 Live | 32 | 43% |
+| ✅ Shipped | 🟢 Live | 31 | 40% |
 | 🟡 Partial | ⚫ No runtime path | 2 | 3% |
 | ⚪ Planned | ⚫ No runtime path | 2 | 3% |
 | 🟡 Partial | 🟢 Live | 1 | 1% |
-| 🟡 Partial | 🔵 Built, not in use yet | 6 | 8% |
-| ✅ Shipped | 🔵 Built, not in use yet | 31 | 42% |
-| All | | 74 | 100% |
+| 🟡 Partial | 🔵 Built, not in use yet | 7 | 9% |
+| ✅ Shipped | 🔵 Built, not in use yet | 34 | 44% |
+| All | | 77 | 100% |
 
 ## 1. Search
 
@@ -50,7 +50,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 ## 2. Open
 
 ### 2.1 · Open apps, files, and folders
-**✅ Shipped · 🟢 Live · —** Files and apps open with Enter, and folders with Ctrl+Enter. Apps start through the desktop's own tool with a startup notification, so that the new window gets the focus. When a start fails within three seconds, the panel comes back and says why.
+**✅ Shipped · 🟢 Live · —** Files and apps open with Enter, and folders with Ctrl+Enter. On GNOME, whatever opens comes straight to the front, also when the app was already open: each start carries a startup notification that stays valid for ten seconds after the bar has closed, so a key pressed or a click made meanwhile does not turn it into an "is ready" message. Apps with D-Bus activation are asked directly, because `gio` leaves the notification out for them. An app that ignores the notification still cannot be raised. When a start fails within three seconds, the panel comes back and says why.
 
 ### 2.2 · Switch to a running app
 **🟡 Partial · 🟢 Live · Access** Works for X11 apps and for apps with D-Bus activation. GNOME on Wayland offers nothing for the others, so their action word stays Open.
@@ -66,7 +66,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 ### 2.6 · Send a message to an agent, an AI app, or a messenger
 On Linux, type `> telegram hello` or pick an installed Telegram, Signal, Slack, or Discord entry. BloodType copies the message and opens the app. Choose a conversation and paste there.
-**🟡 Partial · 🔵 Built, not in use yet · Access** `>` starts a new agent with a message, and the last row of every search sends what was typed. Claude Code and Codex come first and run as `claude -p` and `codex exec` in the home folder, with the user's own settings and no added permission; the answer shows in the panel, and a message within 15 minutes continues the chat. The web pages follow in their own group, then new chats in known project folders, desktop apps, and the user's own commands. The order is fixed, because a place used last once pushed the two command line tools down. A first word such as `grok` narrows the list to that place and is left out of the message; the panel shows the text that is sent. Open agents are not in this list, because `@` reaches them, and a saved prompt can go to them and to recent chats. An open Claude chat takes messages only from another Claude, so BloodType starts a small one that may do nothing but pass messages, compares its text with the typed one, and shows the answer. The preview of a chosen agent shows its state, ID, process, and times, the bar names the one that gets the message, and the list is read again every 5 seconds. When the chosen agent closes, one Enter is held back. When two open agents share a name and the chosen one has no address of its own, the message is refused. Codex does not say which chats are open, so "Probably open" is a guess from the files that its programs hold, and misses some. The desktop apps can only be filled in, and an existing Codex app chat gets the text by the clipboard. BloodType does not send into an open Codex chat on the command line, because delivery there could not be shown to work. A new agent also starts in Antigravity, in an installed Grok app, and on the web pages of Claude Code, Codex, Grok, and Gemini, and only those that the computer can start are listed. Codex and Gemini on the web and Grok Bot offer no way to fill in a text, so the message is copied. Checked on Linux with stand-in programs, the helper with one real Claude chat, and the two commands with the real programs outside the panel. What each website does with a filled-in message follows its documentation or reports by others and was not seen in a signed-in browser. Not run on a real Mac, and Windows has none of it.
+**🟡 Partial · 🔵 Built, not in use yet · Access** `>` starts a new agent with a message, and the last row of every search sends what was typed. Claude Code and Codex come first and run as `claude -p` and `codex exec` in the home folder, with the user's own settings and no added permission; the answer shows in the panel, and a message within 15 minutes continues the chat. The web pages follow in their own group, then new chats in known project folders, desktop apps, and the user's own commands. The order is fixed, because a place used last once pushed the two command line tools down. A first word such as `grok` narrows the list to that place and is left out of the message; the panel shows the text that is sent. Open agents are not in this list, because `@` reaches them, and a saved prompt can go to them and to recent chats. An open Claude chat takes messages only from another Claude, so BloodType starts a small one that may do nothing but pass messages, compares its text with the typed one, and shows the answer. The preview of a chosen agent shows its state, ID, process, and times, the bar names the one that gets the message, and the list is read again every 5 seconds. When the chosen agent closes, one Enter is held back. When two open agents share a name and the chosen one has no address of its own, the message is refused. Claude Code also lists background agents whose program is not running; they take no message, so they are called paused and open in a terminal with the text. Codex does not say which chats are open, so "Probably open" is a guess from the files that its programs hold, and misses some. The desktop apps can only be filled in, and an existing Codex app chat gets the text by the clipboard. BloodType does not send into an open Codex chat on the command line, because delivery there could not be shown to work. A new agent also starts in Antigravity, in an installed Grok app, and on the web pages of Claude Code, Codex, Grok, and Gemini, and only those that the computer can start are listed. Codex and Gemini on the web and Grok Bot offer no way to fill in a text, so the message is copied. Checked on Linux with stand-in programs, the helper with one real Claude chat, and the two commands with the real programs outside the panel. What each website does with a filled-in message follows its documentation or reports by others and was not seen in a signed-in browser. Not run on a real Mac, and Windows has none of it.
 
 ### 2.7 · Calculator and unit conversions
 **✅ Shipped · 🔵 Built, not in use yet · —** A calculation or a conversion typed in a normal search is answered by the first row, with no prefix. It is BloodType's own code: numbers of 64 bits, up to 14 digits shown, 6 for a conversion, and 81 units of 12 kinds. Text that only looks like math, such as a date, a phone number, or a year range, is left to the search, and `=` overrules that. Currencies are left out on purpose, because BloodType connects only to GitHub. An answer that does not exist is said in words. Checked on Linux with about 150 inputs and in the panel.
@@ -79,6 +79,15 @@ On Linux, type `> telegram hello` or pick an installed Telegram, Signal, Slack, 
 
 ### 2.10 · People and other computers
 **🟡 Partial · 🔵 Built, not in use yet · Access** Send lists the people stored in Aorta, with each way to reach them, and the computers of the network that are online. Aorta delivers by Telegram, iMessage, or a text file, and BloodType repeats what Aorta says: sent, handed over, ready but not sent, or may have arrived. Nothing is listed without Aorta. Checked on Linux with a stand-in that answers as Aorta 0.1.5 does. Missing: a check with the real Aorta and a real person.
+
+### 2.11 · Copy from a talk
+**✅ Shipped · 🔵 Built, not in use yet · —** Text in a talk is selected as in any text: drag, double-click for a word, three clicks for a line. A line is the written one, even when the preview breaks it, and dragging after a double click grows by words. Dragging past the edge scrolls on. The selection is kept as places in the message, not on the screen, so the copy has the original text without the breaks of the preview. Ctrl+C belongs to the talk only while something is selected there, so the text field keeps its own copy. Copy chat takes the whole talk, oldest message first, with who wrote what, and a message that failed keeps its reason. Names and delivery states cannot be selected. Checked on Linux in the dark and light themes, at 100 and 150 percent text. Not run on a Mac.
+
+### 2.12 · Send files and folders
+**🟡 Partial · 🔵 Built, not in use yet · Access** Files and folders dropped on the bar load as a chip with a name that can be changed for the copy; the original is never touched. Up to 64 go together. People, devices, and other computers get a copy through Aorta or Angio, a local agent gets a reference, an agent on another computer gets a copy by ssh first, and web pages and messengers get the file by the clipboard. The path is forgotten after the send, except in the history of typed texts. A send that fails keeps the chip and the message. Checked on Linux with real drags from Files, with stand-ins for Aorta, Angio, the agents, and the other computer, and by pasting into Firefox. On a Mac, the reading of dragged files was checked without a mouse. Missing: a real drag on a Mac and a real delivery.
+
+### 2.13 · Send via BloodType in the file manager
+**🟡 Partial · 🔵 Built, not in use yet · Access** One entry in the right-click menu, with a submenu that asks the running BloodType for its places each time and leaves out those that cannot take the selection. A click sends at once, and a desktop message says whether the file arrived. Ubuntu uses an extension of Files, macOS a Finder extension inside the app that may reach only BloodType's own socket, and Windows entries in the registry of the user. Each has a script to install and remove it, without administrator rights. Checked in Files on Ubuntu from the menu to the delivery. On a Mac, the extension starts and reads the places. Missing: a look at the menu in Finder, and any run on Windows.
 
 ## 3. Previews
 
@@ -138,7 +147,7 @@ On Linux, type `> telegram hello` or pick an installed Telegram, Signal, Slack, 
 **✅ Shipped · 🟢 Live · —** A right click anywhere on the bar, also on its text, opens it: Settings first, then the four sides for the results with a check mark at the present one. It works with the arrow keys and Enter too. A result keeps its own menu.
 
 ### 5.9 · Resize by a corner
-**✅ Shipped · 🟢 Live · —** The two bottom corners of the results make the whole interface larger or smaller, from 50 to 160 percent. The corner follows the pointer, and the size stops where the results would leave the screen or change sides. Three small dots show the corner, because the ui package has no diagonal pointer. The settings window stays at 80 percent or more.
+**✅ Shipped · 🔵 Built, not in use yet · —** The two bottom corners of the results set their width and height, from 600 by 320 up to 8 points from the edges of the screen, and a double click brings back the usual 800 by 400. Until 0.2.21 they made the whole interface larger or smaller, which now only Interface size does. The corner follows the pointer, and the bar stays where it is, so a lower bar leaves less height. Above the bar, the upper corners do it. Lists, emoji, previews, and the gradient use the new size, and text keeps its size. Emoji grow in a very large grid, because the ui package holds 256 pictures per window and a full screen of small ones stayed half empty. Three small dots show the corner, because the ui package has no diagonal pointer. Checked on Linux below, above, and beside the bar, with and without the preview.
 
 ### 5.10 · Gradient editor
 **✅ Shipped · 🔵 Built, not in use yet · —** 2 to 8 stops, linear at any angle or radial around a chosen center, edited on a bar with a dial or a center pad. Blood's own gradient has only two stops, down or across, so BloodType renders the gradient into one picture, mixed in linear light and dithered, and each part of the panel shows its piece of it. A two color gradient from an earlier version looks as before.
@@ -150,7 +159,7 @@ On Linux, type `> telegram hello` or pick an installed Telegram, Signal, Slack, 
 **✅ Shipped · 🔵 Built, not in use yet · —** A settings page chooses which of eight buttons the empty bar shows. More, the three dots, keeps its room at the end and lists the actions that are not in the bar, so each one stays within reach. It measures with the code that draws the bar, so its verdict holds for the size, the text size, and the shorter bar beside the results. Too many buttons are allowed: the bar shows the first ones that fit, and the page turns amber and names the others. Before, one button too many hid them all. The order is fixed. Checked on Linux, without a clipboard program.
 
 ### 5.13 · Movable middle line
-**✅ Shipped · 🔵 Built, not in use yet · —** The line between the results and the preview can be dragged, from 35 to 62.5 percent of the width, and a double click brings back equal halves. Emoji columns are counted anew while it moves. A file preview is made again in the new width when the line is let go. Checked on Linux.
+**✅ Shipped · 🔵 Built, not in use yet · —** The line between the results and the preview can be dragged, as long as the results keep 280 points and the preview side 300, and a double click brings back equal halves. Emoji columns are counted anew while it moves. A file preview is made again in the new width when the line is let go. Checked on Linux.
 
 ### 5.14 · Compactness
 **✅ Shipped · 🔵 Built, not in use yet · —** A slider moves rows, lines, headings, emoji, and menu items closer together. At 100 percent a row is 33 high instead of 44, so 10 results fit instead of 8. The bar, the bottom row, and the settings window keep their spacing, because their layout is fixed. Checked on Linux with text at 50, 100, and 150 percent.

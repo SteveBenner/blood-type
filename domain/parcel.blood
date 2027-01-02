@@ -1,0 +1,153 @@
+namespace blood_type
+
+pub const PARCEL_MAX: u64 = 64
+priv const PARCEL_DEVICE_BYTES: u64 = 67_108_864
+priv const PARCEL_NAME_BYTES: u64 = 240
+priv const PARCEL_MENU_MAX: u64 = 40
+
+pub fn parcel_base(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    let from = end
+    while from > 0 && path.byte(from - 1) != '/' { from -= 1 }
+    path[from..end].clone()
+}
+
+pub fn parcel_name(raw: str, path: str) -> str {
+    let kept: Vec<u8> = []
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b >= ' ' && b != '/' && b != 127 { kept.push(b) }
+    }
+    let out = std.text.trim(std.text.from_utf8_lossy(kept.view_of()))
+    if out.is_empty() || out == "." || out == ".." || out.len() > PARCEL_NAME_BYTES { parcel_base(path) } else { out }
+}
+
+pub fn parcel_renamed(file: ParcelFile) -> bool { file.name != parcel_base(file.path) }
+
+pub fn parcel_stem(name: str) -> u64 {
+    let dot = name.rfind(".") ?? 0
+    if dot == 0 { name.len() } else { dot }
+}
+
+pub fn parcel_label(files: [ParcelFile]) -> str {
+    if files.len == 0 { return "" }
+    if files.len == 1 { return files[0].name.clone() }
+    let folders: u64 = 0
+    for one in files { if one.folder { folders += 1 } }
+    if folders == 0 { "${files.len} files" } else if folders == files.len { "${files.len} folders" } else { "${files.len} items" }
+}
+
+priv fn parcel_kind(files: [ParcelFile]) -> str {
+    if files.len == 1 { if files[0].folder { "folder" } else { "file" } } else { "files" }
+}
+
+priv fn parcel_big(files: [ParcelFile]) -> str {
+    if files.len == 1 { if files[0].folder { "The folder" } else { "The file" } } else { "The files" }
+}
+
+pub fn parcel_joined(held: [ParcelFile], more: [ParcelFile]) -> Vec<ParcelFile> {
+    let out = held.to_vec()
+    for one in more {
+        let known = false
+        for old in out { if old.path == one.path { known = true } }
+        if !known && out.len() < PARCEL_MAX { out.push(one.clone()) }
+    }
+    out
+}
+
+pub fn parcel_clips(place: ChatPlace) -> bool {
+    place.tool is .Messenger || place.road is .Web || (place.tool is .Grok && place.road is .App && place.name != CHAT_GROK_BUILD)
+}
+
+pub fn parcel_rides(place: ChatPlace) -> bool { place.road is .Hand || parcel_clips(place) || !place.host.is_empty() }
+
+pub fn parcel_fits(place: ChatPlace, files: [ParcelFile]) -> bool {
+    if place.id == HAND_PASTE { return false }
+    if hand_device(place).is_empty() { return true }
+    for one in files { if one.folder || one.bytes == 0 || one.bytes > PARCEL_DEVICE_BYTES { return false } }
+    true
+}
+
+pub fn parcel_way(place: ChatPlace, at_once: bool, full: str, text: str) -> ChatWay {
+    if place.road is .Hand { return hand_way(place) }
+    if !parcel_clips(place) { return chat_way(place, at_once, full.len()) }
+    if text.is_empty() { .Paste } else { chat_way(place, at_once, text.len()) }
+}
+
+pub fn parcel_text(files: [ParcelFile], text: str, paths: [str]) -> str {
+    let lines: Vec<str> = []
+    for i in 0..files.len {
+        let path = if i < paths.len { paths[i].clone() } else { files[i].path.clone() }
+        let called = if files[i].name == parcel_base(path) { "" } else { " (named “${files[i].name}”)" }
+        lines.push("${if files[i].folder { "Folder" } else { "File" }}: $path$called")
+    }
+    let told = std.text.join(lines, "\n")
+    if text.is_empty() { told } else { "$text\n\n$told" }
+}
+
+pub fn parcel_said(files: [ParcelFile], text: str) -> str {
+    let names = std.text.join([one.name.clone() for one in files], ", ")
+    if text.is_empty() { names } else { "$names\n$text" }
+}
+
+pub fn parcel_detail(place: ChatPlace, files: [ParcelFile], detail: str) -> str {
+    if place.id == HAND_COPY { return "On the clipboard, ready to paste" }
+    if !hand_device(place).is_empty() { return "Through Angio" }
+    if !(place.road is .Hand) { return detail.clone() }
+    let _ = files
+    let way = if place.branch == "telegram" { "Telegram, through Aorta" } else if place.branch == "imessage" { "iMessage, through Aorta" } else { "Through Aorta" }
+    if place.branch == "telegram" || place.branch == "imessage" { way } else if hand_downloads(place) { "$way, into Downloads" } else { way }
+}
+
+pub fn parcel_told(place: ChatPlace, files: [ParcelFile], text: str) -> str {
+    let kind = parcel_kind(files)
+    let what = parcel_big(files)
+    let goes = if files.len == 1 { "goes" } else { "go" }
+    if place.id == HAND_COPY { return "$what $goes on the clipboard, ready to paste.${if text.is_empty() { "" } else { " Your message stays in the history." }}" }
+    if !hand_device(place).is_empty() { return "Angio copies the $kind to ${place.name}." }
+    if place.road is .Hand { return "Aorta copies the $kind to ${place.name}${if text.is_empty() { "" } else { ", with your message" }}." }
+    if parcel_clips(place) { return "$what $goes on the clipboard, and ${place.name} opens. Paste there.${if text.is_empty() || place.road is .Web { "" } else { " Your message stays in the history." }}" }
+    if !place.host.is_empty() { return "$what $goes to Downloads on ${place.computer}, and ${place.name} is told where." }
+    "${place.name} is told where the $kind is on this computer. Nothing is copied."
+}
+
+@derive(std.Json)
+pub struct ParcelSpot {
+    id: str
+    label: str
+    group: str
+    folders: bool
+    most: u64
+}
+
+@derive(std.Json)
+pub struct ParcelSpots {
+    ready: bool
+    places: Vec<ParcelSpot>
+}
+
+pub fn parcel_spots(places: [ChatPlace], recent: [str], home: str, wall_s: i64, ready: bool) -> ParcelSpots {
+    let kept = [one.clone() for one in places if one.id != HAND_PASTE && (one.chat.is_empty() || one.tool is .Own || chat_is_open(one))]
+    let out: Vec<ParcelSpot> = []
+    for row in chat_rows(kept.view_of(), "", recent, "", home, wall_s, true, 0, false) {
+        if out.len() >= PARCEL_MENU_MAX { break }
+        let entry = row.hit.entry.clone()
+        for place in kept {
+            if place.id != entry.id { continue }
+            let device = !hand_device(place).is_empty()
+            let about = if place.road is .Hand { parcel_detail(place, [], "") } else if place.chat.is_empty() && place.folder.is_empty() { "" } else if place.folder.is_empty() { chat_tool_name(place.tool) } else { shown_folder(place.folder, home) }
+            let where_at = if place.computer.is_empty() { "" } else { " on ${place.computer}" }
+            out.push(ParcelSpot { id: place.id.clone(), label: "${entry.name}$where_at${if about.is_empty() { "" } else { " (${platelet_cut(about, 48)})" }}", group: row.title.clone(), folders: !device, most: if device { PARCEL_DEVICE_BYTES } else { 0 } })
+            break
+        }
+    }
+    ParcelSpots { ready, places: out }
+}
+
+@derive(std.Json)
+pub struct ParcelOrder {
+    to: str = ""
+    text: str = ""
+    files: Vec<str> = []
+}

@@ -12,8 +12,8 @@ pub struct PanelRow {
     count: u64 = 0
 }
 
-pub fn panel_field_id() -> ui.Id {
-    ui.key("panel").child("field").child("at").child("x").child("at").child("x").child("y").child("in").child("entry").child("at").child("query")
+pub fn panel_field_id(s: blood_type.State) -> ui.Id {
+    ui.key("panel").child("field").child("at").child("x").child("at").child("x").child("y").child("in").child("entry").child("at").child(if s.panel.naming { "name" } else { "query" })
 }
 
 pub fn panel_send(msg: PanelMsg) -> ui.Reply<blood_type.Msg> { .Send(Msg.Panel { msg: msg.clone() }) }
@@ -321,7 +321,7 @@ priv fn panel_list(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>) 
         }
         let first: u64 = 0u64
         while first + 1u64 < count && panel_row_top(s, first).0 + s.shared.row_tall() <= shift { first += 1u64 }
-        let last = std.num.min(count, first + 10u64)
+        let last = std.num.min(count, first + (view / s.shared.row_tall()).to_u64() + 2u64)
         for heading in s.panel.headings {
             if heading.y + s.shared.heading_tall() <= shift || heading.y >= shift + view { continue }
             k.ink(mut v, heading.title, .MetaStrong, k.text_quiet, ui.Rect.new(k.u(20.0), k.u(heading.y + 8.0), across - k.u(28.0), k.u(s.shared.heading_tall() - 12.0)), .Left, .Right)
@@ -408,8 +408,8 @@ priv fn panel_block(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>)
         if !s.shared.settings.history { message.line = "The history is off. Switch it on in Settings, under Search." }
     }
     let wide = s.shared.settings.show_preview
-    let across = k.u(if wide { 800.0 } else { 640.0 })
-    let area: f32 = if wide { 364.0 } else { 164.0 }
+    let across = k.u(s.shared.sheet_wide())
+    let area: f32 = if wide { s.shared.body() } else { 164.0 }
     let more = k.grown(1.0) - 1.0
     let tall: f32 = (if message.label.is_empty() { 76.0 } else { 116.0 }) + more * 32.0
     let top = (area - tall) / 2.0
@@ -484,7 +484,7 @@ priv fn panel_hints(s: blood_type.State) -> Vec<PanelHint> {
     let mac = s.shared.platform is .MacOs
     let ctrl = if mac { "Cmd" } else { "Ctrl" }
     let alt = if mac { "Option" } else { "Alt" }
-    let said = panel_within(s.shared.now_ns, s.panel.said_at, 1200u64)
+    let said = s.panel.said != TALK_COPIED && panel_within(s.shared.now_ns, s.panel.said_at, 1200u64)
     let done = PanelHint { caps: [], word: s.panel.said.clone(), done: true, verb: false }
     if panel_grid(s) {
         if said { out.push(done) } else if !s.panel.tones.is_empty() { out.push(panel_hint(["Tab"], "Skin tone")) }
@@ -492,7 +492,11 @@ priv fn panel_hints(s: blood_type.State) -> Vec<PanelHint> {
         return out
     }
     if s.panel.mode is .Send {
-        if said { out.push(done) }
+        if said { out.push(done) } else if !talk_chosen(s).is_empty() { out.push(panel_hint([ctrl, "C"], "Copy")) }
+        if s.panel.naming {
+            out.push(panel_hint(["enter"], "Keep this name"))
+            return out
+        }
         if s.panel.send.seeking { out.push(panel_hint(["Esc"], if s.panel.send.prompt.is_empty() { "Back to the message" } else if s.panel.send.fresh { "Back to the history" } else { "Back to the prompts" })) } else { out.push(panel_hint(["Tab"], "Find another place")) }
         return out
     }
@@ -581,9 +585,24 @@ priv fn panel_send_draw(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.M
     }
 }
 
+priv fn panel_copy_width(k: Kit, mut v: ui.View<blood_type.Msg>) -> f32 {
+    k.u(38.0) + k.width(mut v, "Copy chat", .MetaStrong) + 1.0
+}
+
+priv fn panel_copy_draw(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, x: f32, top: f32, width: f32) {
+    let tall = std.f32.min(k.cap_tall() + k.u(8.0), k.u(32.0))
+    let done = s.panel.said == TALK_COPIED && panel_within(s.shared.now_ns, s.panel.said_at, 1200u64)
+    panel_button(k, s, mut v, "copychat", "copy chat", ui.Rect.new(x, top + (k.u(36.0) - tall) / 2.0, width, tall), .Some(k.selected)) { mut v, _ =>
+        k.place(mut v, "spot", ui.Rect.new(k.u(8.0), (tall - k.u(16.0)) / 2.0, k.u(16.0), k.u(16.0)), ui.Style {}) { mut v =>
+            k.glyph(mut v, "glyph", if done { Glyph.Check } else { Glyph.Copy }, k.u(16.0), if done { k.ok } else { k.hue(.Sky) })
+        }
+        let word: str = if done { "Copied" } else { "Copy chat" }
+        k.ink(mut v, word, .MetaStrong, k.text, ui.Rect.new(k.u(30.0), (tall - k.line(.MetaStrong)) / 2.0, width - k.u(38.0), k.line(.MetaStrong)), .Left, .Right)
+    }
+}
+
 priv fn panel_footer(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, top: f32) {
-    let wide = s.shared.settings.show_preview
-    let across: f32 = if wide { 800.0 } else { 640.0 }
+    let across = s.shared.sheet_wide()
     let right = across - 18.0
     k.place(mut v, "footline", ui.Rect.new(k.u(1.0), top, k.u(across - 2.0), k.u(1.0)), ui.Style { bg: .Some(k.hairline) }) { mut _ => }
     panel_button(k, s, mut v, "gear", "settings", ui.Rect.new(k.u(16.0), top + k.u(4.0), k.u(28.0), k.u(28.0)), .None) { mut v, over =>
@@ -600,6 +619,8 @@ priv fn panel_footer(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
             k.glyph(mut v, "glyph", .Past, k.u(16.0), ink)
         }
     }
+    let copies = send_talk_shown(s) is .Some(_)
+    let copy: f32 = if copies { panel_copy_width(k, mut v) + k.u(16.0) } else { 0.0 }
     let note = panel_note(s)
     let note_x: f32 = 86.0
     let note_wide: f32 = 0.0
@@ -611,7 +632,7 @@ priv fn panel_footer(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
             }
             note_x += 20.0
         }
-        let shown = k.fit(mut v, note.text, .Meta, k.u(380.0), .Right)
+        let shown = k.fit(mut v, note.text, .Meta, k.u(if across > 800.0 { across - 420.0 } else { std.f32.min(380.0, across - 260.0) }) - copy, .Right)
         let text_wide = k.width(mut v, shown, .Meta)
         k.placed(mut v, "note", ui.Rect.new(k.u(note_x), top + k.u(10.0), text_wide + 2.0, k.u(16.0)), ui.Style {}, { mut v =>
             k.ink(mut v, shown, .Meta, k.text_quiet, ui.Rect.new(0.0, 0.0, text_wide + 2.0, k.u(16.0)), .Left, .Right)
@@ -633,7 +654,7 @@ priv fn panel_footer(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
     let hints = panel_hints(s)
     let widths: Vec<f32> = []
     for hint in hints { widths.push(panel_hint_width(k, mut v, hint)) }
-    let free: f32 = if note_wide > 0.0 { note_wide + k.u(16.0) } else { k.u(86.0) }
+    let free: f32 = copy + (if note_wide > 0.0 { note_wide + k.u(16.0) } else { k.u(86.0) })
     let sends = send_offered(s)
     let keys = sends && free + panel_send_width(k, mut v, true) <= k.u(right)
     let button: f32 = if sends { panel_send_width(k, mut v, keys) } else { 0.0 }
@@ -647,6 +668,10 @@ priv fn panel_footer(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>
         first += 1u64
     }
     if first >= hints.len() { total = 0.0 }
+    if copies {
+        let after = (if total > 0.0 { total + k.u(16.0) } else { 0.0 }) + (if sends { button + k.u(16.0) } else { 0.0 })
+        panel_copy_draw(k, s, mut v, k.u(right) - after - (copy - k.u(16.0)), top, copy - k.u(16.0))
+    }
     if sends { panel_send_draw(k, s, mut v, k.u(right) - total - (if total > 0.0 { k.u(16.0) } else { 0.0 }) - button, top, button, keys) }
     if first >= hints.len() { return }
     let x = k.u(right) - total
@@ -785,8 +810,9 @@ priv fn panel_keys(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     let main = ui.Mods { cmd: true }
     v.on_key(.Up, ui.Mods {}, Msg.Panel { msg: PanelMsg.Line { by: -1 } })
     v.on_key(.Down, ui.Mods {}, Msg.Panel { msg: PanelMsg.Line { by: 1 } })
-    v.on_key(.PageUp, ui.Mods {}, Msg.Panel { msg: PanelMsg.Leap { by: if grid { -6 } else { -7 } } })
-    v.on_key(.PageDown, ui.Mods {}, Msg.Panel { msg: PanelMsg.Leap { by: if grid { 6 } else { 7 } } })
+    let page = std.num.max(1, (panel_view_height(s) / (if grid { s.shared.cell() } else { s.shared.row_tall() })).to_i64() - 1)
+    v.on_key(.PageUp, ui.Mods {}, Msg.Panel { msg: PanelMsg.Leap { by: -page } })
+    v.on_key(.PageDown, ui.Mods {}, Msg.Panel { msg: PanelMsg.Leap { by: page } })
     v.on_key(.Home, main, Msg.Panel { msg: PanelMsg.Edge { last: false } })
     v.on_key(.End, main, Msg.Panel { msg: PanelMsg.Edge { last: true } })
     v.on_key(.Up, main, Msg.Panel { msg: PanelMsg.PreviewLines { by: -1 } })
@@ -798,9 +824,11 @@ priv fn panel_keys(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     v.on_key(.Tab, ui.Mods {}, Msg.Panel { msg: PanelMsg.Tab { back: false } })
     v.on_key(.Tab, ui.Mods { shift: true }, Msg.Panel { msg: PanelMsg.Tab { back: true } })
     v.on_key(.Escape, ui.Mods {}, Msg.Panel { msg: PanelMsg.Escape })
+    if s.panel.files.len() == 1u64 { v.on_key(ui.KeyIn.F { n: 2u8 }, ui.Mods {}, Msg.Panel { msg: PanelMsg.Rename }) }
     v.on_key(ui.KeyIn.F { n: 10u8 }, ui.Mods { shift: true }, Msg.Panel { msg: PanelMsg.MenuKey })
     v.on_key(ui.KeyIn.Char { ch: 115u32 }, main, Msg.Panel { msg: PanelMsg.KeepMessage })
     v.on_key(ui.KeyIn.Char { ch: if s.shared.platform is .MacOs { 121u32 } else { 104u32 } }, main, Msg.Panel { msg: PanelMsg.Past })
+    if !talk_chosen(s).is_empty() { v.on_key(ui.KeyIn.Char { ch: 99u32 }, main, Msg.Panel { msg: PanelMsg.TalkCopy }) }
     v.on_key(ui.KeyIn.Char { ch: 44u32 }, main, Msg.Panel { msg: PanelMsg.Settings })
     if grid {
         v.on_key(.Left, ui.Mods {}, Msg.Panel { msg: PanelMsg.Side { by: -1 } })
@@ -841,8 +869,15 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
     let ways_from = right - starters_wide(k, fit) - k.u(16.0)
     let ways = empty && mode is .All && !starters.is_empty() && (fit.shown > 0 || fit.more)
     let end: f32 = if ways { ways_from } else if empty && mode is .All { right } else if target.is_empty() { wide - k.u(140.0) } else { wide - k.u(76.0) - k.width(mut v, target, .Meta) }
+    let chip = parcel_chip_wide(k, s, mut v, wide)
+    let from = k.u(54.0) + (if chip > 0.0 { chip + k.u(10.0) } else { 0.0 })
+    if chip > 0.0 { draw_parcel_chip(k, s, mut v, k.u(50.0), chip) }
+    if s.panel.dragging {
+        k.place(mut v, "dropframe", ui.Rect.new(k.u(2.0), k.u(2.0), wide - k.u(4.0), k.u(52.0)), ui.Style { radius: k.u(12.0), border_w: k.u(2.0), border: .Some(k.match_mark) }) { mut _ => }
+    }
+    let naming = s.panel.naming
     let clear = ui.Color.clear()
-    let ink = if empty { k.placeholder } else { k.text }
+    let ink = if empty && !naming { k.placeholder } else { k.text }
     let style = v.style(ui.Style {
         pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true }
         bg: .Some(clear)
@@ -852,13 +887,18 @@ priv fn panel_field(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>,
         color: .Some(ink)
         caret_ink: .Some(k.match_mark)
     })
-    let room = std.f32.max(k.u(40.0), end - k.u(54.0))
+    let room = if naming { chip - k.u(44.0) } else { std.f32.max(k.u(40.0), end - from) }
     let high = k.grown(24.0)
-    let spec = ui.FieldSpec { w: ui.Sizing.Fixed { pt: room }, h: ui.Sizing.Fixed { pt: k.u(high) }, font: .Some(k.font(.Field)), style: style }
-    k.place(mut v, "entry", ui.Rect.new(k.u(54.0), k.u((56.0 - high) / 2.0), room, k.u(high)), ui.Style {}) { mut v =>
-        v.text_field("query", "\u{2009}${if s.panel.ring_write.is_empty() { panel_placeholder(mode) } else { "Type your answer" }}", s.panel.field, spec) { move c => Msg.Panel { msg: PanelMsg.Edit { change: move c } } }
+    let spec = ui.FieldSpec { w: ui.Sizing.Fixed { pt: room }, h: ui.Sizing.Fixed { pt: k.u(high) }, font: .Some(k.font(if naming { Face.Name } else { Face.Field })), style: style }
+    k.place(mut v, "entry", ui.Rect.new(if naming { k.u(84.0) } else { from }, k.u((56.0 - high) / 2.0), room, k.u(high)), ui.Style {}) { mut v =>
+        if naming {
+            v.text_field("name", "\u{2009}Name of the copy", s.panel.namer, spec) { move c => Msg.Panel { msg: PanelMsg.EditName { change: move c } } }
+        } else {
+            v.text_field("query", "\u{2009}${if s.panel.dragging { "Drop it here" } else if !s.panel.ring_write.is_empty() { "Type your answer" } else if chip > 0.0 && !send_seeks(s) { "Add a message" } else { panel_placeholder(mode) }}", s.panel.field, spec) { move c => Msg.Panel { msg: PanelMsg.Edit { change: move c } } }
+        }
         panel_keys(s, mut v)
     }
+    if naming && !empty { k.ink(mut v, s.panel.field.value, .Field, k.text_quiet, ui.Rect.new(from, k.u((56.0 - high) / 2.0), std.f32.max(0.0, end - from), k.u(high)), .Left, .Right) }
     if ways {
         starters_draw(k, mut v, starters.view_of(), fit, right, s.panel.over, true)
         return
@@ -966,9 +1006,16 @@ priv fn panel_tips(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, 
     let edge = k.u((s.shared.spot.strip + s.shared.spot.strip_wide).to_f32())
     if panel_waited(now, s.panel.over_since, 500u64) {
         if s.panel.over == "bar" { panel_tip(k, mut v, "Drag to move. Double-click to center. Right-click for options.", left + k.u(6.0), k.u(bar + (if (s.shared.spot.up && !s.shared.spot.beside) || bar < 36.0 { 64.0 } else { -32.0 })), edge) }
+        if s.panel.over == "file name" && s.panel.files.len() == 1u64 { panel_tip(k, mut v, "Change the name of the copy (F2). Your file keeps its name.", left + k.u(50.0), k.u(bar + 50.0), edge) }
+        if s.panel.over == "file drop" { panel_tip(k, mut v, "Do not send it", left + k.u(50.0), k.u(bar + 50.0), edge) }
         if s.panel.over == "clear" { panel_tip(k, mut v, "Clear", left + wide - k.u(42.0), k.u(bar + 50.0), edge) }
         if s.panel.over == "settings" { panel_tip(k, mut v, "Settings", sheet + k.u(16.0), top + k.u(panel_drawn_height(s) - 58.0), edge) }
-        if s.panel.over == "divider" { panel_tip(k, mut v, "Drag to resize. Double-click for equal halves.", sheet + k.u(s.shared.list_wide() + 12.0), top + k.u(PANEL_BODY / 2.0 - 12.0), edge) }
+        if s.panel.over == "divider" { panel_tip(k, mut v, "Drag to resize. Double-click for equal halves.", sheet + k.u(s.shared.list_wide() + 12.0), top + k.u(s.shared.body() / 2.0 - 12.0), edge) }
+        if s.panel.over == "corner left" || s.panel.over == "corner right" {
+            let aside = if s.panel.over == "corner left" { sheet + k.u(20.0) } else { sheet + k.u(s.shared.sheet_wide() - 300.0) }
+            let drawn = panel_drawn_height(s)
+            panel_tip(k, mut v, "Drag to resize. Double-click for the usual size.", aside, top + k.u(if s.shared.spot.up { 20.0 } else { drawn - 58.0 }), edge)
+        }
         if s.panel.over == "past" { panel_tip(k, mut v, "What you typed (${if s.shared.platform is .MacOs { "Cmd+Y" } else { "Ctrl+H" }})", sheet + k.u(48.0), top + k.u(panel_drawn_height(s) - 58.0), edge) }
         if s.panel.over == "note" {
             let note = panel_note(s)
@@ -984,12 +1031,12 @@ priv fn panel_tips(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, 
     }
 }
 
-priv fn panel_span(s: blood_type.State) -> f32 { if s.shared.spot.beside { 400.0 } else { 464.0 } }
+priv fn panel_span(s: blood_type.State) -> f32 { s.shared.sheet_deep() + (if s.shared.spot.beside { 0.0 } else { 64.0 }) }
 
 pub fn panel_prepare_gradient(mut s: blood_type.State) {
-    if !s.panel.shown || !s.shared.roles.gradient { return }
+    if !s.panel.shown || !s.shared.roles.gradient || pull_moves(s) { return }
     let span = panel_span(s).to_f64()
-    let across: f64 = if s.shared.settings.show_preview { 800.0 } else { 640.0 }
+    let across = s.shared.sheet().wide
     let long = s.shared.spot.bar
     let blend = gradient_copied(s.shared.roles.blend)
     if long > 0.0 { s.panel.pictures.keep_gradient("bar", blend, long, span) }
@@ -999,7 +1046,8 @@ pub fn panel_prepare_gradient(mut s: blood_type.State) {
 pub fn draw_panel(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
     let k = Kit.panel(s.shared)
     let preview = s.shared.settings.show_preview
-    let across = k.u(if preview { 800.0 } else { 640.0 })
+    let across = k.u(s.shared.sheet_wide())
+    let deep = s.shared.sheet_deep()
     let root = v.open_stack("panel", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill })
     defer v.end(move root)
     v.on_click(Msg.Panel { msg: PanelMsg.Outside })
@@ -1019,7 +1067,7 @@ pub fn draw_panel(s: blood_type.State, mut v: ui.View<blood_type.Msg>) {
         let high = k.u(panel_sheet_top(s))
         let at = ui.Rect.new(left, if up { high + full - tall - k.u(pose.panel_dy) } else { high + k.u(pose.panel_dy) }, across, tall)
         let points = tall / k.scale
-        let sheet = panel_sheet(k, s.panel.pictures, "sheet", if up { 400.0 - points } else { span - 400.0 }, across / k.scale, span, k.opacity)
+        let sheet = panel_sheet(k, s.panel.pictures, "sheet", if up { deep - points } else { span - deep }, across / k.scale, span, k.opacity)
         let middle = k.u(if beside { -28.0 } else { 36.0 }) / tall
         let anchor = if up { 1.0 + middle } else { -middle }
         panel_surface(k, mut v, "sheet", at, k.radius, sheet, 0.0, pose.panel_alpha, pose.scale, anchor) { mut v =>

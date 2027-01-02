@@ -1,0 +1,112 @@
+namespace blood_type
+
+const PARCEL_SEND_MS: u64 = 3_600_000
+const PARCEL_DEVICE_MS: u64 = 120_000
+const PARCEL_OUT_BYTES: u64 = 262_144
+const PARCEL_TELL_MS: u64 = 5_000
+const PARCEL_FAR: str = "umask 077; d=\"$$HOME/Downloads/BloodType\"; mkdir -p \"$$d\" && mktemp -d \"$$d/XXXXXX\""
+
+fn parcel_gone(name: str, e: std.sys.IoError) -> Trouble {
+    if e.kind is .NotFound { Trouble.Missing { what: name.clone() } } else { Trouble.Refused { why: "$name cannot be read: ${e.kind.message()}" } }
+}
+
+fn parcel_seen(file: ParcelFile) -> ParcelFile needs { std.sys.Fs } fails { Trouble } {
+    let base = parcel_base(file.path)
+    if base.is_empty() || !file.path.starts_with("/") { fail .Refused { why: "BloodType does not send the whole disk" } }
+    let real = std.sys.Fs.resolve(file.path) catch { e => fail parcel_gone(base, e) }
+    let stat = std.sys.Fs.stat(real) catch { e => fail parcel_gone(base, e) }
+    let folder = stat.kind is .Dir
+    if !folder && !(stat.kind is .File) { fail .Refused { why: "$base is neither a file nor a folder" } }
+    ParcelFile { path: file.path.clone(), name: parcel_name(file.name, file.path), folder, bytes: if folder { 0 } else { stat.len } }
+}
+
+pub fn parcel_look(files: [ParcelFile]) -> Vec<ParcelFile> needs { std.sys.Fs } fails { Trouble } {
+    if files.len > PARCEL_MAX { fail .Refused { why: "BloodType sends up to $PARCEL_MAX files at once" } }
+    let out: Vec<ParcelFile> = []
+    for one in files { out.push(parcel_seen(one)?) }
+    out
+}
+
+pub fn parcel_sweep(folder: str) needs { std.sys.Fs } fails { Trouble } {
+    if folder.is_empty() { return }
+    std.sys.Fs.remove_tree(folder) catch { e => fail .Broken { why: "a folder of BloodType could not be emptied: ${e.kind.message()}" } }
+}
+
+pub struct ParcelStage { folder: str, paths: Vec<str> }
+
+pub fn parcel_stage(outbox: str, files: [ParcelFile]) -> ParcelStage needs { std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    let made = ParcelStage { folder: "", paths: [] }
+    for one in files {
+        if !parcel_renamed(one) {
+            made.paths.push(one.path.clone())
+            continue
+        }
+        if made.folder.is_empty() {
+            made.folder = "$outbox/${std.sys.Clock.now()}"
+            std.sys.Fs.make_dir_all(made.folder) catch { e => fail .Broken { why: "the new name could not be prepared: ${e.kind.message()}" } }
+        }
+        let link = "${made.folder}/${one.name}"
+        std.sys.Fs.symlink(one.path, link) catch { e => fail .Broken { why: "the new name could not be prepared: ${e.kind.message()}" } }
+        made.paths.push(link)
+    }
+    made
+}
+
+fn parcel_device(host: ChatsHost, place: ChatPlace, paths: [str], text: str, stop: () -> bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let angio = chats_find(host, "angio")
+    if angio.is_empty() { fail .Missing { what: "Angio" } }
+    let device = hand_device(place)
+    for path in paths {
+        let answer = run_fed([angio.clone(), "add", "--file", path.clone(), "--title", parcel_base(path), "--from", "BloodType", "--to", device.clone()], host.env.view_of(), host.home, "", HANDS_BYTES, PARCEL_DEVICE_MS, stop)?
+        if answer.exit == std.sys.Exit.Code(HANDS_AWAY) { fail .Refused { why: "Angio is not running" } }
+        if !answer.ok() { fail .Refused { why: chats_name(answer.errors, "Angio did not take ${parcel_base(path)}") } }
+    }
+    if !text.is_empty() { chats_hand(host, place, text)? }
+}
+
+pub fn parcel_hand(host: ChatsHost, place: ChatPlace, paths: [str], text: str, stop: () -> bool) -> ChatWord needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    if !hand_device(place).is_empty() {
+        parcel_device(host, place, paths, text, stop)?
+        return .Sent
+    }
+    let aorta = chats_find(host, "aorta")
+    if aorta.is_empty() { fail .Missing { what: "Aorta" } }
+    let argv: Vec<str> = [aorta, "send"]
+    for path in paths { argv.push(path.clone()) }
+    for word in ["--to", hand_aorta(place), "--json"] { argv.push(word.clone()) }
+    if !text.is_empty() {
+        argv.push("--text")
+        argv.push(text.clone())
+    }
+    if hand_downloads(place) {
+        argv.push("--at")
+        argv.push(AORTA_DOWNLOADS.clone())
+    }
+    aorta_word(place, try run_fed(argv.view_of(), host.env.view_of(), host.home, "", PARCEL_OUT_BYTES, PARCEL_SEND_MS, stop))?
+}
+
+fn parcel_copy_argv(host: ChatsHost, place: ChatPlace, path: str, into: str, name: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let program = chats_find(host, "scp")
+    if program.is_empty() { fail .Missing { what: "scp" } }
+    let out: Vec<str> = [program, "-q", "-r", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no"]
+    if !host.mac && !host.runtime.is_empty() { for one in ["-o", "ControlMaster=auto", "-o", "ControlPersist=60", "-o", "ControlPath=${host.runtime}/ssh-%C"] { out.push(one.clone()) } }
+    for one in ["--", path.clone(), "${place.host}:$into/$name"] { out.push(one.clone()) }
+    out
+}
+
+pub fn parcel_far(host: ChatsHost, place: ChatPlace, files: [ParcelFile], stop: () -> bool) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let into = std.text.trim(far_run(host, Computer { ssh: place.host.clone(), name: place.computer.clone() }, PARCEL_FAR, [])?)
+    if !into.starts_with("/") || into.contains("\n") { fail .Broken { why: "${place.computer} gave no folder for the copy" } }
+    let out: Vec<str> = []
+    for one in files {
+        let answer = run_fed(parcel_copy_argv(host, place, one.path, into, one.name)?.view_of(), host.env.view_of(), host.home, "", PARCEL_OUT_BYTES, PARCEL_SEND_MS, stop)?
+        if !answer.ok() { fail .Broken { why: chats_name(answer.errors, "${one.name} could not be copied to ${place.computer}") } }
+        out.push("$into/${one.name}")
+    }
+    out
+}
+
+pub fn parcel_tell(mac: bool, title: str, text: str) needs { std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let argv: Vec<str> = if mac { ["/usr/bin/osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title.clone(), text.clone()] } else { ["notify-send", "--app-name=BloodType", "--icon=$TIMERS_ICON", "--", title.clone(), text.clone()] }
+    if !run(argv.view_of(), PARCEL_OUT_BYTES, PARCEL_TELL_MS, { => false })?.ok() { fail .Broken { why: "the desktop did not take the message" } }
+}

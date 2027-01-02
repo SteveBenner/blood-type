@@ -4,6 +4,7 @@ pub const PANEL_TITLE: str = "BloodType"
 pub const SETTINGS_TITLE: str = "BloodType Settings"
 const HOT_KEY: u32 = 1
 const FRAME_MS: i64 = 8
+const DRAG_MS: i64 = 100
 const BELL_SECONDS: i64 = 1
 const SLOW_BELL_SECONDS: i64 = 5
 const MINUTE_SECONDS: i64 = 60
@@ -53,6 +54,8 @@ pub fn shell_declare(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     if s.wires.mail >= 0 { sh.fd(s.wires.mail, .MailCame) }
     if s.wires.knock >= 0 { sh.fd(s.wires.knock, .KnockCame) }
     if s.wires.bell >= 0 { sh.fd(s.wires.bell, .BellRang) }
+    if s.wires.drops >= 0 { sh.fd(s.wires.drops, .DropsCame) }
+    if s.drag_on || (s.shared.platform is .MacOs && (s.panel.shown || s.shared.now_ns < s.drag_until)) { sh.every("drag", std.time.millis(DRAG_MS), .DropsCame) }
     if s.wires.bell < 0 || !(s.shared.platform is .Linux) {
         let seconds = if s.shared.platform is .Linux { BELL_SECONDS } else { SLOW_BELL_SECONDS }
         sh.every("bell", std.time.seconds(seconds), .BellRang)
@@ -78,9 +81,10 @@ pub fn shell_draw(window: Win, s: State, mut v: ui.View<Msg>) {
 fn shell_changed(mut s: State, info: ui.WindowInfo, mut cmds: ui.Cmds<Msg>) {
     panel_update(mut s, .Backing { scale: info.scale }, mut cmds)
     let lost = s.had_focus && !info.focused
-    if info.focused && !s.had_focus { cmds.focus(panel_field_id()) }
+    if info.focused && !s.had_focus { cmds.focus(panel_field_id(s)) }
     s.had_focus = info.focused
     if !lost || !s.panel.shown { return }
+    if s.drag_on || s.shared.now_ns < s.drag_rest { return }
     if s.stays { s.stays = false } else { panel_update(mut s, .Away, mut cmds) }
 }
 
@@ -94,6 +98,7 @@ pub fn shell_update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs {
         .MailCame => s.mail_due = true
         .BellRang => s.bell_due = true
         .KnockCame => s.knock_due = true
+        .DropsCame => s.drops_due = true
         .HotKey => s.hot_key_due = true
         .Minute => s.minute_due = true
         .Frame => {}

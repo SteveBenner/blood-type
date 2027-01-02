@@ -4,8 +4,6 @@ priv const PANEL_SEEN_MAX: u64 = 8
 priv const PANEL_AHEAD: u64 = 20
 priv const PANEL_WANT_MAX: u64 = 160
 
-pub const PANEL_BODY: f32 = 364.0
-
 pub fn panel_ns(ms: u64) -> u64 { ms * 1_000_000 }
 
 pub fn panel_within(now: u64, since: u64, ms: u64) -> bool { since > 0u64 && now < since + panel_ns(ms) }
@@ -62,7 +60,7 @@ pub fn panel_content(s: blood_type.State) -> f32 {
 }
 
 pub fn panel_view_height(s: blood_type.State) -> f32 {
-    if s.shared.settings.show_preview { return PANEL_BODY }
+    if s.shared.settings.show_preview { return s.shared.body() }
     std.f32.max(0.0, s.panel.height - 36.0)
 }
 
@@ -75,10 +73,10 @@ priv fn panel_lay_grid(mut s: blood_type.State) {
     let headings: Vec<PanelHeading> = []
     let content: f32 = 0.0
     if s.panel.mode is .Emoji && !s.panel.hits.is_empty() {
-        let wide = s.shared.settings.show_preview
         let across = s.shared.list_wide()
-        let columns = ((across - (if wide { 16.0 } else { 64.0 })) / s.shared.cell()).to_u64()
-        let left = std.f32.floor((across - columns.to_f32() * s.shared.cell()) / 2.0)
+        let cell = s.shared.cell()
+        let columns = s.shared.grid_columns(cell)
+        let left = std.f32.floor((across - columns.to_f32() * cell) / 2.0)
         let flat = !panel_typed(s).is_empty()
         let y: f32 = 8.0
         let column: u64 = 0u64
@@ -87,21 +85,21 @@ priv fn panel_lay_grid(mut s: blood_type.State) {
             let group = s.panel.hits[i].entry.detail.clone()
             if !flat && group != title {
                 if column > 0u64 {
-                    y += s.shared.cell()
+                    y += cell
                     column = 0u64
                 }
                 headings.push(PanelHeading { y: y, title: group.clone() })
                 y += s.shared.heading_tall()
                 title = group
             }
-            slots.push(PanelSlot { x: left + column.to_f32() * s.shared.cell(), y: y })
+            slots.push(PanelSlot { x: left + column.to_f32() * cell, y: y })
             column += 1u64
             if column == columns {
                 column = 0u64
-                y += s.shared.cell()
+                y += cell
             }
         }
-        content = y + (if column > 0u64 { s.shared.cell() } else { 0.0 }) + 8.0
+        content = y + (if column > 0u64 { cell } else { 0.0 }) + 8.0
     }
     s.panel.slots = slots
     s.panel.headings = headings
@@ -112,12 +110,12 @@ priv fn panel_lay_grid(mut s: blood_type.State) {
 priv fn panel_target_height(s: blood_type.State) -> f32 {
     let quiet = s.panel.verdict is .Quiet
     if panel_quiet(s) || (s.panel.hits.is_empty() && quiet && !(s.panel.mode is .Send || rows_own(s))) { return 0.0 }
-    if s.shared.settings.show_preview { return 400.0 }
+    if s.shared.settings.show_preview { return s.shared.sheet_deep() }
     if !quiet { return 200.0 }
-    if panel_grid(s) { return 400.0 }
-    if !s.panel.tops.is_empty() { return std.f32.min(panel_content(s), PANEL_BODY) + 36.0 }
-    let rows = std.num.clamp(s.panel.hits.len(), 1u64, 8u64)
-    std.f32.min(12.0 + rows.to_f32() * s.shared.row_tall(), PANEL_BODY) + 36.0
+    if panel_grid(s) { return s.shared.sheet_deep() }
+    if !s.panel.tops.is_empty() { return std.f32.min(panel_content(s), s.shared.body()) + 36.0 }
+    let rows = std.num.max(s.panel.hits.len(), 1u64)
+    std.f32.min(12.0 + rows.to_f32() * s.shared.row_tall(), s.shared.body()) + 36.0
 }
 
 pub fn panel_drawn_height(s: blood_type.State) -> f32 {
@@ -159,13 +157,14 @@ priv fn panel_wanted(mut s: blood_type.State) {
     let top = s.panel.scroll
     let bottom = top + panel_view_height(s)
     let grid = panel_grid(s)
+    let tall = if grid { s.shared.cell() } else { s.shared.row_tall() }
+    let points: f32 = if grid { emoji_points_asked(tall) } else { 24.0 }
     for i in 0..s.panel.hits.len() {
-        let y = panel_row_top(s, i).0
-        let tall = if grid { s.shared.cell() } else { s.shared.row_tall() }
+        let y = if grid && i < s.panel.slots.len() { s.panel.slots[i].y } else { panel_row_top(s, i).0 }
         if y >= bottom { break }
         if y + tall <= top { continue }
         let entry = s.panel.hits[i].entry.clone()
-        if panel_pictured_kind(entry) { panel_want(mut s, entry, if grid { 32.0 } else { 24.0 }) }
+        if panel_pictured_kind(entry) { panel_want(mut s, entry, points) }
     }
     if s.shared.settings.show_preview && panel_entry(s) is .Some(entry) {
         if entry.kind is .Emoji { panel_want(mut s, entry, 96.0) }
@@ -184,7 +183,7 @@ priv fn panel_tones(mut s: blood_type.State) {
     s.panel.tones = tones
 }
 
-priv fn panel_preview_pixels(s: blood_type.State) -> u32 { panel_pixels(s, s.shared.preview_wide()) }
+priv fn panel_preview_pixels(s: blood_type.State) -> u32 { panel_pixels(s, std.f32.max(s.shared.preview_wide(), s.shared.preview_tall())) }
 
 pub fn panel_seen(s: blood_type.State, path: str) -> Option<u64> {
     for i in 0..s.panel.seen.len() { if s.panel.seen[i].path == path { return .Some(i) } }
@@ -225,7 +224,7 @@ priv fn panel_rest(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>) {
 priv fn panel_near(s: blood_type.State) -> bool {
     let count = s.panel.hits.len()
     if count == 0u64 || s.panel.chosen + PANEL_AHEAD >= count { return true }
-    if s.panel.scroll <= 0.0 { return false }
+    if s.panel.scroll <= 0.0 { return panel_content(s) < panel_view_height(s) }
     let bottom = s.panel.scroll + panel_view_height(s)
     let last = count - 1u64
     if panel_grid(s) {
@@ -249,7 +248,7 @@ pub fn panel_find(mut s: blood_type.State) {
     s.panel.asked_more = false
     s.panel.more_failed = false
     s.panel.waiting_since = std.num.max(s.shared.now_ns, 1u64)
-    let query = if send_seeks(s) { Query { text: std.text.trim(s.panel.field.value), mode: .Send, serial: s.panel.query_serial } } else { ring_query(s) }
+    let query = if send_seeks(s) || parcel_held(s) { Query { text: std.text.trim(s.panel.field.value), mode: .Send, serial: s.panel.query_serial } } else { ring_query(s) }
     s.panel.query = .Some(query.clone())
     s.panel.mode = query.mode
     rows_ask(mut s, query)
@@ -314,6 +313,7 @@ priv fn panel_choose(mut s: blood_type.State, at: u64, jump: bool) {
     s.panel.moved_at = now
     if s.panel.scroll != old_scroll { s.panel.scrolled_at = now }
     s.panel.preview_scroll = 0u64
+    s.panel.talk = .None
     s.panel.said_at = 0u64
     s.panel.preview_for = ""
     s.panel.preview_since = 0u64
@@ -373,6 +373,7 @@ priv fn panel_edited(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>)
     s.panel.holding = false
     s.panel.peek = false
     s.panel.preview_scroll = 0u64
+    s.panel.talk = .None
     s.panel.said_at = 0u64
     s.panel.hover = .None
     s.panel.pointer_moved = false
@@ -528,8 +529,12 @@ priv fn panel_tab(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, ba
 }
 
 priv fn panel_escape(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>) {
-    if send_seeks(s) {
+    if s.panel.naming {
+        s.panel.naming = false
+    } else if send_seeks(s) {
         send_back(mut s, mut cmds)
+    } else if parcel_held(s) && s.panel.field.value.is_empty() {
+        parcel_leave(mut s)
     } else if !s.panel.ring_write.is_empty() {
         s.panel.ring_write = ""
         panel_type(mut s, mut cmds, "")
@@ -622,7 +627,11 @@ priv fn panel_retry(mut s: blood_type.State) {
 }
 
 priv fn panel_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, id: str) {
-    if id == "clear" {
+    if id == "file name" {
+        parcel_name_start(mut s)
+    } else if id == "file drop" {
+        parcel_leave(mut s)
+    } else if id == "clear" {
         panel_type(mut s, mut cmds, "")
     } else if id == "settings" {
         panel_own_action(mut s, ACTION_SETTINGS)
@@ -630,6 +639,8 @@ priv fn panel_pick(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>, i
         past_turn(mut s, mut cmds)
     } else if id == "send" {
         send_typed(mut s, mut cmds)
+    } else if id == "copy chat" {
+        talk_copy_whole(mut s)
     } else if id == "fix" {
         panel_own_action(mut s, ACTION_INDEX)
     } else if id == "retry" {
@@ -674,16 +685,19 @@ pub fn panel_sheet_top(s: blood_type.State) -> f32 {
 
 pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut cmds: ui.Cmds<blood_type.Msg>) {
     if menu_open(s) && menu_takes(mut s, mut cmds, msg) {
-        if panel_visible(s) { cmds.focus(panel_field_id()) }
+        if panel_visible(s) { cmds.focus(panel_field_id(s)) }
         return
     }
     match move msg {
         .Edit { change } => if !panel_leading_space(s, change) {
             let before = s.panel.field.value.clone()
             s.panel.field.apply_change(change)
+            if !s.panel.field.selection.is_empty() { s.panel.talk = .None }
             if s.panel.field.value != before { panel_edited(mut s, mut cmds) }
         },
-        .Act => panel_act(mut s, mut cmds),
+        .EditName { change } => { let _ = s.panel.namer.apply_change(change) },
+        .Rename => parcel_name_start(mut s),
+        .Act => if s.panel.naming { parcel_name_done(mut s) } else { panel_act(mut s, mut cmds) },
         .Line { by } => if panel_quiet(s) {
             if by > 0 { panel_peek(mut s, mut cmds) }
         } else {
@@ -697,7 +711,7 @@ pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut 
         },
         .Reveal => panel_alternate(mut s, .Reveal),
         .CopyPath => panel_alternate(mut s, .CopyPath),
-        .Tab { back } => panel_tab(mut s, mut cmds, back),
+        .Tab { back } => if s.panel.naming { parcel_name_done(mut s) } else { panel_tab(mut s, mut cmds, back) },
         .PreviewLines { by } => panel_scroll_preview(mut s, by * 3),
         .Escape => panel_escape(mut s, mut cmds),
         .Settings => panel_own_action(mut s, ACTION_SETTINGS),
@@ -733,6 +747,7 @@ pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut 
             if s.panel.hover == .Some(at) { s.panel.hover = .None }
         },
         .Press { at, clicks } => {
+            parcel_name_done(mut s)
             s.panel.pressed = .Some(at)
             s.panel.clicks = clicks
         },
@@ -745,7 +760,10 @@ pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut 
             }
         },
         .Wheel { dy } => panel_scroll_by(mut s, dy),
-        .PreviewWheel { dy } => panel_scroll_preview(mut s, (dy / 20.0).to_i64()),
+        .PreviewWheel { dy } => {
+            let by = panel_wheel_lines(mut s, dy)
+            if by != 0 { panel_scroll_preview(mut s, by) }
+        },
         .Backing { scale } => {
             if scale > 0.0 && scale != s.panel.backing {
                 s.panel.backing = scale
@@ -765,9 +783,18 @@ pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut 
         .Menu { at, x, y } => panel_menu_at(mut s, mut cmds, at, x, y),
         .MenuKey => panel_menu_key(mut s),
         .BarMenu { x, y } => menu_show_bar(mut s, x, y),
-        .Pull { right, x, y } => pull_start(mut s, right, x, y),
-        .Pulled { right, x, y } => if s.panel.pull is .Some(_) { pull_drag(mut s, x, y) } else { s.panel.over = if right { "corner right" } else { "corner left" } },
-        .PullEnd => if pull_drop(mut s) { panel_wanted(mut s) },
+        .Pull { right, x, y, clicks } => if pull_start(mut s, right, x, y, clicks) { panel_pull_shown(mut s, true) },
+        .Pulled { right, x, y } => {
+            let corner: str = if right { "corner right" } else { "corner left" }
+            if s.panel.pull is .Some(_) {
+                pull_drag(mut s, x, y)
+                panel_pull_shown(mut s, false)
+            } else if s.panel.over != corner {
+                s.panel.over = corner
+                s.panel.over_since = std.num.max(s.shared.now_ns, 1u64)
+            }
+        },
+        .PullEnd => if pull_drop(mut s) { panel_pull_shown(mut s, true) },
         .Split { x, clicks } => if split_start(mut s, x, clicks) { panel_split_shown(mut s, true) },
         .SplitMove { x } => if s.panel.split is .Some(_) {
             split_drag(mut s, x)
@@ -777,9 +804,42 @@ pub fn panel_update(mut s: blood_type.State, move msg: blood_type.PanelMsg, mut 
             s.panel.over_since = std.num.max(s.shared.now_ns, 1u64)
         },
         .SplitEnd => if split_drop(mut s) { panel_split_shown(mut s, true) },
+        .TalkPress { hit, clicks, from } => {
+            s.panel.preview_scroll = from
+            talk_press(mut s, hit, clicks)
+        },
+        .TalkWheel { dy, from, last } => s.panel.preview_scroll = std.num.clamp(from.to_i64() + panel_wheel_lines(mut s, dy), 0, last.to_i64()).to_u64(),
+        .TalkDrag { hit, edge, ahead } => if talk_drag(mut s, hit, edge, ahead) is .Some(serial) { panel_talk_tick(mut cmds, serial) },
+        .TalkDrop => talk_drop(mut s),
+        .TalkTick { serial } => {
+            let edge = talk_tick(mut s, serial)
+            if edge != 0 {
+                panel_scroll_preview(mut s, edge)
+                panel_talk_tick(mut cmds, serial)
+            }
+        },
+        .TalkCopy => talk_copy(mut s),
         .Keep | .MenuOver { .. } | .MenuPick { .. } => (),
     }
-    if panel_visible(s) { cmds.focus(panel_field_id()) }
+    if panel_visible(s) { cmds.focus(panel_field_id(s)) }
+}
+
+priv fn panel_wheel_lines(mut s: blood_type.State, dy: f32) -> i64 {
+    let all = s.panel.wheel_rest + dy
+    let lines = (all / 20.0).to_i64()
+    s.panel.wheel_rest = all - lines.to_f32() * 20.0
+    lines
+}
+
+priv fn panel_talk_tick(mut cmds: ui.Cmds<blood_type.Msg>, serial: u64) { cmds.after(std.time.millis(60), Msg.Panel { msg: PanelMsg.TalkTick { serial: serial } }) }
+
+priv fn panel_pull_shown(mut s: blood_type.State, done: bool) {
+    panel_split_shown(mut s, done)
+    panel_resize(mut s)
+    s.panel.height_at = 0u64
+    s.panel.scroll = panel_limit(s, s.panel.scroll)
+    panel_wanted(mut s)
+    panel_more(mut s)
 }
 
 priv fn panel_split_shown(mut s: blood_type.State, done: bool) {
@@ -855,6 +915,7 @@ priv fn panel_first_page(mut s: blood_type.State, page: Page) {
         s.panel.pointer_moved = false
         s.panel.anchor_x = -1.0
         s.panel.preview_scroll = 0u64
+        s.panel.talk = .None
     }
     panel_resize(mut s)
     s.panel.scroll = panel_limit(s, s.panel.scroll)
@@ -871,6 +932,7 @@ pub fn panel_relay(mut s: blood_type.State) {
     panel_tones(mut s)
     panel_wanted(mut s)
     panel_look(mut s)
+    panel_more(mut s)
 }
 
 priv fn panel_found(mut s: blood_type.State, page: Page) {
@@ -897,6 +959,7 @@ priv fn panel_found(mut s: blood_type.State, page: Page) {
     panel_lay_grid(mut s)
     panel_resize(mut s)
     panel_wanted(mut s)
+    if s.panel.scroll <= 0.0 && panel_content(s) < panel_view_height(s) { panel_more(mut s) }
 }
 
 priv fn panel_copy_picture(picture: Picture) -> Picture {
@@ -973,10 +1036,12 @@ pub fn panel_hear(mut s: blood_type.State, answer: blood_type.Answer) {
         .Iconed { id, pixels, picture } => {
             let name = panel_icon_name(mut s, id, pixels)
             if !name.is_empty() { s.panel.pictures.offer(name, panel_copy_picture(picture)) }
+            if s.panel.asked.is_empty() { panel_wanted(mut s) }
         },
         .IconMissing { id, pixels } => {
             let name = panel_icon_name(mut s, id, pixels)
             if !name.is_empty() { s.panel.missing.push(name) }
+            if s.panel.asked.is_empty() { panel_wanted(mut s) }
         },
         .OpenFailed { name, why } => {
             let reason = trouble_sentence(why)
@@ -1002,6 +1067,7 @@ pub fn panel_hear(mut s: blood_type.State, answer: blood_type.Answer) {
         .TypedSeen { lines } => past_seen(mut s, lines),
         .ChatFailed { place, text, why } => send_failed(mut s, place, text, why),
         .ChatHeard { news } => send_heard(mut s, news),
+        .ParcelFailed { place, files, text, why } => parcel_failed(mut s, place, files, text, why),
         .PromptsSeen { prompts } => prompts_seen(mut s, prompts),
         .PromptKept { name, was: _ } => prompt_kept(mut s, name),
         .PromptFailed { why } => if s.panel.mode is .Prompts { s.panel.failure = trouble_sentence(why) },
@@ -1021,6 +1087,9 @@ pub fn panel_open(mut s: blood_type.State) {
     s.panel.closing_at = 0u64
     s.panel.opened_at = s.shared.now_ns
     s.panel.field = ui.TextField {}
+    s.panel.files = []
+    s.panel.naming = false
+    s.panel.dragging = false
     s.panel.mode = .All
     s.panel.hits = []
     s.panel.slots = []
@@ -1033,6 +1102,7 @@ pub fn panel_open(mut s: blood_type.State) {
     s.panel.verdict = .Quiet
     s.panel.scroll = 0.0
     s.panel.preview_scroll = 0u64
+    s.panel.talk = .None
     s.panel.scrolled_at = 0u64
     s.panel.hover = .None
     s.panel.pressed = .None

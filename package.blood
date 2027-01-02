@@ -1,6 +1,6 @@
 Package {
     name: "blood-type"
-    version: "0.2.21"
+    version: "0.2.25"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
@@ -18,7 +18,7 @@ Package {
         Dep { name: "time", source: .Blood, caps: [.Fs] }
     ]
     ffi: Ffi {
-        symbols: ["AEInstallEventHandler", "blood_type_app_reopened", "write", "memcpy", "objc_getClass", "sel_registerName", "objc_msgSend", "CFStringCreateWithBytes", "CFStringGetLength", "CFRelease", "CTFontCreateWithName", "CFAttributedStringCreateMutable", "CFAttributedStringReplaceString", "CFAttributedStringSetAttribute", "CTLineCreateWithAttributedString", "CTLineGetImageBounds", "CTLineDraw", "CGColorSpaceCreateDeviceRGB", "CGBitmapContextCreate", "CGContextScaleCTM", "CGContextSetTextPosition", "CGContextFlush", "CGBitmapContextGetData", "CGBitmapContextGetBytesPerRow"]
+        symbols: ["AEInstallEventHandler", "blood_type_app_reopened", "class_addMethod", "blood_type_drag_over", "blood_type_drag_left", "blood_type_drag_let_go", "write", "memcpy", "objc_getClass", "sel_registerName", "objc_msgSend", "CFStringCreateWithBytes", "CFStringGetLength", "CFRelease", "CTFontCreateWithName", "CFAttributedStringCreateMutable", "CFAttributedStringReplaceString", "CFAttributedStringSetAttribute", "CTLineCreateWithAttributedString", "CTLineGetImageBounds", "CTLineDraw", "CGColorSpaceCreateDeviceRGB", "CGBitmapContextCreate", "CGContextScaleCTM", "CGContextSetTextPosition", "CGContextFlush", "CGBitmapContextGetData", "CGBitmapContextGetBytesPerRow"]
         macos: Link { frameworks: ["CoreServices", "CoreFoundation", "CoreGraphics", "CoreText"] }
     }
 }

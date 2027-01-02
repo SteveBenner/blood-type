@@ -125,7 +125,10 @@ fn far_address(host: ChatsHost, place: ChatPlace) -> str needs { std.sys.Fs, std
     let same: u64 = 0
     for one in look.opened {
         if one.name == place.name { same += 1 }
-        if one.chat == place.chat { open = true }
+        if one.chat == place.chat {
+            open = true
+            if one.pid <= 0 { fail .Broken { why: CHATS_ASLEEP } }
+        }
     }
     if !open { fail .Missing { what: "this chat. It was closed" } }
     for pair in look.sockets { if pair.0 == place.chat { return "uds:${pair.1}" } }

@@ -347,8 +347,8 @@ fn platelet_obey(mail: Mail, mut d: PlateletDesk, at: Places, ask: Ask) needs { 
             .AnswerRing { call, reply } => ring_answer(mail, mut d, at, call, reply)
             .NameFar { seen } => d.far = [FarSeen { ssh: one.ssh.clone(), places: one.places.clone(), reached: one.reached } for one in seen]
             .FindTyped => mail.answer(.TypedSeen { lines: typed_list(d.host) })
-            .KeepTyped { text } => {
-                let kept: Result<(), Trouble> = try typed_keep(d.host, text, platelet_now())
+            .KeepTyped { text, files } => {
+                let kept: Result<(), Trouble> = try typed_keep(d.host, text, files, platelet_now())
                 if kept is .Err(why) { note(at, "typed_unsaved", [("why", trouble_name(why))]) }
             }
             .FindPrompts => mail.answer(.PromptsSeen { prompts: prompts_list(d.host) })

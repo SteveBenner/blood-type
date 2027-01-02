@@ -111,7 +111,7 @@ fn command_app(apps: [Entry], name: str) -> Option<Entry> {
     .None
 }
 
-fn command_open(h: PlateletHost, tools: ChatsHost, step: CommandStep, fill: CommandFill, startup: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+fn command_open(h: PlateletHost, tools: ChatsHost, step: CommandStep, fill: CommandFill, startup: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
     let target = std.text.trim(command_filled(step.rest, fill, command_is_web(step.rest)))
     if command_is_web(target) || target.starts_with("mailto:") {
         chats_link(tools, target, startup, "the page")?

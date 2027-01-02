@@ -174,7 +174,7 @@ pub fn past_turn(mut s: blood_type.State, mut cmds: ui.Cmds<blood_type.Msg>) { p
 pub fn past_keep(mut s: blood_type.State, text: str) {
     let line = std.text.trim(text)
     if !s.shared.settings.history || line.is_empty() || line.len() > TYPED_BYTES || s.panel.mode is .Past || s.panel.mode is .Ring || !s.panel.ring_write.is_empty() { return }
-    s.shared.ask(Ask.KeepTyped { text: line })
+    s.shared.ask(Ask.KeepTyped { text: line, files: [] })
 }
 
 pub fn past_seen(mut s: blood_type.State, lines: Vec<TypedLine>) {

@@ -1,0 +1,63 @@
+namespace blood_type
+
+fn parcel_outbox(at: Places) -> str { "${at.runtime}/outbox" }
+
+fn parcel_say(mail: Mail, place: ChatPlace, word: ChatWord) needs { std.sys.Net } { mail.answer(.ChatHeard { news: ChatNews { id: place.id.clone(), word: word.clone() } }) }
+
+fn parcel_sent(mail: Mail, at: Places, tools: ChatsHost, place: ChatPlace, files: Vec<ParcelFile>, text: str, way: ChatWay, mut clip: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } fails { Trouble } {
+    let seen = parcel_look(files.view_of())?
+    if !place.host.is_empty() {
+        let paths = parcel_far(tools, place, seen.view_of(), { => mail.is_closing() })?
+        mail.answer(.ParcelReady { place: place.clone(), paths: [], text: parcel_text(seen.view_of(), text, paths.view_of()), way })
+        return
+    }
+    let stage = parcel_stage(parcel_outbox(at), seen.view_of())?
+    if way is .Hand {
+        let word: Result<ChatWord, Trouble> = try parcel_hand(tools, place, stage.paths.view_of(), text, { => mail.is_closing() })
+        parcel_sweep(stage.folder)?
+        parcel_say(mail, place, word?)
+        return
+    }
+    parcel_sweep(clip)?
+    clip = stage.folder.clone()
+    mail.answer(.ParcelReady { place: place.clone(), paths: stage.paths.clone(), text: text.clone(), way })
+}
+
+pub fn courier_lane(mail: Mail, at: Places, tools: ChatsHost) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    let clip = ""
+    let swept: Result<(), Trouble> = try parcel_sweep(parcel_outbox(at))
+    if swept is .Err(why) { note(at, "outbox_not_emptied", [("why", trouble_name(why))]) }
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.courier.recv()
+        let .Ok(ask) = move came else { break }
+        let .SendParcel { place, files, text, way } = ask else { continue }
+        let sent: Result<(), Trouble> = try parcel_sent(mail, at, tools, place, files, text, way, mut clip)
+        if sent is .Err(why) {
+            note(at, "parcel_failed", [("why", trouble_name(why)), ("way", "$way")])
+            mail.answer(.ParcelFailed { place: place.clone(), files: files.clone(), text: text.clone(), why: why.clone() })
+        }
+    }
+    let ended: Result<(), Trouble> = try parcel_sweep(parcel_outbox(at))
+    if ended is .Err(why) { note(at, "outbox_not_emptied", [("why", trouble_name(why))]) }
+}
+
+pub fn parcel_lane(mail: Mail, at: Places, mac: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    loop {
+        let came: Result<Ask, std.sync.ChannelClosed> = try mail.parcel.recv()
+        let .Ok(ask) = move came else { return }
+        match ask {
+            .LookParcel { files, text, to } => {
+                let seen: Result<Vec<ParcelFile>, Trouble> = try parcel_look(files.view_of())
+                match seen {
+                    .Ok(found) => mail.answer(.ParcelSeen { files: found.clone(), text: text.clone(), to: to.clone(), trouble: "" })
+                    .Err(why) => mail.answer(.ParcelSeen { files: [], text: text.clone(), to: to.clone(), trouble: trouble_sentence(why) })
+                }
+            }
+            .Tell { title, text } => {
+                let told: Result<(), Trouble> = try parcel_tell(mac, title, text)
+                if told is .Err(why) { note(at, "parcel_silent", [("why", trouble_name(why))]) }
+            }
+            _ => {}
+        }
+    }
+}

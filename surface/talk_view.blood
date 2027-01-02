@@ -1,0 +1,240 @@
+namespace blood_type
+
+priv const TALK_LEFT: f32 = 16.0
+priv const TALK_AHEAD: u64 = 120
+
+priv struct TalkRow {
+    said: u64
+    from: u64
+    to: u64
+    text: str = ""
+    face: Face = Face.Body
+    words: bool = false
+    quiet: bool = false
+    bad: bool = false
+}
+
+priv struct TalkLaid {
+    said: u64
+    from: u64
+    to: u64
+    top: f32
+    bytes: Vec<u64> = []
+    marks: Vec<f32> = []
+}
+
+priv struct TalkRuler {
+    font: ui.Font
+    plain: Vec<f32>
+}
+
+priv fn talk_ruler(k: Kit, mut v: ui.View<blood_type.Msg>) -> TalkRuler {
+    let font = k.font(.Body)
+    let plain: Vec<f32> = []
+    for _ in 0..128 { plain.push(-1.0) }
+    plain[32] = v.measure_text("a a", font) - v.measure_text("aa", font)
+    TalkRuler { font, plain }
+}
+
+priv fn talk_next(text: str, at: u64, end: u64) -> u64 {
+    let bytes: [u8] = text
+    if bytes[at] < 128u8 && (at + 1u64 >= end || bytes[at + 1u64] < 128u8) { return at + 1u64 }
+    std.num.clamp(std.text.next_grapheme(text, at), at + 1u64, end)
+}
+
+priv fn TalkRuler.wide(mut r: TalkRuler, mut v: ui.View<blood_type.Msg>, text: str, from: u64, to: u64) -> f32 {
+    let bytes: [u8] = text
+    let letter = bytes[from]
+    if to != from + 1u64 || letter >= 128u8 { return v.measure_text(text[from..to].clone(), r.font) }
+    let at = letter.to_u64()
+    if r.plain[at] < 0.0 { r.plain[at] = v.measure_text(text[from..to].clone(), r.font) }
+    r.plain[at]
+}
+
+priv fn talk_row(said: u64, text: str, from: u64, to: u64) -> TalkRow {
+    let bytes: [u8] = text
+    let last = to
+    while last > from && (bytes[last - 1u64] == 32u8 || bytes[last - 1u64] == 13u8) { last -= 1u64 }
+    TalkRow { said, from, to: last, text: text[from..last].clone(), words: true }
+}
+
+priv fn talk_wrap(mut r: TalkRuler, mut v: ui.View<blood_type.Msg>, mut out: Vec<TalkRow>, said: u64, text: str, from: u64, to: u64, room: f32, most: u64) {
+    let bytes: [u8] = text
+    let row = from
+    let at = from
+    let wide: f32 = 0.0
+    let split = from
+    let split_wide: f32 = 0.0
+    while at < to {
+        let next = talk_next(text, at, to)
+        let own = r.wide(mut v, text, at, next)
+        let space = bytes[at] == 32u8
+        if !space && at > row && wide + own > room {
+            let cut = if split > row { split } else { at }
+            out.push(talk_row(said, text, row, cut))
+            if out.len() >= most { return }
+            wide = if cut == split { wide - split_wide } else { 0.0 }
+            row = cut
+            split = cut
+            split_wide = 0.0
+        }
+        wide += own
+        if space {
+            split = next
+            split_wide = wide
+        }
+        at = next
+    }
+    out.push(talk_row(said, text, row, to))
+}
+
+priv fn talk_rows(k: Kit, mut v: ui.View<blood_type.Msg>, mut r: TalkRuler, talk: SendTalk, room: f32, most: u64) -> Vec<TalkRow> {
+    let out: Vec<TalkRow> = []
+    let at = talk.said.len()
+    while at > 0u64 && out.len() < most {
+        at -= 1u64
+        let one = talk.said[at].clone()
+        let all = one.text.len()
+        out.push(TalkRow { said: at, from: 0, to: 0, text: if one.mine { "You" } else { "Answer" }, face: .MetaStrong })
+        let from: u64 = 0u64
+        for part in std.text.split_views(one.text, "\n") {
+            if out.len() >= most { break }
+            talk_wrap(mut r, mut v, mut out, at, one.text, from, from + part.len(), room, most)
+            from += part.len() + 1u64
+        }
+        if one.mine && !one.state.is_empty() {
+            for line in preview_wrapped(k, mut v, one.state, .Meta, room, 4u64) { out.push(TalkRow { said: at, from: all, to: all, text: line.clone(), face: .Meta, quiet: true, bad: one.bad }) }
+        }
+        out.push(TalkRow { said: at, from: all, to: all })
+    }
+    out
+}
+
+priv fn talk_last(k: Kit, rows: Vec<TalkRow>, most: u64) -> u64 {
+    if rows.len() >= most { return most }
+    let room = k.preview_tall - 20.0 - k.step(24.0) - 8.0
+    let at = rows.len()
+    while at > 0u64 {
+        room -= k.step(if rows[at - 1u64].text.is_empty() { 10.0 } else { 20.0 })
+        if room < 0.0 { break }
+        at -= 1u64
+    }
+    at
+}
+
+priv fn talk_marks(mut r: TalkRuler, mut v: ui.View<blood_type.Msg>, text: str, row: TalkRow, top: f32, left: f32) -> TalkLaid {
+    let bytes: Vec<u64> = [row.from]
+    let marks: Vec<f32> = [0.0]
+    let wide: f32 = 0.0
+    let at = row.from
+    if row.words {
+        while at < row.to {
+            let next = talk_next(text, at, row.to)
+            wide += r.wide(mut v, text, at, next)
+            bytes.push(next)
+            marks.push(wide)
+            at = next
+        }
+    }
+    let real: f32 = if wide > 0.0 { v.measure_text(row.text, r.font) } else { 0.0 }
+    let grow: f32 = if wide > 0.0 { real / wide } else { 1.0 }
+    TalkLaid { said: row.said, from: row.from, to: row.to, top, bytes, marks: [left + mark * grow for mark in marks] }
+}
+
+priv fn talk_hit(rows: Vec<TalkLaid>, x: f32, y: f32) -> Option<TalkHit> {
+    if rows.is_empty() { return .None }
+    let at: u64 = 0u64
+    for i in 0..rows.len() { if rows[i].top <= y { at = i } }
+    let near = rows[at].bytes[0]
+    let on = near
+    let gap: f32 = std.f32.abs(rows[at].marks[0] - x)
+    for i in 1..rows[at].bytes.len() {
+        let away = std.f32.abs(rows[at].marks[i] - x)
+        if away < gap {
+            gap = away
+            near = rows[at].bytes[i]
+        }
+        if rows[at].marks[i] <= x && i + 1u64 < rows[at].bytes.len() { on = rows[at].bytes[i] }
+    }
+    .Some(TalkHit { said: rows[at].said, near, on })
+}
+
+priv fn talk_lit(k: Kit, mut v: ui.View<blood_type.Msg>, r: TalkRuler, text: str, row: TalkRow, span: TalkSpan, top: f32, left: f32) {
+    if !row.words { return }
+    let start = TalkSpot { said: row.said, byte: row.from }
+    let end = TalkSpot { said: row.said, byte: row.to }
+    if !talk_before(start, span.last) || talk_before(end, span.first) { return }
+    let from = if talk_before(start, span.first) { span.first.byte } else { row.from }
+    let to = if talk_before(span.last, end) { span.last.byte } else { row.to }
+    let x = if from > row.from { v.measure_text(text[row.from..from].clone(), r.font) } else { 0.0 }
+    let far = if to > row.from { v.measure_text(text[row.from..to].clone(), r.font) } else { 0.0 }
+    let more: f32 = if talk_before(end, span.last) { k.u(4.0) } else { 0.0 }
+    let wide = far - x + more
+    if wide <= 0.0 { return }
+    k.fill(mut v, ui.Rect.new(left + x, top, wide, k.u(k.step(20.0))), k.hue(.Sky).with_alpha(0.2), 0.0)
+}
+
+priv fn talk_listen(mut v: ui.View<blood_type.Msg>, move rows: Vec<TalkLaid>, move above: Vec<TalkHit>, move below: Vec<TalkHit>, held: bool, over: bool, from: u64, last: u64) {
+    let mask = ui.InputMask.of(.Move).with(.Wheel).with(.Leave).with(.Down).with(.Up).with(.Cancel)
+    v.on_input_masked(mask) { move e =>
+        match e.kind {
+            .Down { button, clicks } => if button is .Left && talk_hit(rows, e.x, e.y) is .Some(hit) { panel_send(.TalkPress { hit, clicks, from }) } else { .Pass },
+            .Move => if held {
+                if talk_hit(rows, e.x, e.y) is .Some(hit) {
+                    let edge: i64 = if e.y < 0.0 { -1 } else if e.y > e.rect.h { 1 } else { 0 }
+                    panel_send(.TalkDrag { hit, edge, ahead: if edge < 0 { above.clone() } else if edge > 0 { below.clone() } else { [] } })
+                } else { .Pass }
+            } else if over { .Pass } else { panel_send(.Over { id: "talk" }) },
+            .Up { .. } | .Cancel => if held { panel_send(.TalkDrop) } else { .Pass },
+            .Leave => panel_send(.Out { id: "talk" }),
+            .Wheel { dx: _, dy, precise: _ } => panel_send(.TalkWheel { dy, from, last }),
+            _ => .Pass,
+        }
+    }
+}
+
+pub fn draw_talk(k: Kit, s: blood_type.State, mut v: ui.View<blood_type.Msg>, talk: SendTalk) {
+    let room = k.u(k.preview_wide - TALK_LEFT * 2.0)
+    let left = k.u(TALK_LEFT)
+    let picked: Option<TalkSpan> = .None
+    let held = false
+    if s.panel.talk is .Some(pick) && pick.id == talk.id {
+        held = pick.held
+        if !pick.empty() { picked = .Some(pick.span()) }
+    }
+    let first = s.panel.preview_scroll
+    let r = talk_ruler(k, mut v)
+    let most = preview_most(k, first) + TALK_AHEAD
+    let rows = talk_rows(k, mut v, mut r, talk, room, most)
+    let last = talk_last(k, rows, most)
+    let who = k.fit(mut v, talk.name, .MetaStrong, room, .Middle)
+    k.ink(mut v, who, .MetaStrong, k.text_quiet, ui.Rect.new(left, k.u(16.0), room, k.line(.MetaStrong)), .Left, .Right)
+    let from = std.num.min(std.num.min(first, last), rows.len())
+    let laid: Vec<TalkLaid> = []
+    let y: f32 = 20.0 + k.step(24.0)
+    let at = from
+    let whole = from
+    while at < rows.len() && y < k.preview_tall {
+        let row = rows[at].clone()
+        let text = talk.said[row.said].text.clone()
+        laid.push(talk_marks(mut r, mut v, text, row, k.u(y), left))
+        if picked is .Some(span) { talk_lit(k, mut v, r, text, row, span, k.u(y), left) }
+        let ink = if row.bad { k.danger } else if row.quiet { k.text_quiet } else { k.text }
+        k.ink(mut v, row.text, row.face, ink, ui.Rect.new(left, k.u(y), room + k.u(4.0), k.line(row.face)), .Left, .Right)
+        y += k.step(if row.text.is_empty() { 10.0 } else { 20.0 })
+        at += 1u64
+        if y <= k.preview_tall { whole = at }
+    }
+    let above: Vec<TalkHit> = []
+    let below: Vec<TalkHit> = []
+    if held {
+        for i in whole..rows.len() { below.push(TalkHit { said: rows[i].said, near: rows[i].to, on: rows[i].to }) }
+        let back = from
+        while back > 0u64 {
+            back -= 1u64
+            above.push(TalkHit { said: rows[back].said, near: rows[back].from, on: rows[back].from })
+        }
+    }
+    let over = s.panel.over == "talk"
+    k.placed(mut v, "talk", ui.Rect.new(0.0, 0.0, k.u(k.preview_wide), k.u(k.preview_tall)), ui.Style {}, { mut _ => }, { mut v => talk_listen(mut v, laid.clone(), above.clone(), below.clone(), held, over, from, last) })
+}

@@ -22,6 +22,9 @@ The command is `blood-type`. BloodType is written in [Blood](https://github.com/
 | `blood-type status` | Print the state as JSON |
 | `blood-type quit` | Stop BloodType |
 | `blood-type do WORD TEXT` | Run one of your commands or searches, for example `blood-type do yt cats` |
+| `blood-type places` | List every place that can take a file, as JSON |
+| `blood-type send --to ID FILE` | Send files to one of these places. `--text` adds a message |
+| `blood-type load FILE` | Open the panel with the files loaded |
 | `blood-type platelet` | Check, list, and try platelets |
 
 | Key | What it does |
@@ -38,6 +41,8 @@ The command is `blood-type`. BloodType is written in [Blood](https://github.com/
 | `/` or `~` | List a folder |
 | `>` | Write to an agent or an AI app |
 | Shift+Enter | Send what you typed: choose the place, then press Enter |
+| F2 | Change the name that a loaded file arrives under |
+| Ctrl+C | Copy the text you selected in a talk |
 | `send:` | Send a message to an app, a device, an agent, or the clipboard |
 | `more:` | More starter actions |
 | `@` | Open agents, those that wait for you first |
@@ -53,7 +58,7 @@ Drag the bar by any part that is not text or a button. Guide lines show the grid
 
 A right click on the bar opens a menu with the settings and the side where the results show: left of the bar, right of it, above it, or Auto. Auto shows them below the bar, and above it when the bar is low on the screen.
 
-Drag a bottom corner of the results to make everything larger or smaller. Drag the line between the results and the preview to give one of them more room, and double-click it for equal halves.
+Drag a bottom corner of the results to make them wider, narrower, taller, or shorter, up to the edge of the screen. Move the bar up for more height. A double click on a corner brings back the usual size. To make everything larger or smaller, use Interface size on the Appearance page of the settings. Drag the line between the results and the preview to give one of them more room, and double-click it for equal halves.
 
 ### Calculate and convert
 
@@ -172,6 +177,20 @@ Type your message, then press Shift+Enter or click Send at the bottom right. You
 
 Tab searches the list. Your message is on the clipboard before a paste is tried, so nothing is lost when one fails.
 
+### Send files and folders
+
+Open the bar and drag files or folders onto it. The bar closes when you click another window, and comes back when you start to drag within ten seconds. Each load shows as a chip beside your message:
+
+- Click the name, or press F2, to change it. The copy arrives under the new name, and your own file keeps its name. Several files go together under their own names.
+- Type a message if you want one, press Tab to find the place, and press Enter to send.
+- People, devices, and other computers get a copy. Angio takes single files up to 64 MB and no folders.
+- An agent on this computer is told where the file is, and nothing is copied. For an agent on another of your computers, the file is first copied to Downloads/BloodType there.
+- For a web page, a messenger, or Copy, the file goes on the clipboard, and you paste it.
+
+BloodType forgets where the file is once it is sent. Only the history of what you typed keeps it, and Use loads it again.
+
+"Send via BloodType" can also be in the right-click menu of your file manager, with these places as a submenu. Scripts for Ubuntu, macOS, and Windows add and remove it: see [the guide](docs/file-manager-menu.md), or give your agent the skill in [skills/blood-type](skills/blood-type/SKILL.md).
+
 ### Send a message to an agent or an AI app
 
 Type `>` and your message, and press Enter to start a new agent with it. The list shows everything on your computer that can start one, and the bar names the one that gets the message. In a normal search, the last row sends what you typed.
@@ -180,7 +199,9 @@ Claude Code and Codex come first. They run on the command line, as `claude -p` a
 
 Start with a name to pick the place: `> grok explain this` shows only Grok and sends "explain this". The names are `claude`, `codex`, `chatgpt`, `grok`, `gemini`, `antigravity`, your own places, and your other computers. Any other first word is part of the message. Tab searches the whole list instead, and then your message stays as it is.
 
-To write to an agent that is already open, type `@`, select it, and choose Message it with Ctrl+Enter. A saved prompt can go to open agents and recent chats too.
+To write to an agent that is already open, type `@`, select it, and choose Message it with Ctrl+Enter. A saved prompt can go to open agents and recent chats too. An agent whose program is not running is paused: it opens in a new terminal with your message.
+
+To copy from a talk, drag over the text, double-click a word, or click three times for a whole line, and press Ctrl+C, or Cmd+C on a Mac. Copy chat, at the bottom right, copies the whole talk, oldest message first.
 
 - An open Claude Code chat gets the message through a small helper Claude that uses your own account, and its answer shows in BloodType. The chat sees it as a message from another session, so it may ask you before it does something.
 - A new agent can also start in Claude Code or Codex in a terminal window, in the Claude or ChatGPT desktop app, in Antigravity, in a Grok app, or on the web pages of Claude Code, Codex, Grok, and Gemini. Only those that your computer can start are listed.
@@ -276,7 +297,7 @@ The app is signed for local use only. A copy that a browser downloaded is stoppe
 
 ## Privacy
 
-BloodType connects to GitHub and nowhere else, to look for its own new releases and to download one when you press Install. It sends its own version and nothing about you; as with every website, GitHub sees the address of your connection. The switch is in Settings, Updates, and `BLOOD_TYPE_NO_UPDATES=1` turns it off for good. A message to an agent or an AI app leaves only when you send it, and then through that program. On the web, the message is part of the address, so Claude Code and Grok get it as soon as their page opens. What you write after `make:` goes the same way. A platelet of your own reaches the network only when it says so and you allowed it. A website search opens in your browser, so that website sees what you typed. A program that one of your commands starts can do what you can. An issue report leaves your computer only when you send it in your browser. It writes its settings, the results you chose, a cache of previews, and the history of your agents with your messages under your home folder. You can switch the learning and the history off or clear them. The log never holds a search text, a message, a file name, or clipboard text.
+BloodType connects to GitHub and nowhere else, to look for its own new releases and to download one when you press Install. It sends its own version and nothing about you; as with every website, GitHub sees the address of your connection. The switch is in Settings, Updates, and `BLOOD_TYPE_NO_UPDATES=1` turns it off for good. A message to an agent or an AI app leaves only when you send it, and then through that program. On the web, the message is part of the address, so Claude Code and Grok get it as soon as their page opens. A file leaves only when you send it, from the bar or from the menu of your file manager, and then the same way, or through Aorta, Angio, or your own ssh. What you write after `make:` goes the same way. A platelet of your own reaches the network only when it says so and you allowed it. A website search opens in your browser, so that website sees what you typed. A program that one of your commands starts can do what you can. An issue report leaves your computer only when you send it in your browser. It writes its settings, the results you chose, a cache of previews, and the history of your agents with your messages under your home folder. You can switch the learning and the history off or clear them. The log never holds a search text, a message, a file name, or clipboard text.
 
 ## More
 
