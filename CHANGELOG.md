@@ -2,6 +2,11 @@
 
 This project follows semantic versioning.
 
+## [0.2.26] - 2027-01-02
+
+### Fixed
+- Linux: after Alt+Space the bar could not be typed in for a second, and the letters went to the program behind it. This happened whenever Alt came up before Space, because GNOME does not report the release then. The bar now takes the keyboard within 0.2 seconds, in whichever order the keys come up.
+
 ## [0.2.25] - 2027-01-02
 
 ### Added

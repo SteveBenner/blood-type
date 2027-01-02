@@ -84,5 +84,7 @@ pub layer blood_type.Bell.Win(move env: std.sys.EnvMap): blood_type.Bell needs {
 
     fn take_keyboard() -> bool { true }
 
+    fn renew_keyboard() -> bool { true }
+
     fn catch_clicks(_strip: blood_type.Strip) -> bool { true }
 }

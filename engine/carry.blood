@@ -11,7 +11,8 @@ const DAY_NS: i64 = 86_400_000_000_000
 const FOLLOW_NS: u64 = 120_000_000_000
 const KEYBOARD_NS: u64 = 60_000_000
 const KEYBOARD_TRIES: u64 = 8
-const KEY_HELD_NS: u64 = 1_000_000_000
+const KEY_HELD_NS: u64 = 150_000_000
+const KEY_RENEW_NS: u64 = 300_000_000
 const DRAG_RETURN_NS: u64 = 10_000_000_000
 const DRAG_SETTLE_NS: u64 = 1_500_000_000
 const DRAG_REST_NS: u64 = 8_000_000_000
@@ -492,6 +493,18 @@ fn carry_keyboard(mut s: State) needs { Bell } {
     s.keyboard_at = s.shared.now_ns + KEYBOARD_NS
 }
 
+fn carry_key_up(mut s: State) needs { Bell } {
+    if s.keyboard_at > 0 && !s.had_focus {
+        s.keyboard_at = s.shared.now_ns
+        return
+    }
+    if !s.had_focus || !s.panel.shown || s.panel.closing_at != 0 || !Bell.renew_keyboard() { return }
+    s.had_focus = false
+    s.drag_rest = std.num.max(s.drag_rest, s.shared.now_ns + KEY_RENEW_NS)
+    s.keyboard_tries = 1
+    s.keyboard_at = s.shared.now_ns + KEYBOARD_NS
+}
+
 fn carry_key(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Clock } {
     carry_toggle(mail, mut s, mut h, mut r)
     if s.keyboard_at > 0 { s.keyboard_at += KEY_HELD_NS }
@@ -580,7 +593,7 @@ fn carry_bell(mail: Mail, mut s: State, mut h: Held, mut r: ui.app.Runner<Win, M
             }
             .Toggle => carry_toggle(mail, mut s, mut h, mut r)
             .KeyPressed => carry_key(mail, mut s, mut h, mut r)
-            .KeyReleased => if s.keyboard_at > 0 { s.keyboard_at = s.shared.now_ns }
+            .KeyReleased => carry_key_up(mut s)
             .OpenSettings => carry_settings(mut s, mut h, mut r)
             .Quit => h.leaving = true
             .AppearanceDark => carry_dark(mut s, mut h, .Some(true))

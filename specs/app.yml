@@ -1,7 +1,7 @@
 schema: bstack.app/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.25
+version: 0.2.26
 repository_environment: public
 launcher: blood-type
 language: "Blood 0.0.26. No C, Objective-C, or C++ source of its own; the ui package brings its native shell. The menus of the file managers must be written in what those load: Python for Files, Swift for Finder, and PowerShell for Explorer"
@@ -198,7 +198,7 @@ requirements:
     R-L11: "The corner radius goes up to 28 points, half the height of the bar, which makes the bar a full pill. The other parts stop at 20."
   system:
     R-Y1: "A global shortcut, Alt+Space by default. Linux uses the desktop's GlobalShortcuts portal, which asks the user once. A refusal or a conflict is shown with the way to change it. When GNOME itself uses the keys, a button frees them for BloodType and another gives them back. macOS and Windows get the number of the key on the keyboard, from BloodType's own table, never the number of the character."
-    R-Y7: "The shortcut's own keys never type into the field. On Linux the panel shows at once and takes the keyboard when the shortcut key is released, or after one second. A space typed into an empty field is ignored. While the keys are held, GNOME repeats the shortcut; the repeats count as one press."
+    R-Y7: "The shortcut's own keys never type into the field. On Linux the panel shows at once and takes the keyboard when the shortcut key is released, or 150 ms after the press, because GNOME reports no release when the modifier comes up first. A release that comes later gives the keyboard focus up and takes it again at once, so the X server forgets the held key. A space typed into an empty field is ignored. While the keys are held, GNOME repeats the shortcut; the repeats count as one press."
     R-Y8: "Opening the panel never makes the desktop show a message, such as GNOME's 'BloodType is ready'. On X11 the panel is a utility window, which GNOME does not announce."
     R-Y2: "A tray icon with a menu: Open BloodType, Settings, Quit."
     R-Y3: "One instance per user. A second start opens the first one's panel."

@@ -20,6 +20,7 @@ const STRING_ATOM: u32 = 31
 const WM_NAME_ATOM: u32 = 39
 const WM_CLASS_ATOM: u32 = 67
 const PROPERTY_CHANGE_MASK: u32 = 0x400000
+const SET_INPUT_FOCUS: u8 = 42
 const ROOT_REDIRECT_MASK: u32 = 0x180000
 const CLIENT_MESSAGE: u8 = 33
 const PROPERTY_NOTIFY: u8 = 28
@@ -641,6 +642,26 @@ fn activate_on(mut d: Display, window: u32) needs { std.sys.Net, std.sys.Poll, s
     put32(mut data, 0)
     send_event(mut d, d.screen.root, ROOT_REDIRECT_MASK, client_message(window, active, 32, data.view_of()))?
     sync(mut d)?
+}
+
+fn renew_on(mut d: Display, window: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let nowhere: Vec<u8> = []
+    put32(mut nowhere, 0)
+    put32(mut nowhere, 0)
+    send(mut d, request(SET_INPUT_FOCUS, 0, nowhere))?
+    sync(mut d)?
+    activate_on(mut d, window)?
+}
+
+pub fn renew(window: u64) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {
+    let target = window_number(window)?
+    let d = open()?
+    let done = try renew_on(mut d, target)
+    d.close()
+    match done {
+        .Ok(_) => {}
+        .Err(e) => fail e
+    }
 }
 
 pub fn activate(window: u64) needs { std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { blood_type.Trouble } {

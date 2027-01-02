@@ -1,7 +1,7 @@
 schema: bstack.design/v1
 app: blood-type
 display_name: BloodType
-version: 0.2.25
+version: 0.2.26
 surface: launcher panel, preview, emoji grid, settings window, and tray menu
 renderer: "Blood 0.0.26 with its ui package. Native GPU window. No HTML, no CSS, no browser."
 recorded_at: "2026-12-30"
@@ -12,7 +12,7 @@ read_line: "Read: a launcher for one person at a keyboard, doing find and open i
 
 record:
   id: blood-type-surface
-  feature: "BloodType 0.2.25: launcher panel, commands and ready-made searches with their settings page, a welcome page at the first start, history of what was typed, agents on other computers, calculator, platelets and their settings page, saved prompts and their settings page, list of open agents, questions from agents, messages to Claude Code and Codex, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
+  feature: "BloodType 0.2.26: launcher panel, commands and ready-made searches with their settings page, a welcome page at the first start, history of what was typed, agents on other computers, calculator, platelets and their settings page, saved prompts and their settings page, list of open agents, questions from agents, messages to Claude Code and Codex, results on any side of the bar, menu of the bar, resize corners, preview, emoji mode, settings window with updates and issue reports, update dialog, and tray menu"
   app: blood-type
   surface: "surface/"
   profile: native-blood-ui

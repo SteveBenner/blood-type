@@ -600,6 +600,13 @@ pub layer blood_type.Bell.Linux: blood_type.Bell needs { std.sys.Unix, std.sys.E
         done is .Ok(_)
     }
 
+    fn renew_keyboard() -> bool {
+        let panel = held.with { mut s => s.panel }
+        if panel == 0 { return false }
+        let done: Result<(), blood_type.Trouble> = try blood_type.x11.renew(panel)
+        done is .Ok(_)
+    }
+
     fn catch_clicks(strip: blood_type.Strip) -> bool {
         let panel = held.with { mut s => s.panel }
         if panel == 0 { return false }

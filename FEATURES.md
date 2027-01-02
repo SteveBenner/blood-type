@@ -4,7 +4,7 @@ A keyboard launcher and omnibar: find and open apps, files, folders, and emoji f
 
 | | |
 |---|---|
-| Registry for | 0.2.25 |
+| Registry for | 0.2.26 |
 | Last audited | 2027-01-02 |
 | Coverage | Complete |
 | Checked on | Ubuntu 26.04, GNOME Shell on Wayland, in a separate desktop session without a screen, drawn in software. 0.1.5 is also installed and running on one Ubuntu 26.04 laptop, where the shortcut and the index are active |
@@ -170,7 +170,7 @@ On Linux, type `> telegram hello` or pick an installed Telegram, Signal, Slack, 
 ## 6. System
 
 ### 6.1 · Global shortcut
-**✅ Shipped · 🟢 Live · —** Alt+Space through GNOME's portal, which asks once. The answer lasts over restarts, and BloodType does not ask again by itself after a refusal. The app entry must be installed, or the portal turns BloodType away. The panel shows when the key goes down and takes the keyboard when it comes up. GNOME keeps the key's release to itself, so a panel that took the keyboard earlier would see Space as held, fill with spaces, and lose the first real one. GNOME also repeats the shortcut while the keys are held, and BloodType counts the repeats as one press. Because the panel waits for the keyboard, GNOME used to announce "BloodType is ready"; the panel is now a utility window, which GNOME never announces.
+**✅ Shipped · 🟢 Live · —** Alt+Space through GNOME's portal, which asks once. The answer lasts over restarts, and BloodType does not ask again by itself after a refusal. The app entry must be installed, or the portal turns BloodType away. The panel shows when the key goes down and takes the keyboard when it comes up, or after 150 ms, whichever is first: GNOME says nothing when Alt comes up before Space. GNOME also keeps the release of Space from the panel, which would then see it as held and lose the first real space, so after a longer hold the panel renews its focus once. GNOME also repeats the shortcut while the keys are held, and BloodType counts the repeats as one press. Because the panel waits for the keyboard, GNOME used to announce "BloodType is ready"; the panel is now a utility window, which GNOME never announces.
 
 ### 6.2 · Free the key
 **✅ Shipped · 🟢 Live · —** GNOME uses Alt+Space for the window menu. One button frees it for BloodType, saves the old value, and gives it back on request.

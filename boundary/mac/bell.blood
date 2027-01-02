@@ -90,5 +90,7 @@ pub layer blood_type.Bell.Mac(move heard_end: std.os.Fd, move ring_end: std.os.F
 
     fn take_keyboard() -> bool { true }
 
+    fn renew_keyboard() -> bool { true }
+
     fn catch_clicks(_strip: blood_type.Strip) -> bool { true }
 }

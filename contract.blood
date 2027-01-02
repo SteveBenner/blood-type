@@ -1,6 +1,6 @@
 namespace blood_type
 
-pub const VERSION: str = "0.2.25"
+pub const VERSION: str = "0.2.26"
 pub const PAGE_ROWS: u64 = 60
 pub const CHOICE_TERMINAL: str = "blood-type:terminal"
 pub const NAMES_CAP: u64 = 250_000
@@ -511,6 +511,7 @@ pub service Bell {
     fn shown_windows() -> Vec<str>
     fn dress(title: str) -> bool
     fn take_keyboard() -> bool
+    fn renew_keyboard() -> bool
     fn catch_clicks(strip: Strip) -> bool
 }
 
